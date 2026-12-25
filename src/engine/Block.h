@@ -1,0 +1,150 @@
+#pragma once
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_data_structures/juce_data_structures.h>
+#include <atomic>
+#include <memory>
+#include <vector>
+#include "MidiTrigger.h"
+
+enum class BlockType { gate, nam, eq, ir, plugin };
+
+struct AudioSpec
+{
+    double sampleRate = 48000.0;
+    int maxBlock = 512;
+    bool operator== (const AudioSpec&) const = default;
+};
+
+/** One value the user can turn. Written by the UI, read by the audio thread. */
+struct BlockParam
+{
+    BlockParam (juce::String i, juce::String n, float lo, float hi, float def, juce::String u, float mid = 0, bool t = false)
+        : id (std::move (i)), name (std::move (n)), unit (std::move (u)), min (lo), max (hi), defaultValue (def), skewMidPoint (mid), toggle (t), value (def) {}
+
+    const juce::String id, name, unit;
+    const float min, max, defaultValue, skewMidPoint;
+    const bool toggle;
+    std::atomic<float> value;
+
+    float get() const noexcept { return value.load (std::memory_order_relaxed); }
+    void set (float v) noexcept { value.store (std::isfinite (v) ? juce::jlimit (min, max, v) : defaultValue, std::memory_order_relaxed); }
+};
+
+/** A processor in the signal chain. Always stereo in, stereo out.
+
+    Anything heavy (a new model, IR or plug-in) is done by building a *new* Block off the audio
+    thread and swapping the chain, so a Block that is running never has its internals replaced. */
+class Block
+{
+public:
+    explicit Block (BlockType t) : type (t), uid (++nextUid()) {}
+    virtual ~Block() = default;
+
+    const BlockType type;
+    int uid; // identity as seen by the UI; a replacement block takes over its predecessor's
+
+    std::atomic<bool> bypassed { false };
+    std::atomic<bool> faulted { false }; // produced NaN/Inf and was taken out of the signal path
+
+    // Message thread only
+    juce::File file;      // the .nam or IR in use (or wanted, if it couldn't be loaded)
+    juce::String error;
+    bool loading = false;
+    MidiTrigger midi;         // the footswitch that turns this block on and off
+
+    std::vector<std::unique_ptr<BlockParam>> params;
+
+    BlockParam* param (juce::StringRef id) const
+    {
+        for (auto& p : params)
+            if (p->id == id)
+                return p.get();
+        return nullptr;
+    }
+
+    virtual juce::String displayName() const = 0;
+    virtual int latencySamples() const { return 0; }
+
+    /** Loads `file`; runs on a background thread, before the block joins a chain. */
+    virtual bool loadFile (const juce::File&, juce::String&) { return true; }
+
+    virtual void saveExtra (juce::ValueTree&) {}
+
+    const AudioSpec& spec() const noexcept { return currentSpec; }
+    bool isPrepared() const noexcept { return prepared; }
+
+    /** Never called while the audio thread can reach this block. */
+    void prepareBlock (AudioSpec s)
+    {
+        currentSpec = s;
+        dry.setSize (2, s.maxBlock);
+        wet = bypassed ? 0.0f : 1.0f;
+        prepare();
+        prepared = true;
+    }
+
+    /** Audio thread. Handles click-free bypass and contains blocks that blow up. */
+    void processBlock (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        const auto n = buffer.getNumSamples();
+        const auto target = bypassed.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
+        if (faulted.load (std::memory_order_relaxed) || (wet == 0.0f && target == 0.0f))
+            return;
+
+        for (int ch = 0; ch < 2; ++ch)
+            dry.copyFrom (ch, 0, buffer, ch, 0, n);
+
+        process (buffer);
+
+        // Summing propagates NaN and Inf, so one check covers the whole buffer.
+        float sum = 0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (auto* x = buffer.getReadPointer (ch), *end = x + n; x != end; ++x)
+                sum += *x * 0.0f;
+        if (! (sum == 0.0f))
+        {
+            faulted = true;
+            for (int ch = 0; ch < 2; ++ch)
+                buffer.copyFrom (ch, 0, dry, ch, 0, n);
+            return;
+        }
+
+        if (wet != target)
+        {
+            const auto step = (float) (1.0 / (0.01 * currentSpec.sampleRate)) * (target > wet ? 1.0f : -1.0f);
+            for (int i = 0; i < n; ++i)
+            {
+                wet = juce::jlimit (0.0f, 1.0f, wet + step);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    auto& s = buffer.getWritePointer (ch)[i];
+                    const auto d = dry.getReadPointer (ch)[i];
+                    s = d + wet * (s - d);
+                }
+            }
+        }
+    }
+
+protected:
+    virtual void prepare() = 0;
+    virtual void process (juce::AudioBuffer<float>&) noexcept = 0;
+
+    BlockParam& add (const char* id, const char* name, float lo, float hi, float def, const char* unit, float mid = 0)
+    {
+        return *params.emplace_back (std::make_unique<BlockParam> (id, name, lo, hi, def, unit, mid));
+    }
+    BlockParam& addToggle (const char* id, const char* name, bool def)
+    {
+        return *params.emplace_back (std::make_unique<BlockParam> (id, name, 0.0f, 1.0f, def ? 1.0f : 0.0f, "", 0.0f, true));
+    }
+
+    AudioSpec currentSpec;
+
+private:
+    static std::atomic<int>& nextUid() { static std::atomic<int> n { 0 }; return n; }
+    juce::AudioBuffer<float> dry;
+    float wet = 1.0f;
+    bool prepared = false;
+};
+
+using BlockPtr = std::shared_ptr<Block>;

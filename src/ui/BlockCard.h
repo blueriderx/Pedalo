@@ -1,0 +1,50 @@
+#pragma once
+#include "session/Session.h"
+#include "Style.h"
+
+/** One block of the chain, drawn as a pedal-like card. */
+class BlockCard : public juce::Component
+{
+public:
+    struct Listener
+    {
+        virtual ~Listener() = default;
+        virtual void cardDragged (BlockCard&, const juce::MouseEvent&, bool finished) = 0;
+        virtual void openEditor (int uid) = 0;
+    };
+
+    BlockCard (Session&, BlockPtr, Listener&);
+
+    static int widthFor (const Block&);
+    void sync();    // after the block's state changed without the block being replaced
+    void refresh(); // called a few times a second, for live indicators
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    const BlockPtr block;
+
+private:
+    void chooseFile();
+    void showMenu();
+    juce::String title() const;
+    juce::String details() const;
+    void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
+    bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
+    bool hasCurve() const { return block->type == BlockType::eq || block->type == BlockType::ir; }
+
+    Session& session;
+    Listener& listener;
+    const juce::Colour colour;
+
+    style::PowerButton power;
+    juce::TextButton removeButton { juce::String (u8"✕") }, previous { juce::String (u8"◀") }, next { juce::String (u8"▶") }, main;
+    juce::OwnedArray<style::Knob> knobs;
+    juce::OwnedArray<juce::TextButton> toggles;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::Rectangle<int> curveArea, detailArea;
+    bool dragging = false, gateOpen = false;
+};

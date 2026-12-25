@@ -1,0 +1,1581 @@
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <iostream>
+#include <new>
+#include "engine/PluginReaper.h"
+#include "ui/MainComponent.h"
+
+#include "Platform.h"
+#include <thread>
+#if JUCE_WINDOWS
+ #include <dbghelp.h>
+ #include <tlhelp32.h>
+#endif
+
+std::vector<float> renderNamReference (const std::filesystem::path&, std::vector<float>, int block);
+
+//============================================================================== allocation tracking
+static thread_local bool trackAllocations = false;
+static std::atomic<int> trackedAllocations { 0 };
+static void* allocate (std::size_t n)
+{
+    if (trackAllocations)
+        ++trackedAllocations;
+    if (auto* p = std::malloc (n == 0 ? 1 : n))
+        return p;
+    throw std::bad_alloc();
+}
+void* operator new (std::size_t n) { return allocate (n); }
+void* operator new[] (std::size_t n) { return allocate (n); }
+void operator delete (void* p) noexcept { if (trackAllocations) ++trackedAllocations; std::free (p); }
+void operator delete[] (void* p) noexcept { if (trackAllocations) ++trackedAllocations; std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { if (trackAllocations) ++trackedAllocations; std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { if (trackAllocations) ++trackedAllocations; std::free (p); }
+
+//============================================================================== harness
+static int failures = 0, checks = 0;
+static void check (bool ok, const juce::String& what)
+{
+    ++checks;
+    if (! ok)
+        ++failures;
+    std::cout << (ok ? "  ok    " : "  FAIL  ") << what << std::endl;
+}
+static void checkNear (double value, double expected, double tolerance, const juce::String& what)
+{
+    check (std::abs (value - expected) <= tolerance, what + ": " + juce::String (value, 5) + " (expected " + juce::String (expected, 5) + " +/- " + juce::String (tolerance, 5) + ")");
+}
+
+static bool pumpUntil (std::function<bool()> done, int timeoutMs)
+{
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+    while (! done())
+    {
+        dispatchPendingMessages();
+        if (juce::Time::getMillisecondCounter() > end)
+            return false;
+        juce::Thread::sleep (2);
+    }
+    return true;
+}
+static void pump (int ms) { pumpUntil ([] { return false; }, ms); }
+
+static const juce::File models { juce::String (TEST_MODEL_DIR) };
+static const juce::File fixture { juce::String (TEST_FIXTURE_VST3) };
+
+struct TempFolder
+{
+    TempFolder() { folder.createDirectory(); }
+    ~TempFolder() { folder.deleteRecursively(); }
+    juce::File folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (juce::String (u8"Pedalo 테스트 ") + juce::Uuid().toString());
+};
+
+static std::vector<float> sine (double f, double sr, int n, float a = 0.3f)
+{
+    std::vector<float> v ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = a * (float) std::sin (juce::MathConstants<double>::twoPi * f * i / sr);
+    return v;
+}
+static std::vector<float> noise (int n, float a, int seed = 1)
+{
+    juce::Random r (seed);
+    std::vector<float> v ((size_t) n);
+    for (auto& x : v)
+        x = a * (r.nextFloat() * 2 - 1);
+    return v;
+}
+/** Amplitude of one frequency, measured over the tail of a signal (Hann window). */
+static double amplitude (const std::vector<float>& x, double f, double sr, int tail)
+{
+    std::complex<double> sum = 0;
+    double weight = 0;
+    const auto start = x.size() - (size_t) tail;
+    for (int i = 0; i < tail; ++i)
+    {
+        const auto w = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / tail);
+        sum += w * (double) x[start + (size_t) i] * std::polar (1.0, -juce::MathConstants<double>::twoPi * f * i / sr);
+        weight += w;
+    }
+    return 2 * std::abs (sum) / weight;
+}
+static double dB (double g) { return 20 * std::log10 (juce::jmax (1e-12, g)); }
+
+static std::vector<float> run (Block& b, const std::vector<float>& in, int block, std::vector<float>* right = nullptr)
+{
+    std::vector<float> l = in, r = in;
+    for (size_t pos = 0; pos < in.size(); pos += (size_t) block)
+    {
+        float* ch[] { l.data() + pos, r.data() + pos };
+        juce::AudioBuffer<float> view (ch, 2, (int) juce::jmin ((size_t) block, in.size() - pos));
+        b.processBlock (view);
+    }
+    if (right != nullptr)
+        *right = r;
+    return l;
+}
+static std::vector<float> run (Engine& e, const std::vector<float>& in, int block)
+{
+    std::vector<float> l (in.size()), r (in.size());
+    for (size_t pos = 0; pos < in.size(); pos += (size_t) block)
+    {
+        const float* i[] { in.data() + pos };
+        float* o[] { l.data() + pos, r.data() + pos };
+        e.process (i, 1, o, 2, (int) juce::jmin ((size_t) block, in.size() - pos));
+    }
+    return l;
+}
+/** Plays until every pending chain swap has gone through (the message thread collects old chains at 20 Hz). */
+static void settle (Engine& e)
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        run (e, std::vector<float> (4800), 64);
+        pump (70);
+    }
+}
+static bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sr)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream = f.createOutputStream();
+    auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (b.getNumChannels()).withBitsPerSample (32)
+                                                                      .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    return writer != nullptr && writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+static double maxDifference (const std::vector<float>& a, const std::vector<float>& b, size_t from = 0)
+{
+    double m = 0;
+    for (size_t i = from; i < juce::jmin (a.size(), b.size()); ++i)
+        m = juce::jmax (m, (double) std::abs (a[i] - b[i]));
+    return m;
+}
+static std::filesystem::path toPath (const juce::File& f) { return f.getFullPathName().toWideCharPointer(); }
+
+//==============================================================================
+static void testDsp()
+{
+    constexpr double sr = 48000;
+    {
+        EqBlock eq;
+        eq.param ("bass")->set (6);
+        eq.param ("mid")->set (-9);
+        eq.param ("midFreq")->set (800);
+        eq.param ("treble")->set (4);
+        eq.param ("presence")->set (3);
+        eq.prepareBlock ({ sr, 64 });
+        for (auto f : { 50.0, 800.0, 2600.0, 9000.0 })
+            checkNear (dB (amplitude (run (eq, sine (f, sr, 48000), 64), f, sr, 24000) / 0.3), dB (eq.magnitudeAt (f)), 0.05, "EQ measured vs drawn curve at " + juce::String (f) + " Hz (dB)");
+        for (auto& p : eq.params)
+            p->set (p->defaultValue);
+        checkNear (dB (eq.magnitudeAt (100)) + dB (eq.magnitudeAt (3000)), 0, 0.001, "EQ is flat by default");
+    }
+    {
+        EqBlock eq;
+        eq.param ("bass")->set (15);
+        eq.prepareBlock ({ sr, 64 });
+        checkNear (dB (eq.magnitudeAt (20)), 15, 0.7, "Bass shelf reaches its gain (dB)");
+        eq.param ("bass")->set (0);
+        eq.param ("presence")->set (15);
+        checkNear (dB (eq.magnitudeAt (18000)), 15, 0.7, "Presence shelf reaches its gain (dB)");
+    }
+    {
+        GateBlock gate;
+        gate.param ("threshold")->set (-50);
+        gate.prepareBlock ({ sr, 64 });
+        auto in = sine (200, sr, 96000, 0.2f);
+        const auto hiss = noise (96000, 0.001f); // -60 dBFS
+        for (size_t i = 0; i < in.size(); ++i)
+            in[i] = i < 48000 ? in[i] : hiss[i];
+        const auto out = run (gate, in, 64);
+        checkNear (amplitude (std::vector<float> (out.begin(), out.begin() + 48000), 200, sr, 24000), 0.2, 0.0005, "Gate leaves playing untouched");
+        float residue = 0;
+        for (size_t i = 86000; i < 96000; ++i)
+            residue = juce::jmax (residue, std::abs (out[i]));
+        check (residue < 1e-6f, "Gate silences hiss below the threshold");
+    }
+    {
+        EqBlock eq;
+        eq.param ("level")->set (12);
+        eq.prepareBlock ({ sr, 64 });
+        const auto in = sine (100, sr, 4800, 0.2f);
+        run (eq, in, 64);
+        eq.bypassed = true;
+        const auto out = run (eq, in, 64);
+        float jump = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+            jump = juce::jmax (jump, std::abs (out[i] - out[i - 1]));
+        check (jump < 0.02f, "Bypass is click-free (largest step " + juce::String (jump, 4) + ")");
+        check (maxDifference (out, in, 1000) == 0, "A bypassed block is bit-transparent");
+    }
+}
+
+static void testNam()
+{
+    const auto in = noise (24000, 0.25f);
+    for (auto* name : { "wavenet.nam", "lstm.nam", "wavenet_a1_standard.nam", "A2.nam", "slimmable_container.nam", "wavenet_a2_feature_test.nam", "wavenet_condition_dsp.nam" })
+    {
+        const auto f = models.getChildFile (name);
+        std::string error;
+        auto m = NamModel::load (toPath (f), error);
+        check (m != nullptr, juce::String (name) + " loads " + error.c_str());
+        if (m == nullptr)
+            continue;
+        const auto reference = renderNamReference (toPath (f), in, 64);
+        m->prepare (m->info().sampleRate, 64);
+        std::vector<float> out (in.size());
+        for (size_t pos = 0; pos < in.size(); pos += 64)
+            m->process (in.data() + pos, out.data() + pos, 64);
+        checkNear (maxDifference (out, reference), 0, 0, juce::String (name) + " matches NeuralAmpModelerCore exactly");
+
+        // Odd and changing block sizes must not change the sound
+        m->prepare (m->info().sampleRate, 512);
+        juce::Random r (3);
+        for (size_t pos = 0; pos < in.size();)
+        {
+            const auto n = juce::jmin (in.size() - pos, (size_t) r.nextInt ({ 1, 513 }));
+            m->process (in.data() + pos, out.data() + pos, (int) n);
+            pos += n;
+        }
+        checkNear (maxDifference (out, reference), 0, 2e-4, juce::String (name) + " is independent of the block size");
+    }
+
+    // At other device rates the model must still sound the same: compare harmonics against 48 kHz.
+    const auto harmonics = [] (double sr)
+    {
+        NamBlock b;
+        juce::String error;
+        b.loadFile (models.getChildFile ("wavenet_a1_standard.nam"), error);
+        b.prepareBlock ({ sr, 128 });
+        const auto out = run (b, sine (440, sr, (int) sr, 0.2f), 128);
+        std::vector<double> a;
+        for (int h = 1; h <= 4; ++h)
+            a.push_back (dB (amplitude (out, 440.0 * h, sr, (int) sr / 2)));
+        return a;
+    };
+    const auto at48 = harmonics (48000);
+    for (auto sr : { 44100.0, 88200.0, 96000.0 })
+    {
+        const auto a = harmonics (sr);
+        for (size_t h = 0; h < a.size(); ++h)
+            if (at48[h] > at48[0] - 60)
+                checkNear (a[h], at48[h], 0.25, juce::String (sr / 1000, 1) + " kHz device, harmonic " + juce::String (h + 1) + " (dB)");
+    }
+
+    TempFolder t;
+    std::string error;
+    const auto korean = t.folder.getChildFile (juce::String (u8"마샬 크런치.nam"));
+    models.getChildFile ("wavenet.nam").copyFileTo (korean);
+    check (NamModel::load (toPath (korean), error) != nullptr, "Loads from a Korean path");
+    for (auto* content : { "", "not json", "{}", "{\"version\":\"0.5.4\",\"architecture\":\"WaveNet\",\"config\":{},\"weights\":[]}", "{\"version\":\"9.9.9\",\"architecture\":\"Alien\",\"config\":{},\"weights\":[1]}" })
+    {
+        const auto bad = t.folder.getChildFile ("bad.nam");
+        bad.replaceWithText (content);
+        error.clear();
+        check (NamModel::load (toPath (bad), error) == nullptr && ! error.empty(), "Rejects a damaged file: " + juce::String (error).substring (0, 70));
+    }
+}
+
+static void testIr()
+{
+    TempFolder t;
+    const auto file = t.folder.getChildFile (juce::String (u8"캐비닛.wav"));
+    juce::Random r (5);
+    juce::AudioBuffer<float> ir (2, 2000);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < 2000; ++i)
+            ir.setSample (ch, i, (r.nextFloat() - 0.5f) * std::exp (-i / 250.0f));
+
+    const auto in = noise (12000, 0.3f);
+    const auto direct = [&] (int ch, int length)
+    {
+        std::vector<float> out (in.size());
+        for (int n = 0; n < (int) in.size(); ++n)
+        {
+            double s = 0;
+            for (int k = 0; k <= juce::jmin (n, length - 1); ++k)
+                s += (double) ir.getSample (ch, k) * in[(size_t) (n - k)];
+            out[(size_t) n] = (float) s;
+        }
+        return out;
+    };
+
+    check (writeWav (file, ir, 48000), "Writes the test IR");
+    for (auto block : { 32, 100, 512 })
+    {
+        IrBlock b;
+        juce::String error;
+        check (b.loadFile (file, error), "Loads a stereo IR " + error);
+        b.param ("normalise")->set (0);
+        b.prepareBlock ({ 48000, block });
+        std::vector<float> right;
+        const auto left = run (b, in, block, &right);
+        checkNear (maxDifference (left, direct (0, 2000)), 0, 2e-4, "Left = direct convolution, block " + juce::String (block) + ", from sample 0");
+        checkNear (maxDifference (right, direct (1, 2000)), 0, 2e-4, "Right = direct convolution, block " + juce::String (block));
+    }
+
+    // A real cabinet-like IR played at another rate keeps its frequency response
+    for (auto [fileRate, leadIn] : { std::pair { 44100.0, 0.0 }, { 96000.0, 0.0 }, { 44100.0, 0.001 }, { 96000.0, 0.001 } })
+    {
+        // An IR that starts at full level on its very first sample loses the part of the resampling
+        // filter that would come before it: keeping that would cost latency. With any lead-in it's exact.
+        const auto tolerance = leadIn > 0 ? 0.03 : 0.25;
+        juce::AudioBuffer<float> cab (1, (int) (fileRate * 0.05));
+        cab.clear();
+        cab.setSample (0, (int) (leadIn * fileRate), 1.0f);
+        dsputil::Biquad hp, lp, pk;
+        hp.highPass (fileRate, 90, 0.9);
+        lp.lowPass (fileRate, 5000, 0.8);
+        pk.peak (fileRate, 2500, 1.0, 6);
+        for (auto* q : { &hp, &lp, &pk })
+            q->process (cab.getWritePointer (0), cab.getNumSamples(), 0);
+        writeWav (file, cab, fileRate);
+        IrBlock b;
+        juce::String error;
+        b.loadFile (file, error);
+        b.param ("normalise")->set (0);
+        b.prepareBlock ({ 48000, 64 });
+        for (auto f : { 100.0, 1000.0, 2500.0, 8000.0, 15000.0 })
+            checkNear (dB (amplitude (run (b, sine (f, 48000, 24000), 64), f, 48000, 16000) / 0.3),
+                       dB (hp.magnitude (f, fileRate) * lp.magnitude (f, fileRate) * pk.magnitude (f, fileRate)), tolerance,
+                       juce::String (fileRate / 1000, 1) + (leadIn > 0 ? " kHz IR with lead-in" : " kHz IR") + " on a 48 kHz device at " + juce::String (f) + " Hz (dB)");
+        checkNear (dB (b.magnitudeAt (1000)), dB (hp.magnitude (1000, fileRate) * lp.magnitude (1000, fileRate) * pk.magnitude (1000, fileRate)), 0.3, "Drawn curve is right (dB)");
+        b.param ("normalise")->set (1);
+        run (b, noise (9600, 0.1f), 64);
+        double inPower = 0, outPower = 0;
+        const auto x = noise (48000, 0.1f, 9);
+        const auto y = run (b, x, 64);
+        for (size_t i = 0; i < x.size(); ++i) { inPower += x[i] * x[i]; outPower += y[i] * y[i]; }
+        checkNear (10 * std::log10 (outPower / inPower), 0, 0.3, "Normalize gives unity gain for noise (dB)");
+    }
+
+    juce::AudioBuffer<float> lengthy (1, 48000 * 3);
+    lengthy.clear();
+    lengthy.setSample (0, 0, 1.0f);
+    writeWav (file, lengthy, 48000);
+    IrBlock b;
+    juce::String error;
+    check (b.loadFile (file, error) && b.wasTruncated() && std::abs (b.lengthMs() - 2000) < 1, "Long IRs are cut to 2 s, and flagged");
+    lengthy.clear();
+    writeWav (file, lengthy, 48000);
+    check (! IrBlock().loadFile (file, error), "Rejects a silent IR: " + error);
+    file.replaceWithText ("RIFFgarbage");
+    check (! IrBlock().loadFile (file, error), "Rejects a damaged IR: " + error);
+}
+
+static void testEngine()
+{
+    Engine e;
+    e.start ({ 48000, 64 });
+    const auto in = sine (100, 48000, 48000, 0.25f);
+    checkNear (amplitude (run (e, in, 64), 100, 48000, 24000), 0.25, 1e-4, "An empty chain passes audio");
+    {
+        const auto out = run (e, in, 1000);
+        checkNear (maxDifference (out, in), 0, 1e-6, "Blocks bigger than announced are handled");
+    }
+
+    // Swap chains while playing; largest step of a clean 100 Hz sine at 0.5 is 0.0065.
+    auto loud = std::make_shared<EqBlock>();
+    loud->param ("level")->set (6.02f);
+    float jump = 0, last = in.back();
+    trackedAllocations = 0;
+    for (int pass = 0; pass < 20; ++pass)
+    {
+        e.setChain (pass % 2 == 0 ? Engine::Blocks { loud } : Engine::Blocks {});
+        std::vector<float> l (4800), r (4800);
+        for (size_t pos = 0; pos < 4800; pos += 64)
+        {
+            const float* i[] { in.data() + pos };
+            float* o[] { l.data() + pos, r.data() + pos };
+            trackAllocations = true;
+            e.process (i, 1, o, 2, (int) juce::jmin ((size_t) 64, 4800 - pos));
+            trackAllocations = false;
+        }
+        for (auto x : l) { jump = juce::jmax (jump, std::abs (x - last)); last = x; }
+        e.collectGarbage();
+    }
+    check (jump < 0.01f, "20 chain swaps while playing without a click (largest step " + juce::String (jump, 4) + ")");
+    check (trackedAllocations == 0, "No new/delete on the audio thread during swaps (" + juce::String (trackedAllocations.load()) + ")");
+    check (loud.use_count() == 1, "Removed blocks are released");
+
+    // Every built-in block type together
+    auto nam = std::make_shared<NamBlock>();
+    auto ir = std::make_shared<IrBlock>();
+    juce::String error;
+    TempFolder t;
+    juce::AudioBuffer<float> cab (1, 2048);
+    for (int i = 0; i < 2048; ++i)
+        cab.setSample (0, i, std::exp (-i / 100.0f) * std::cos (i * 0.3f));
+    writeWav (t.folder.getChildFile ("cab.wav"), cab, 44100);
+    nam->loadFile (models.getChildFile ("wavenet_a1_standard.nam"), error);
+    ir->loadFile (t.folder.getChildFile ("cab.wav"), error);
+    e.setChain ({ std::make_shared<GateBlock>(), nam, std::make_shared<EqBlock>(), ir });
+    run (e, in, 64);
+    std::vector<float> l (64), r (64);
+    const float* i[] { in.data() };
+    float* o[] { l.data(), r.data() };
+    trackedAllocations = 0;
+    trackAllocations = true;
+    for (int k = 0; k < 500; ++k)
+        e.process (i, 1, o, 2, 64);
+    trackAllocations = false;
+    check (trackedAllocations == 0, "No new/delete on the audio thread with gate+NAM+EQ+IR (" + juce::String (trackedAllocations.load()) + ")");
+
+    // Concurrent stress: one thread plays, this one keeps rebuilding the chain
+    std::atomic<bool> stopPlaying { false }, sane { true };
+    std::thread player ([&]
+    {
+        std::vector<float> a (64), b (64);
+        float* outs[] { a.data(), b.data() };
+        while (! stopPlaying)
+        {
+            e.process (i, 1, outs, 2, 64);
+            for (auto x : a)
+                if (! (std::abs (x) <= 1.0f))
+                    sane = false;
+        }
+    });
+    juce::Random random (11);
+    for (int k = 0; k < 1500; ++k)
+    {
+        Engine::Blocks c;
+        for (int n = random.nextInt (4); n > 0; --n)
+            c.push_back (random.nextBool() ? BlockPtr (std::make_shared<EqBlock>()) : BlockPtr (std::make_shared<GateBlock>()));
+        if (random.nextBool())
+            c.push_back (nam);
+        e.setChain (std::move (c));
+        e.collectGarbage();
+        if (k % 8 == 0)
+            juce::Thread::sleep (1);
+    }
+    stopPlaying = true;
+    player.join();
+    check (sane, "1500 chain edits during playback: output stays finite and within full scale");
+
+    e.stop();
+    e.start ({ 44100, 256 });
+    checkNear (run (e, in, 256).size(), in.size(), 0, "Restarts at another rate and buffer size");
+    std::vector<float> nan (4800, std::numeric_limits<float>::quiet_NaN());
+    e.setChain ({});
+    run (e, nan, 256);
+    checkNear (amplitude (run (e, in, 256), 100, 48000, 24000), 0.25, 1e-3, "Recovers from NaN input");
+    e.muted = true;
+    run (e, in, 256);
+    checkNear (maxDifference (run (e, in, 256), std::vector<float> (in.size())), 0, 0, "Mute is silent");
+    e.stop();
+    e.setChain ({});
+}
+
+static void testSession()
+{
+    TempFolder t;
+    Engine e;
+    e.start ({ 48000, 64 });
+    {
+        Session s (e);
+        for (int i : { 1, 2, 10 })
+            models.getChildFile ("wavenet.nam").copyFileTo (t.folder.getChildFile ("amp " + juce::String (i) + ".nam"));
+        juce::AudioBuffer<float> cab (1, 512);
+        cab.clear();
+        cab.setSample (0, 0, 0.5f);
+        writeWav (t.folder.getChildFile ("cab.wav"), cab, 48000);
+
+        const auto amp = s.addFile (t.folder.getChildFile ("amp 2.nam"));
+        const auto cabId = s.addFile (t.folder.getChildFile ("cab.wav"));
+        const auto eq = s.add (BlockType::eq, 1);
+        check (s.addFile (t.folder.getChildFile ("notes.txt")) == 0, "Ignores unrelated files");
+        check (pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Loads in the background");
+        check (s.find (amp)->error.isEmpty() && s.find (cabId)->error.isEmpty(), "No errors");
+        s.find (eq)->param ("mid")->set (-4.5f);
+        s.find (amp)->param ("output")->set (-3);
+        s.setBypassed (cabId, true);
+
+        s.stepFile (amp, 1);
+        s.stepFile (amp, 1); // before the first has finished
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        check (s.find (amp)->file.getFileName() == "amp 1.nam", "Next file twice: 2 -> 10 -> 1, in natural order: " + s.find (amp)->file.getFileName());
+        checkNear (s.find (amp)->param ("output")->get(), -3, 0, "Knobs survive a model change");
+
+        t.folder.getChildFile ("broken.nam").replaceWithText ("{}");
+        s.loadFile (amp, t.folder.getChildFile ("broken.nam"));
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        check (s.find (amp)->error.isNotEmpty() && dynamic_cast<NamBlock&> (*s.find (amp)).getModel() != nullptr && s.find (amp)->file.getFileName() == "amp 1.nam", "A failed load keeps the old model and says why");
+
+        s.move (eq, 0);
+        check (s.indexOf (eq) == 0 && s.indexOf (amp) == 1, "Reorders");
+        e.inputGainDb = 3.5f;
+        const auto preset = t.folder.getChildFile (juce::String (u8"프리셋.pedalo"));
+        check (s.savePreset (preset), "Saves a preset");
+        const auto before = s.toTree();
+        s.loadDefault();
+        e.inputGainDb = 0;
+        check (s.loadPreset (preset) && pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Loads it back");
+        check (s.toTree().isEquivalentTo (before), "Preset round trip is lossless");
+        checkNear (e.inputGainDb, 3.5, 0, "Global gain is restored");
+
+        // Missing files are remembered, so moving a folder back repairs the preset
+        t.folder.getChildFile ("amp 1.nam").deleteFile();
+        s.loadPreset (preset);
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        check (s.blocks()[1]->error.isNotEmpty() && s.toTree().isEquivalentTo (before), "A missing model is reported, and kept in the preset");
+
+        t.folder.getChildFile ("bad.pedalo").replaceWithText ("<PEDALO version=\"1\"><BLOCK type=\"eq\" mid=\"nan\" bass=\"9999\"/><BLOCK type=\"future\"/></PEDALO>");
+        check (s.loadPreset (t.folder.getChildFile ("bad.pedalo")) && s.blocks().size() == 1 && s.blocks()[0]->param ("bass")->get() == 15.0f && std::isfinite (s.blocks()[0]->param ("mid")->get()), "Out-of-range values are tamed");
+        t.folder.getChildFile ("bad.pedalo").replaceWithText ("garbage");
+        check (! s.loadPreset (t.folder.getChildFile ("bad.pedalo")) && s.blocks().size() == 1, "A damaged preset is refused and changes nothing");
+
+        s.addFile (models.getChildFile ("A2.nam")); // left loading on purpose: shutting down must cope
+    }
+    pump (50);
+    e.stop();
+}
+
+static void testMidi()
+{
+    using Kind = MidiTrigger::Kind;
+    using M = juce::MidiMessage;
+    TempFolder t;
+    style::LookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    Engine e;
+    e.start ({ 48000, 64 });
+    {
+        juce::AudioDeviceManager devices;
+        juce::KnownPluginList list;
+        PluginScanner scanner (list, {});
+        Session s (e);
+        MidiController midi (s);
+        const AppFolders folders { t.folder };
+
+        // Three presets: 1 has CC 20 on its EQ, 2 doesn't, 10 sorts last
+        const auto eq = s.add (BlockType::eq);
+        const auto gate = s.add (BlockType::gate);
+        s.find (eq)->param ("bass")->set (1);
+        s.find (eq)->midi = { Kind::cc, 1, 20 };
+        s.savePreset (folders.presets().getChildFile ("1 clean.pedalo"));
+        s.find (eq)->midi = {};
+        s.find (eq)->param ("bass")->set (2);
+        s.savePreset (folders.presets().getChildFile ("2 crunch.pedalo"));
+        s.find (eq)->param ("bass")->set (10);
+        s.savePreset (folders.presets().getChildFile ("10 lead.pedalo"));
+
+        MainComponent m (s, devices, list, scanner, midi, folders);
+        // Sent from another thread, as a driver would
+        const auto send = [&] (std::initializer_list<M> messages, int gap = 60)
+        {
+            std::thread ([&] { for (auto& x : messages) { midi.handleIncomingMidiMessage (nullptr, x); juce::Thread::sleep (gap); } }).join();
+            pump (30);
+        };
+        const auto cc = [] (int n, int v, int ch = 1) { return M::controllerEvent (ch, n, v); };
+        const auto bass = [&] { return s.blocks()[0]->param ("bass")->get(); };
+        const auto off = [&] (int i) { return s.blocks()[(size_t) i]->bypassed.load(); };
+
+        send ({ M::programChange (1, 1) });
+        checkNear (bass(), 2, 0, "PC 1 selects preset 2");
+        send ({ M::programChange (1, 0) });
+        checkNear (bass(), 1, 0, "PC 0 selects preset 1");
+        send ({ M::programChange (1, 99) });
+        checkNear (bass(), 1, 0, "A PC without a preset changes nothing");
+
+        send ({ cc (20, 127), cc (20, 0) });
+        check (off (0) && ! off (1), "A momentary press (127, 0) switches the block off");
+        send ({ cc (20, 127), cc (20, 0) });
+        check (! off (0), "... and the next one on again");
+        send ({ cc (20, 127), cc (20, 127) });
+        check (! off (0), "Switches that only ever send 127 toggle on each press");
+        send ({ cc (20, 127), cc (20, 127), cc (20, 127) }, 5);
+        check (off (0), "Contact bounce counts as one press");
+        send ({});
+        send ({ cc (20, 127), cc (20, 0), cc (20, 127), cc (20, 0), cc (20, 127), cc (20, 0) }, 3);
+        const auto onAgain = ! off (0);
+        juce::Thread::sleep (60);
+        send ({ cc (20, 127), cc (20, 0), cc (20, 127), cc (20, 0) }, 3);
+        check (onAgain && off (0), "... also when it bounces between on and off");
+        send ({ cc (20, 127, 2), cc (21, 127) });
+        check (off (0), "Other channels and controllers are ignored");
+        send ({ cc (20, 0) });
+        s.setBypassed (s.blocks()[0]->uid, false);
+
+        midi.latching = true;
+        send ({ cc (20, 0) });
+        const auto afterOff = off (0);
+        send ({ cc (20, 127) });
+        check (afterOff && ! off (0), "Latching switches: 0 is off, 127 is on");
+        juce::Thread::sleep (60);
+        send ({ cc (20, 127), cc (20, 0), cc (20, 127), cc (20, 0) }, 3);
+        check (off (0), "... and a bouncing one ends in its final state");
+        send ({ cc (20, 127) });
+        midi.latching = false;
+
+        midi.learn ({ false, MidiController::nextPreset });
+        send ({ cc (30, 0), cc (30, 127), cc (30, 0) });
+        check (midi.getTrigger (MidiController::nextPreset) == MidiTrigger { Kind::cc, 1, 30 } && ! midi.learning(), "Learns a switch");
+        checkNear (bass(), 1, 0, "Learning doesn't trigger the action");
+        midi.learn ({ false, MidiController::previousPreset });
+        send ({ M::noteOn (3, 60, (juce::uint8) 20), M::noteOff (3, 60) });
+        send ({ cc (30, 127), cc (30, 0) });
+        checkNear (bass(), 2, 0, "Next preset");
+        send ({ cc (30, 127), cc (30, 0) });
+        checkNear (bass(), 10, 0, "Next preset, in natural order");
+        send ({ cc (30, 127), cc (30, 0) });
+        checkNear (bass(), 1, 0, "Next preset wraps round");
+        send ({ M::noteOn (3, 60, (juce::uint8) 20), M::noteOff (3, 60) });
+        checkNear (bass(), 10, 0, "Previous preset, by a soft note");
+
+        midi.learn ({ true, s.blocks()[1]->uid });
+        send ({ cc (30, 127), cc (30, 0) });
+        check (s.blocks()[1]->midi.number == 30 && ! midi.getTrigger (MidiController::nextPreset), "Reassigning a switch takes it from its old job");
+        midi.learn ({ false, MidiController::mute });
+        send ({ M::programChange (1, 5) });
+        send ({ M::programChange (1, 5) });
+        check (e.muted, "An assigned PC does its job instead of choosing a preset");
+        send ({ M::programChange (1, 5) });
+        check (! e.muted, "... and toggles");
+        midi.learn ({ false, MidiController::tuner });
+        send ({ cc (40, 127), cc (40, 0) });
+        send ({ cc (40, 127), cc (40, 0) });
+        check (e.tunerActive, "Tuner");
+        send ({ cc (40, 127), cc (40, 0) });
+        check (! e.tunerActive, "Tuner off");
+
+        // Assignments live with the block: through moves, reloads and presets
+        const auto id = s.blocks()[1]->uid;
+        s.move (id, 0);
+        send ({ cc (30, 127), cc (30, 0) });
+        check (off (0) && ! off (1), "The switch follows its block when the chain is reordered");
+        s.reload (id);
+        check (s.find (id)->midi.number == 30, "... and survives a reload");
+        const auto saved = s.toTree();
+        s.loadDefault();
+        s.fromTree (saved);
+        check (s.blocks()[0]->midi == MidiTrigger { Kind::cc, 1, 30 } && s.toTree().isEquivalentTo (saved), "... and is saved in the preset");
+
+        MidiController other (s);
+        midi.latching = true;
+        midi.setTrigger (MidiController::nextPreset, { Kind::note, 16, 127 });
+        other.fromXml (*midi.toXml());
+        check (other.latching && other.getTrigger (MidiController::nextPreset) == MidiTrigger { Kind::note, 16, 127 } && other.toXml()->isEquivalentTo (midi.toXml().get(), true), "Settings round trip");
+        pump (50);
+        check (folders.midi().existsAsFile(), "Settings are written to disk");
+        midi.latching = false;
+        for (auto* bad : { "", "1:2", "9:1:1", "1:0:5", "1:17:5", "1:1:128", "x:y:z" })
+            check (! MidiTrigger::fromString (bad), juce::String ("Refuses the trigger '") + bad + "'");
+
+        // Ports: after replugging, Windows may hand out another identifier
+        using D = juce::MidiDeviceInfo;
+        const auto found = MidiController::match ({ D ("Pedal", "a"), D ("Pedal", "b"), D ("Gone", "z") }, { D ("Synth", "s"), D ("Pedal", "b"), D ("Pedal", "c") });
+        check (found.size() == 2 && found[0].identifier == "b" && found[1].identifier == "c", "Finds replugged ports by name, without opening one twice");
+
+        // An expression pedal flooding us must not hold up the switches or the UI
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        send ({});
+        for (int k = 0; k < 20000; ++k)
+            midi.handleIncomingMidiMessage (nullptr, cc (11, k % 128));
+        pump (60);
+        send ({ cc (30, 127) });
+        check (juce::Time::getMillisecondCounterHiRes() - start < 1000, "20000 pedal messages are handled in " + juce::String (juce::Time::getMillisecondCounterHiRes() - start, 0) + " ms");
+
+        // With an amp loading in the background, stepping quickly must end on the last one asked for
+        s.addFile (models.getChildFile ("wavenet_a1_standard.nam"));
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        s.savePreset (folders.presets().getChildFile ("2 crunch.pedalo"));
+        for (int k : { 0, 1, 2, 1, 0 })
+            midi.handleIncomingMidiMessage (nullptr, M::programChange (1, k));
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        pump (60);
+        check (! s.isLoading() && s.blocks().size() == 2 && bass() == 1.0f && m.getCurrentPreset().getFileName() == "1 clean.pedalo", "Fast preset changes end on the last one");
+        juce::ignoreUnused (gate);
+
+        MidiPanel panel (midi, s);
+        pump (50);
+        for (int k = 0; k < 10; ++k)
+        {
+            midi.learn ({ true, s.blocks()[0]->uid });
+            pump (5);
+            send ({ cc (50 + k, 127), cc (50 + k, 0) }, 2);
+        }
+        check (s.blocks()[0]->midi.number == 59, "The settings window follows along");
+    }
+    pump (30);
+    e.stop();
+    e.setChain ({});
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+static void testPlugin()
+{
+    TempFolder t;
+    check (fixture.exists(), "Fixture plug-in was built");
+    juce::KnownPluginList list;
+    PluginScanner scanner (list, juce::File::getSpecialLocation (juce::File::currentExecutableFile));
+    juce::Array<PluginScanner::Failure> failed;
+    bool finished = false;
+    scanner.onFinished = [&] (auto f) { failed = f; finished = true; };
+    const auto scan = [&] (juce::StringArray files, const char* mode)
+    {
+        setEnvironment ("PEDALO_FIXTURE", mode);
+        finished = false;
+        scanner.startFiles (files);
+        const auto ok = pumpUntil ([&] { return finished; }, 40000);
+        setEnvironment ("PEDALO_FIXTURE", nullptr);
+        return ok;
+    };
+
+    const auto garbage = t.folder.getChildFile ("garbage.vst3");
+    garbage.replaceWithText ("not a dll");
+    check (scan ({ garbage.getFullPathName() }, "") && failed.size() == 1, "A garbage .vst3 is reported: " + (failed.isEmpty() ? juce::String() : failed[0].reason));
+    check (scan ({ fixture.getFullPathName() }, "crash") && failed.size() == 1 && list.getNumTypes() == 0, "We survive a plug-in that crashes while scanning: " + (failed.isEmpty() ? juce::String() : failed[0].reason));
+    check (scan ({ fixture.getFullPathName() }, "crash-second") && failed.size() == 1 && list.getNumTypes() == 0, "A plug-in that can be listed but crashes when loaded is rejected");
+    scanner.timeoutMs = 3000;
+    check (scan ({ fixture.getFullPathName() }, "hang") && failed.size() == 1 && failed[0].reason == "Timed out", "We survive a plug-in that hangs");
+    scanner.timeoutMs = 30000;
+    check (scan ({ fixture.getFullPathName() }, "") && failed.isEmpty() && list.getNumTypes() == 1, "Finds a healthy plug-in");
+    check (list.getBlacklistedFiles().size() == 1, "A plug-in that works again leaves the blacklist");
+    if (list.getNumTypes() != 1)
+        return;
+
+    Engine e;
+    e.start ({ 48000, 64 });
+    {
+        Session s (e);
+        const auto uid = s.addPlugin (list.getTypes()[0]);
+        check (pumpUntil ([&] { return ! s.isLoading(); }, 10000) && s.find (uid)->error.isEmpty(), "Hosts it " + s.find (uid)->error);
+        const auto plug = [&] { return dynamic_cast<PluginBlock*> (s.find (uid).get()); };
+        if (plug()->getInstance() == nullptr)
+            return;
+        const auto in = sine (1000, 48000, 24000, 0.4f);
+        settle (e);
+        checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.2, 1e-3, "Audio goes through the plug-in");
+        check (s.chainLatencySamples() == 64, "Its latency is reported");
+
+        plug()->getInstance()->getParameters()[0]->setValueNotifyingHost (0.25f);
+        run (e, in, 64);
+        const auto saved = s.toTree();
+        s.loadDefault();
+        settle (e);
+        checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.4, 1e-3, "Removing the plug-in takes it out of the signal");
+        check (s.fromTree (saved) && pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Restores a preset with a plug-in");
+        settle (e);
+        checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.1, 1e-3, "The plug-in's own settings are restored");
+
+        const auto id = s.blocks()[0]->uid;
+        juce::StringArray names;
+        for (auto* p : dynamic_cast<PluginBlock&> (*s.find (id)).getInstance()->getParameters())
+        {
+            names.add (p->getName (30));
+            if (names.strings.getLast() == "Poison")
+                p->setValueNotifyingHost (1.0f);
+        }
+        check (names.contains ("Poison"), "Plug-in parameters are visible: " + names.joinIntoString (", "));
+        const auto out = run (e, in, 64);
+        check (std::all_of (out.begin(), out.end(), [] (float x) { return std::isfinite (x); }) && s.find (id)->faulted, "A plug-in that outputs NaN is bypassed");
+        pump (120);
+        check (s.find (id)->error.isNotEmpty(), "... and the user is told");
+        s.setBypassed (id, false);
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        settle (e);
+        checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.1, 1e-3, "The power button revives it");
+
+        // A plug-in in a modal loop of its own: others may be removed, but nothing may be deleted under it
+        PluginReaper::graceMs = 200;
+        pumpUntil ([] { return PluginReaper::numWaiting() == 0; }, 5000);
+        const auto second = s.addPlugin (list.getTypes()[0]);
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        settle (e);
+        s.remove (second);
+        settle (e);
+        s.addPlugin (list.getTypes()[0]);
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        settle (e);
+        pumpUntil ([] { return PluginReaper::numWaiting() == 0; }, 5000);
+        s.remove (s.blocks()[1]->uid);
+        run (e, in, 64);
+        e.collectGarbage();
+        const auto waiting = PluginReaper::numWaiting();
+        setEnvironment ("PEDALO_FIXTURE", "modal");
+        s.toTree();
+        setEnvironment ("PEDALO_FIXTURE", nullptr);
+        check (waiting == 1 && PluginReaper::numWaiting() == 1, "Nothing is deleted while a plug-in runs its own modal loop");
+        check (pumpUntil ([] { return PluginReaper::numWaiting() == 0; }, 5000), "... and it is deleted afterwards");
+
+        // Uninstalled plug-in: state must survive a load/save cycle
+        auto missing = saved.createCopy();
+        auto child = missing.getChild (0);
+        child.setProperty ("plugin", child["plugin"].toString().replace ("HostFixture.vst3", "Gone.vst3"), nullptr);
+        s.fromTree (missing);
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        check (s.blocks()[0]->error.isNotEmpty() && s.toTree().getChild (0)["state"] == child["state"], "A missing plug-in is reported and its settings are kept: " + s.blocks()[0]->error);
+    }
+    pump (50);
+    e.stop();
+    e.setChain ({});
+    PluginReaper::collectAll();
+    check (PluginReaper::numWaiting() == 0, "Shutdown leaves no plug-in behind");
+}
+
+static void testTuner()
+{
+    struct { const char* name; double hz; } strings[] { { "B0", 30.868 }, { "E1", 41.203 }, { "D2", 73.416 }, { "E2", 82.407 }, { "A2", 110.0 }, { "D3", 146.832 }, { "G3", 195.998 }, { "B3", 246.942 }, { "E4", 329.628 }, { "E6", 1318.51 } };
+    for (auto sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        double worst = 0;
+        bool namesRight = true;
+        const auto size = juce::jlimit (2048, PitchDetector::windowSize, (int) (sr * 0.09));
+        for (auto& s : strings)
+            for (auto cents : { -20.0, 0.0, 7.0 })
+            {
+                // Plucked-string-like: weak fundamental, strong 2nd harmonic, some hiss
+                const auto hz = s.hz * std::pow (2.0, cents / 1200);
+                auto x = noise (size, 0.002f);
+                for (int i = 0; i < size; ++i)
+                    for (int h = 1; h <= 6; ++h)
+                        x[(size_t) i] += (float) (0.1 * (h == 1 ? 0.5 : 1.0 / h) * std::sin (juce::MathConstants<double>::twoPi * hz * h * i / sr + h));
+                const auto found = PitchDetector::detect (x.data(), size, sr);
+                if (! found) { namesRight = false; std::cout << "        nothing found for " << s.name << std::endl; continue; }
+                const auto n = PitchDetector::toNote (*found);
+                namesRight = namesRight && n.name == s.name;
+                worst = juce::jmax (worst, std::abs (n.cents - cents));
+            }
+        check (namesRight, juce::String (sr) + " Hz: every string is named correctly");
+        check (worst < 2.0, juce::String (sr) + " Hz: worst error " + juce::String (worst, 2) + " cents");
+    }
+    const auto hiss = noise (4096, 0.0005f);
+    check (! PitchDetector::detect (hiss.data(), 4096, 48000), "Silence shows no note");
+}
+
+static void testUi (const juce::File& snapshots)
+{
+    TempFolder t;
+    style::LookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    {
+        Engine e;
+        e.start ({ 48000, 64 });
+        juce::AudioDeviceManager devices;
+        juce::KnownPluginList list;
+        PluginScanner scanner (list, {});
+        Session s (e);
+        s.loadDefault();
+        MidiController midi (s);
+        MainComponent m (s, devices, list, scanner, midi, AppFolders { t.folder });
+        const auto snap = [&] (const juce::String& name)
+        {
+            if (snapshots == juce::File())
+                return;
+            const auto image = m.createComponentSnapshot (m.getLocalBounds(), true, 1.0f);
+            const auto f = snapshots.getChildFile (name + ".png");
+            f.deleteFile();
+            juce::FileOutputStream stream (f);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+        };
+        pump (100);
+        snap ("empty");
+
+        juce::AudioBuffer<float> cab (1, 4800);
+        cab.clear();
+        cab.setSample (0, 0, 1.0f);
+        dsputil::Biquad hp, lp, pk;
+        hp.highPass (48000, 95, 1.2);
+        lp.lowPass (48000, 4800, 0.9);
+        pk.peak (48000, 2700, 1.4, 7);
+        for (auto* q : { &hp, &lp, &pk })
+            q->process (cab.getWritePointer (0), 4800, 0);
+        writeWav (t.folder.getChildFile ("V30 SM57 center.wav"), cab, 48000);
+        models.getChildFile ("wavenet.nam").copyFileTo (t.folder.getChildFile (juce::String (u8"브리티시 크런치.nam")));
+        s.loadFile (s.blocks()[1]->uid, t.folder.getChildFile (juce::String (u8"브리티시 크런치.nam")));
+        s.loadFile (s.blocks()[3]->uid, t.folder.getChildFile ("V30 SM57 center.wav"));
+        s.blocks()[2]->param ("bass")->set (4);
+        s.blocks()[2]->param ("mid")->set (-5);
+        s.blocks()[2]->param ("presence")->set (3);
+        check (pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Loads models with the UI attached");
+        run (e, sine (110, 48000, 4800, 0.2f), 64);
+        pump (100);
+        snap ("loaded");
+
+        m.filesDropped ({ t.folder.getChildFile ("V30 SM57 center.wav").getFullPathName() }, 2000, 300);
+        check (s.blocks().size() == 5, "Dropping an IR on empty space adds a block");
+        for (int k = 0; k < 40; ++k) // hammer rebuilds
+        {
+            const auto uid = s.add (BlockType::eq, k % 3);
+            pump (2);
+            s.move (uid, 4);
+            s.remove (uid);
+        }
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+        pump (60);
+        m.setSize (820, 560);
+        snap ("small");
+        m.setSize (1240, 640);
+        m.setTunerVisible (true);
+        for (int k = 0; k < 12; ++k)
+        {
+            run (e, sine (110.3, 48000, 4800, 0.2f), 64);
+            pump (40);
+        }
+        snap ("tuner");
+        m.setTunerVisible (false);
+        s.blocks()[1]->midi = { MidiTrigger::Kind::cc, 1, 80 };
+        midi.setTrigger (MidiController::nextPreset, { MidiTrigger::Kind::cc, 1, 81 });
+        pump (60);
+        snap ("midi-cards");
+        if (snapshots != juce::File())
+        {
+            midi.learn ({ true, s.blocks()[2]->uid });
+            MidiPanel p (midi, s);
+            p.setSize (560, 760);
+            const auto f = snapshots.getChildFile ("midi-panel.png");
+            f.deleteFile();
+            juce::FileOutputStream stream (f);
+            juce::PNGImageFormat().writeImageToStream (p.createComponentSnapshot (p.getLocalBounds()), stream);
+        }
+        {
+            AboutPanel p;
+            const auto has = [] (AboutPanel::Page page, const char* what) { return AboutPanel::textFor (page).contains (what); };
+            check (has (AboutPanel::privacy, "%APPDATA%\\Pedalo") && has (AboutPanel::licence, "GNU AFFERO GENERAL PUBLIC LICENSE") && has (AboutPanel::licence, "END OF TERMS AND CONDITIONS")
+                       && has (AboutPanel::notices, "Neural Amp Modeler Core") && has (AboutPanel::notices, "Mozilla Public License"), "The about window holds the privacy policy and every licence");
+            for (int k = 0; k < AboutPanel::numPages; ++k)
+            {
+                p.show ((AboutPanel::Page) k);
+                if (snapshots == juce::File())
+                    continue;
+                const auto f = snapshots.getChildFile ("about-" + juce::String (k) + ".png");
+                f.deleteFile();
+                juce::FileOutputStream stream (f);
+                juce::PNGImageFormat().writeImageToStream (p.createComponentSnapshot (p.getLocalBounds()), stream);
+            }
+            m.showAbout();
+            pump (50);
+            m.showAbout();
+        }
+        e.stop();
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    check (true, "UI opens, rebuilds and closes cleanly");
+}
+
+static void bench()
+{
+    TempFolder t;
+    juce::AudioBuffer<float> cab (1, 9600); // 200 ms
+    juce::Random r (2);
+    for (int i = 0; i < 9600; ++i)
+        cab.setSample (0, i, (r.nextFloat() - 0.5f) * std::exp (-i / 900.0f));
+    writeWav (t.folder.getChildFile ("cab.wav"), cab, 48000);
+    for (auto* name : { "wavenet_a1_standard.nam", "A2.nam", "lstm.nam" })
+        for (auto [sr, block] : { std::pair { 48000.0, 32 }, { 48000.0, 64 }, { 48000.0, 128 }, { 44100.0, 64 } })
+        {
+            auto nam = std::make_shared<NamBlock>();
+            auto ir = std::make_shared<IrBlock>();
+            juce::String error;
+            nam->loadFile (models.getChildFile (name), error);
+            ir->loadFile (t.folder.getChildFile ("cab.wav"), error);
+            Engine e;
+            e.setChain ({ std::make_shared<GateBlock>(), nam, std::make_shared<EqBlock>(), ir });
+            e.start ({ sr, block });
+            const auto in = noise (block, 0.2f);
+            std::vector<float> l ((size_t) block), rr ((size_t) block);
+            const float* i[] { in.data() };
+            float* o[] { l.data(), rr.data() };
+            std::vector<double> times;
+            for (int k = 0; k < (int) (sr * 2) / block; ++k)
+            {
+                const auto start = juce::Time::getHighResolutionTicks();
+                e.process (i, 1, o, 2, block);
+                times.push_back (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start));
+            }
+            e.stop();
+            std::sort (times.begin(), times.end());
+            const auto budget = block / sr;
+            const auto median = 100 * times[times.size() / 2] / budget, p999 = 100 * times[(size_t) ((double) times.size() * 0.999)] / budget;
+            check (p999 < 50, juce::String (name).paddedRight (' ', 25) + juce::String (sr / 1000, 1) + " kHz / " + juce::String (block).paddedLeft (' ', 3)
+                              + ": median " + juce::String (median, 1) + "%, 99.9th percentile " + juce::String (p999, 1) + "% of real time");
+        }
+}
+
+//============================================================================== real plug-ins, by hand
+// PedaloTests scan-installed <list.xml>          scans this machine the way the app does
+// PedaloTests host <list.xml> <index> [png]      loads one of them and puts it through its paces
+static int scanInstalled (const juce::File& output)
+{
+    juce::KnownPluginList list;
+    PluginScanner scanner (list, juce::File::getSpecialLocation (juce::File::currentExecutableFile));
+    bool finished = false;
+    const auto start = juce::Time::getMillisecondCounter();
+    scanner.onFinished = [&] (auto failed)
+    {
+        for (auto& f : failed)
+            std::cout << "FAILED " << f.path << " : " << f.reason << std::endl;
+        finished = true;
+    };
+    scanner.start (true);
+    std::cout << scanner.numTotal() << " files" << std::endl;
+    pumpUntil ([&] { return finished; }, 540000);
+    list.createXml()->writeTo (output);
+    const auto types = list.getTypes();
+    for (int i = 0; i < types.size(); ++i)
+        std::cout << i << "\t" << (types[i].isInstrument ? "INST" : "FX") << "\t" << types[i].manufacturerName << "\t" << types[i].name << "\t"
+                  << types[i].numInputChannels << "/" << types[i].numOutputChannels << std::endl;
+    std::cout << "took " << (juce::Time::getMillisecondCounter() - start) / 1000 << " s" << std::endl;
+    return finished ? 0 : 1;
+}
+
+#if JUCE_WINDOWS
+static void dumpStack (HANDLE thread, CONTEXT context)
+{
+    const auto process = GetCurrentProcess();
+    SymSetOptions (SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    SymInitialize (process, nullptr, TRUE);
+    STACKFRAME64 f {};
+    f.AddrPC = { context.Rip, 0, AddrModeFlat };
+    f.AddrFrame = { context.Rbp, 0, AddrModeFlat };
+    f.AddrStack = { context.Rsp, 0, AddrModeFlat };
+    for (int i = 0; i < 40 && StackWalk64 (IMAGE_FILE_MACHINE_AMD64, process, thread, &f, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset != 0; ++i)
+    {
+        char module[MAX_PATH] = "?", buffer[sizeof (SYMBOL_INFO) + 256] {};
+        const auto base = SymGetModuleBase64 (process, f.AddrPC.Offset);
+        GetModuleFileNameA ((HMODULE) base, module, MAX_PATH);
+        auto* symbol = reinterpret_cast<SYMBOL_INFO*> (buffer);
+        symbol->SizeOfStruct = sizeof (SYMBOL_INFO);
+        symbol->MaxNameLen = 255;
+        DWORD64 offset = 0;
+        const auto named = SymFromAddr (process, f.AddrPC.Offset, &offset, symbol);
+        const auto* slash = std::strrchr (module, '\\');
+        std::printf ("    #%02d %s+0x%llx %s\n", i, slash != nullptr ? slash + 1 : module, (unsigned long long) (f.AddrPC.Offset - base), named ? symbol->Name : "");
+    }
+    std::fflush (stdout);
+}
+
+/** Prints where we crashed, or where the main thread is stuck after `hangSeconds`. */
+static void installDiagnostics (int hangSeconds)
+{
+    SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    SetUnhandledExceptionFilter ([] (EXCEPTION_POINTERS* e) -> LONG
+    {
+        std::printf ("CRASH code %08lx thread %lu\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId());
+        dumpStack (GetCurrentThread(), *e->ContextRecord);
+        TerminateProcess (GetCurrentProcess(), 139);
+        return EXCEPTION_EXECUTE_HANDLER;
+    });
+    static HANDLE mainThread;
+    DuplicateHandle (GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &mainThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    std::thread ([hangSeconds]
+    {
+        Sleep ((DWORD) hangSeconds * 1000);
+        SuspendThread (mainThread);
+        CONTEXT c {};
+        c.ContextFlags = CONTEXT_FULL;
+        GetThreadContext (mainThread, &c);
+        std::printf ("HANG: main thread is at\n");
+        dumpStack (mainThread, c);
+        EnumWindows ([] (HWND h, LPARAM) -> BOOL
+        {
+            DWORD pid = 0;
+            const auto tid = GetWindowThreadProcessId (h, &pid);
+            if (pid == GetCurrentProcessId() && IsWindowVisible (h))
+            {
+                char title[200] {}, name[200] {};
+                RECT rc {};
+                InternalGetWindowText (h, reinterpret_cast<LPWSTR> (title), 100);
+                GetClassNameA (h, name, 200);
+                GetWindowRect (h, &rc);
+                std::printf ("  WINDOW '%ls' class %s %ldx%ld thread %lu enabled %d\n", reinterpret_cast<LPWSTR> (title), name, rc.right - rc.left, rc.bottom - rc.top, tid, IsWindowEnabled (h));
+            }
+            return TRUE;
+        }, 0);
+        const auto snapshot = CreateToolhelp32Snapshot (TH32CS_SNAPTHREAD, 0);
+        THREADENTRY32 t { sizeof (THREADENTRY32) };
+        for (auto more = Thread32First (snapshot, &t); more; more = Thread32Next (snapshot, &t))
+        {
+            if (t.th32OwnerProcessID != GetCurrentProcessId() || t.th32ThreadID == GetCurrentThreadId() || t.th32ThreadID == GetThreadId (mainThread))
+                continue;
+            if (const auto h = OpenThread (THREAD_ALL_ACCESS, FALSE, t.th32ThreadID))
+            {
+                SuspendThread (h);
+                CONTEXT tc {};
+                tc.ContextFlags = CONTEXT_FULL;
+                GetThreadContext (h, &tc);
+                std::printf (" THREAD %lu\n", t.th32ThreadID);
+                dumpStack (h, tc);
+                ResumeThread (h);
+                CloseHandle (h);
+            }
+        }
+        TerminateProcess (GetCurrentProcess(), 124);
+    }).detach();
+}
+#else
+static void installDiagnostics (int) {} // macOS writes crash reports itself; use "sample" for hangs
+#endif
+
+/** Narrows down plug-ins that hang while being destroyed. Flags: e = open editor, s = restore state,
+    2 = destroy while a second instance is alive, l = destroy long after the editor has closed. */
+static int lifecycle (const juce::File& listFile, int index, const juce::String& flags)
+{
+    juce::KnownPluginList list;
+    list.recreateFromXml (*juce::parseXML (listFile));
+    juce::AudioPluginFormatManager formats;
+    juce::addDefaultFormatsToManager (formats);
+    juce::String error;
+    const auto make = [&] { return formats.createPluginInstance (list.getTypes()[index], 48000, 128, error); };
+    auto a = make();
+    std::unique_ptr<juce::AudioPluginInstance> b;
+    a->prepareToPlay (48000, 128);
+    juce::AudioBuffer<float> audio (2, 128);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 200; ++i)
+    {
+        audio.clear();
+        a->processBlock (audio, midi);
+    }
+    pump (500);
+    if (flags.contains ("e"))
+    {
+        juce::DocumentWindow w ("editor", juce::Colours::black, 0);
+        w.setUsingNativeTitleBar (true);
+        w.setContentOwned (a->createEditorIfNeeded(), true);
+        w.setVisible (true);
+        pump (2500);
+        w.clearContentComponent();
+    }
+    if (flags.contains ("s"))
+    {
+        juce::MemoryBlock state;
+        a->getStateInformation (state);
+        a->setStateInformation (state.getData(), (int) state.getSize());
+    }
+    if (flags.contains ("2"))
+        b = make();
+    if (flags.contains ("l"))
+        pump (3000);
+    a->releaseResources();
+    const auto start = juce::Time::getMillisecondCounter();
+    a.reset();
+    std::cout << "destroyed in " << juce::Time::getMillisecondCounter() - start << " ms" << std::endl;
+    b.reset();
+    std::cout << "second destroyed" << std::endl;
+    return 0;
+}
+
+static int hostInstalled (const juce::File& listFile, int index, const juce::File& png)
+{
+    style::LookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    TempFolder t;
+    juce::KnownPluginList list;
+    list.recreateFromXml (*juce::parseXML (listFile));
+    const auto d = list.getTypes()[index];
+    std::cout << "== " << d.manufacturerName << " / " << d.name << std::endl;
+    Engine e;
+    e.start ({ 48000, 128 });
+    {
+        juce::AudioDeviceManager devices;
+        PluginScanner scanner (list, {});
+        Session s (e);
+        MidiController midi (s);
+        MainComponent m (s, devices, list, scanner, midi, AppFolders { t.folder });
+        auto start = juce::Time::getMillisecondCounterHiRes();
+        auto uid = s.addPlugin (d);
+        const auto loaded = pumpUntil ([&] { return ! s.isLoading(); }, 40000);
+        check (loaded && s.find (uid)->error.isEmpty(), "loads in " + juce::String (juce::Time::getMillisecondCounterHiRes() - start, 0) + " ms " + s.find (uid)->error);
+        const auto instance = [&] { return dynamic_cast<PluginBlock&> (*s.find (uid)).getInstance(); };
+        if (instance() == nullptr)
+            return 1;
+        std::cout << "        file " << d.fileOrIdentifier << std::endl;
+        std::cout << "        channels " << instance()->getMainBusNumInputChannels() << "/" << instance()->getMainBusNumOutputChannels()
+                  << " total " << instance()->getTotalNumInputChannels() << "/" << instance()->getTotalNumOutputChannels()
+                  << " latency " << instance()->getLatencySamples() << " params " << instance()->getParameters().size() << std::endl;
+
+        // Audio runs on its own thread from here on, in real time, as it does in the app
+        std::atomic<bool> stop { false }, finite { true };
+        std::atomic<float> peak { 0 };
+        std::atomic<double> worst { 0 }, sum { 0 };
+        std::atomic<int> blocks { 0 };
+        std::thread audio ([&]
+        {
+            const auto in = sine (196, 48000, 48000, 0.2f);
+            std::vector<float> l (128), r (128);
+            float* o[] { l.data(), r.data() };
+            auto next = juce::Time::getMillisecondCounterHiRes();
+            for (size_t pos = 0; ! stop; pos = (pos + 128) % (48000 - 128))
+            {
+                const float* i[] { in.data() + pos };
+                const auto before = juce::Time::getMillisecondCounterHiRes();
+                e.process (i, 1, o, 2, 128);
+                const auto took = juce::Time::getMillisecondCounterHiRes() - before;
+                sum = sum + took;
+                worst = juce::jmax (worst.load(), took);
+                ++blocks;
+                for (auto x : l)
+                {
+                    finite = finite && std::isfinite (x);
+                    peak = juce::jmax (peak.load(), std::abs (x));
+                }
+                next += 128 / 48.0;
+                if (const auto wait = next - juce::Time::getMillisecondCounterHiRes(); wait > 1)
+                    juce::Thread::sleep ((int) wait);
+            }
+        });
+        pump (2000);
+        check (finite && ! s.find (uid)->faulted, "audio is finite, peak " + juce::String (peak.load(), 3));
+        std::cout << "        cpu mean " << juce::String (100 * sum / blocks / (128 / 48.0), 1) << "% worst block " << juce::String (worst.load(), 2) << " ms of 2.67" << std::endl;
+
+        const auto windowsBefore = juce::TopLevelWindow::getNumTopLevelWindows();
+        start = juce::Time::getMillisecondCounterHiRes();
+        m.openEditor (uid);
+        const auto openMs = juce::Time::getMillisecondCounterHiRes() - start;
+        pump (2500);
+        auto* w = juce::TopLevelWindow::getNumTopLevelWindows() > windowsBefore ? juce::TopLevelWindow::getTopLevelWindow (juce::TopLevelWindow::getNumTopLevelWindows() - 1) : nullptr;
+        check (w != nullptr && w->getWidth() > 50 && w->getHeight() > 50, "editor opens in " + juce::String (openMs, 0) + " ms, size " + (w != nullptr ? w->getBounds().toString() : juce::String()));
+       #if JUCE_WINDOWS
+        if (w != nullptr && png != juce::File())
+        {
+            const auto h = (HWND) w->getWindowHandle();
+            RECT rc;
+            GetWindowRect (h, &rc);
+            const auto width = rc.right - rc.left, height = rc.bottom - rc.top;
+            const auto screen = GetDC (nullptr);
+            const auto dc = CreateCompatibleDC (screen);
+            BITMAPINFO info {};
+            info.bmiHeader = { sizeof (BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB };
+            void* bits = nullptr;
+            const auto bitmap = CreateDIBSection (dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+            SelectObject (dc, bitmap);
+            PrintWindow (h, dc, 2);
+            juce::Image image (juce::Image::RGB, width, height, false);
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                {
+                    const auto c = static_cast<juce::uint32*> (bits)[y * width + x];
+                    image.setPixelAt (x, y, juce::Colour ((juce::uint8) (c >> 16), (juce::uint8) (c >> 8), (juce::uint8) c));
+                }
+            png.deleteFile();
+            juce::FileOutputStream stream (png);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+            DeleteObject (bitmap);
+            DeleteDC (dc);
+            ReleaseDC (nullptr, screen);
+        }
+       #endif
+
+        // Preset round trip, with the editor still open
+        const auto saved = s.toTree();
+        std::cout << "        state " << saved.getChild (0)["state"].toString().length() / 1024 << " KB (base64)" << std::endl;
+        start = juce::Time::getMillisecondCounterHiRes();
+        s.fromTree (saved);
+        const auto reloaded = pumpUntil ([&] { return ! s.isLoading(); }, 40000);
+        check (reloaded, "preset reloads in " + juce::String (juce::Time::getMillisecondCounterHiRes() - start, 0) + " ms");
+        uid = s.blocks()[0]->uid;
+        check (s.find (uid)->error.isEmpty(), "no error after reload " + s.find (uid)->error);
+        pump (800);
+        check (s.toTree().getChild (0)["state"].toString().isNotEmpty(), "still answers after reload");
+        m.openEditor (uid);
+        pump (500);
+
+        // Together with a NAM amp and a cabinet: plug-in -> NAM -> IR, then NAM -> IR -> plug-in
+        juce::AudioBuffer<float> cab (1, 4800);
+        for (int i = 0; i < 4800; ++i)
+            cab.setSample (0, i, std::exp (-i / 60.0f) * std::cos (i * 0.25f));
+        writeWav (t.folder.getChildFile ("cab.wav"), cab, 44100);
+        s.addFile (models.getChildFile ("wavenet_a1_standard.nam"));
+        s.addFile (t.folder.getChildFile ("cab.wav"));
+        pumpUntil ([&] { return ! s.isLoading(); }, 20000);
+        for (auto* order : { "plug-in > NAM > IR", "NAM > IR > plug-in" })
+        {
+            pump (400);
+            peak = 0;
+            sum = 0;
+            blocks = 0;
+            pump (1200);
+            check (finite && std::none_of (s.blocks().begin(), s.blocks().end(), [] (auto& b) { return b->faulted || b->error.isNotEmpty(); }),
+                   juce::String (order) + ": finite, peak " + juce::String (peak.load(), 3) + ", cpu " + juce::String (100 * sum / juce::jmax (1, blocks.load()) / (128 / 48.0), 1) + "%");
+            s.move (uid, 2);
+        }
+
+        // Another sample rate and buffer size
+        stop = true;
+        audio.join();
+        e.stop();
+        e.start ({ 44100, 480 });
+        const auto out = run (e, sine (196, 44100, 44100, 0.2f), 480);
+        check (std::all_of (out.begin(), out.end(), [] (float x) { return std::isfinite (x); }) && ! s.find (uid)->faulted, "works at 44.1 kHz / 480");
+        s.remove (uid);
+        pump (200);
+        m.closeEditors();
+        e.stop();
+        e.setChain ({});
+    }
+    PluginReaper::collectAll();
+    check (true, "closes cleanly");
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    exitImmediately (failures == 0 ? 0 : 1); // as the app does
+}
+
+/** Manual: opens every real MIDI input the way the app does and prints what arrives. */
+static int midiMonitor (int seconds, const juce::File& png)
+{
+    style::LookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    int bad = 0;
+    {
+        Engine e;
+        Session s (e);
+        MidiController midi (s);
+        // A stale identifier, as after replugging: must be found by name
+        juce::XmlElement xml ("MIDI");
+        for (auto& d : juce::MidiInput::getAvailableDevices())
+        {
+            auto* x = xml.createNewChildElement ("DEVICE");
+            x->setAttribute ("name", d.name);
+            x->setAttribute ("id", "stale");
+        }
+        for (int round = 0; round < 3; ++round) // closing and reopening must work too
+            midi.fromXml (xml);
+        for (auto& d : midi.getDevices())
+        {
+            std::cout << d.info.name << " [" << d.info.identifier << "] " << (d.connected ? "open" : "NOT OPEN") << std::endl;
+            bad += d.connected ? 0 : 1;
+        }
+        MidiPanel panel (midi, s);
+        if (png != juce::File())
+        {
+            png.deleteFile();
+            juce::FileOutputStream stream (png);
+            juce::PNGImageFormat().writeImageToStream (panel.createComponentSnapshot (panel.getLocalBounds()), stream);
+        }
+        juce::String shown;
+        for (int i = 0; i < seconds * 50; ++i)
+        {
+            pump (20);
+            if (midi.lastMessage() != shown)
+                std::cout << (shown = midi.lastMessage()) << std::endl;
+        }
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    return bad;
+}
+
+/** Manual: measures a real device, silently.
+    PedaloTests device-check <type> <device> <seconds per size> <sizes, comma separated or "all">
+    The chain is gate, standard NAM, EQ, cab, fed with noise; the output stays muted, and that is checked too. */
+static int deviceCheck (const juce::String& typeName, const juce::String& name, int seconds, const juce::String& sizeList)
+{
+    struct Probe : juce::AudioIODeviceCallback
+    {
+        Engine engine;
+        std::vector<float> noiseData = noise (1 << 16, 0.2f);
+        size_t noisePos = 0;
+        std::vector<juce::int64> begin, end; // reserved in advance
+        std::vector<int> sizes;
+        float inPeak = 0, outPeak = 0;
+        std::atomic<bool> recording { false };
+        int priority = 0;
+
+        void audioDeviceAboutToStart (juce::AudioIODevice* d) override { engine.audioDeviceAboutToStart (d); }
+        void audioDeviceStopped() override { engine.stop(); }
+        void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext&) override
+        {
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            for (int c = 0; c < numIn; ++c)
+                inPeak = juce::jmax (inPeak, juce::FloatVectorOperations::findMaximum (in[c], n));
+            if (noisePos + (size_t) n > noiseData.size())
+                noisePos = 0;
+            const float* source[] { noiseData.data() + noisePos };
+            noisePos += (size_t) n;
+            engine.process (source, 1, out, numOut, n);
+            for (int c = 0; c < numOut; ++c)
+                for (int i = 0; i < n; ++i)
+                    outPeak = juce::jmax (outPeak, std::abs (out[c][i]));
+            if (recording && begin.size() < begin.capacity())
+            {
+               #if JUCE_WINDOWS
+                priority = GetThreadPriority (GetCurrentThread());
+               #endif
+                begin.push_back (t0);
+                end.push_back (juce::Time::getHighResolutionTicks());
+                sizes.push_back (n);
+            }
+        }
+    };
+
+    TempFolder t;
+    juce::AudioBuffer<float> cab (1, 9600);
+    juce::Random r (2);
+    for (int i = 0; i < 9600; ++i)
+        cab.setSample (0, i, (r.nextFloat() - 0.5f) * std::exp (-i / 900.0f));
+    writeWav (t.folder.getChildFile ("cab.wav"), cab, 48000);
+
+    Probe probe;
+    probe.engine.muted = true;
+    auto nam = std::make_shared<NamBlock>();
+    auto ir = std::make_shared<IrBlock>();
+    juce::String error;
+    nam->loadFile (models.getChildFile ("wavenet_a1_standard.nam"), error);
+    ir->loadFile (t.folder.getChildFile ("cab.wav"), error);
+    probe.engine.setChain ({ std::make_shared<GateBlock>(), nam, std::make_shared<EqBlock>(), ir });
+
+    int bad = 0;
+    {
+        juce::AudioDeviceManager devices;
+        juce::OwnedArray<juce::AudioIODeviceType> types;
+        devices.createAudioDeviceTypes (types);
+        juce::AudioIODeviceType* type = nullptr;
+        for (auto* x : types)
+            if (x->getTypeName() == typeName)
+                type = x;
+        if (type == nullptr)
+            return 1;
+        type->scanForDevices();
+        std::cout << typeName << ": out " << type->getDeviceNames (false).joinIntoString (" | ") << "; in " << type->getDeviceNames (true).joinIntoString (" | ") << std::endl;
+        const auto pick = [&] (bool input) { for (auto& d : type->getDeviceNames (input)) if (d.contains (name)) return d; return juce::String(); };
+        std::unique_ptr<juce::AudioIODevice> device (type->createDevice (pick (false), pick (true)));
+        if (device == nullptr)
+        {
+            std::cout << "no such device" << std::endl;
+            return 1;
+        }
+        const auto available = device->getAvailableBufferSizes();
+        std::cout << device->getName() << "\nchannels in: " << device->getInputChannelNames().joinIntoString (", ") << " out: " << device->getOutputChannelNames().joinIntoString (", ") << "\nrates:";
+        for (auto x : device->getAvailableSampleRates())
+            std::cout << " " << x;
+        std::cout << "\nrate now " << device->getCurrentSampleRate() << ", default buffer " << device->getDefaultBufferSize() << ", sizes:";
+        for (auto x : available)
+            std::cout << " " << x;
+        std::cout << std::endl;
+
+        juce::Array<int> wanted;
+        if (sizeList == "all")
+            wanted = available;
+        else
+            for (auto& x : juce::StringArray::fromTokens (sizeList, ",", {}))
+                wanted.add (x.getIntValue());
+
+        juce::BigInteger two;
+        two.setRange (0, 2, true);
+        for (auto size : wanted)
+        {
+            const auto openStart = juce::Time::getMillisecondCounterHiRes();
+            error = device->open (two, two, 48000, size);
+            if (error.isNotEmpty())
+            {
+                std::cout << size << ": OPEN FAILED " << error << std::endl;
+                ++bad;
+                continue;
+            }
+            probe.begin.clear(); probe.end.clear(); probe.sizes.clear();
+            const auto room = (size_t) (48000.0 * (seconds + 5) / 16);
+            probe.begin.reserve (room); probe.end.reserve (room); probe.sizes.reserve (room);
+            probe.inPeak = probe.outPeak = 0;
+            device->start (&probe);
+            const auto openMs = juce::Time::getMillisecondCounterHiRes() - openStart;
+            pump (700); // let it settle
+            const auto xrunsBefore = device->getXRunCount();
+            probe.recording = true;
+            pump (seconds * 1000);
+            probe.recording = false;
+            const auto xruns = device->getXRunCount() - xrunsBefore;
+            const auto sr = device->getCurrentSampleRate();
+            const auto actual = device->getCurrentBufferSizeSamples(), li = device->getInputLatencyInSamples(), lo = device->getOutputLatencyInSamples();
+            device->stop();
+            device->close();
+
+            const auto n = probe.begin.size();
+            if (n < 100)
+            {
+                std::cout << size << ": only " << n << " callbacks" << std::endl;
+                ++bad;
+                continue;
+            }
+            const auto toMs = [] (juce::int64 ticks) { return 1000 * juce::Time::highResolutionTicksToSeconds (ticks); };
+            const auto period = 1000.0 * actual / sr;
+            std::vector<double> load, gap;
+            juce::int64 samples = 0;
+            int late = 0, odd = 0;
+            for (size_t i = 0; i < n; ++i)
+            {
+                load.push_back (100 * toMs (probe.end[i] - probe.begin[i]) / period);
+                odd += probe.sizes[i] != actual;
+                if (i > 0)
+                {
+                    samples += probe.sizes[i - 1];
+                    gap.push_back (toMs (probe.begin[i] - probe.begin[i - 1]));
+                    // Double buffered: finishing more than a period after the ideal next start is audible.
+                    late += gap.back() > 2 * period;
+                }
+            }
+            const auto wall = toMs (probe.begin[n - 1] - probe.begin[0]) / 1000;
+            const auto lost = wall * sr - (double) samples;
+            std::sort (load.begin(), load.end());
+            std::sort (gap.begin(), gap.end());
+            const auto at = [] (auto& v, double q) { return v[(size_t) ((double) (v.size() - 1) * q)]; };
+            std::cout << size << (actual != size ? " (got " + juce::String (actual) + ")" : juce::String()) << " @ " << sr
+                      << " | in " << li << " + out " << lo << " = " << juce::String (1000.0 * (li + lo) / sr, 2) << " ms"
+                      << " | load med " << juce::String (at (load, 0.5), 1) << " p99.9 " << juce::String (at (load, 0.999), 1) << " max " << juce::String (load.back(), 1) << " %"
+                      << " | gap med " << juce::String (at (gap, 0.5), 2) << " p99.9 " << juce::String (at (gap, 0.999), 2) << " max " << juce::String (gap.back(), 2) << " of " << juce::String (period, 2) << " ms"
+                      << " | driver xruns " << xruns << ", gaps>2x " << late << ", odd sizes " << odd << ", missing samples " << juce::String (lost, 0)
+                      << " | n " << n << " prio " << probe.priority << " open " << juce::String (openMs, 0) << " ms"
+                      << " | in peak " << juce::String (juce::Decibels::gainToDecibels (probe.inPeak), 1) << " dB, output " << (probe.outPeak == 0.0f ? "silent" : "NOT SILENT") << std::endl;
+            bad += probe.outPeak != 0.0f;
+        }
+        std::cout << "afterwards: rate " << device->getCurrentSampleRate() << ", default buffer " << device->getDefaultBufferSize() << std::endl;
+    }
+    probe.engine.setChain ({});
+    probe.engine.collectGarbage();
+    return bad;
+}
+
+int main (int argc, char* argv[])
+{
+   #if JUCE_WINDOWS
+    SetConsoleOutputCP (CP_UTF8);
+   #endif
+    const juce::ScopedJuceInitialiser_GUI gui;
+
+    // Plug-in scans start this very executable as their child process.
+   #if JUCE_WINDOWS
+    const auto args = juce::StringArray::fromTokens (juce::String (GetCommandLineW()), true);
+   #else
+    juce::StringArray args;
+    for (int i = 0; i < argc; ++i)
+        args.add (juce::String::fromUTF8 (argv[i]));
+   #endif
+    if (args.size() >= 4 && args[1] == PluginScanner::childFlag)
+        return PluginScanner::runChild (args[2].unquoted(), juce::File (args[3].unquoted()));
+
+    if (args.size() >= 6 && args[1] == "device-check")
+        return deviceCheck (args[2].unquoted(), args[3].unquoted(), args[4].getIntValue(), args[5].unquoted());
+    if (args.size() >= 3 && args[1] == "midi-monitor")
+        return midiMonitor (args[2].getIntValue(), args.size() > 3 ? juce::File::getCurrentWorkingDirectory().getChildFile (args[3].unquoted()) : juce::File());
+    if (args.size() >= 3 && args[1] == "scan-installed")
+        return scanInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()));
+    if (args.size() >= 4 && args[1] == "lifecycle")
+    {
+        installDiagnostics (20);
+        return lifecycle (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), args[3].getIntValue(), args[4]);
+    }
+    if (args.size() >= 4 && args[1] == "host")
+        installDiagnostics (45);
+    if (args.size() >= 4 && args[1] == "host")
+        return hostInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), args[3].getIntValue(),
+                              args.size() > 4 ? juce::File::getCurrentWorkingDirectory().getChildFile (args[4].unquoted()) : juce::File());
+
+    const juce::String only = argc > 1 ? argv[1] : "";
+    const auto snapshots = argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File();
+    const auto group = [&] (const char* name, auto test)
+    {
+        if (only.isEmpty() || only == name)
+        {
+            std::cout << name << std::endl;
+            test();
+        }
+    };
+    group ("dsp", testDsp);
+    group ("nam", testNam);
+    group ("ir", testIr);
+    group ("engine", testEngine);
+    group ("session", testSession);
+    group ("midi", testMidi);
+    group ("plugin", testPlugin);
+    group ("tuner", testTuner);
+    group ("ui", [&] { testUi (snapshots); });
+    group ("bench", bench);
+    std::cout << checks - failures << "/" << checks << " passed" << std::endl;
+    return failures == 0 && checks > 0 ? 0 : 1;
+}

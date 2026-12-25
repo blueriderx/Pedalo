@@ -1,0 +1,126 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "AboutPanel.h"
+#include "BlockCard.h"
+#include "MidiPanel.h"
+#include "session/PluginScanner.h"
+
+/** Everything that lives in the app's data folder. */
+struct AppFolders
+{
+    juce::File root;
+    juce::File session() const { return root.getChildFile ("session.pedalo"); }
+    juce::File plugins() const { return root.getChildFile ("plugins.xml"); }
+    juce::File midi() const { return root.getChildFile ("midi.xml"); }
+    juce::File audio() const { return root.getChildFile ("audio.xml"); }
+    juce::File settings() const { return root.getChildFile ("settings.xml"); }
+    juce::File loadingMarker() const { return root.getChildFile ("loading.marker"); }
+    juce::File presets() const { return root.getChildFile ("Presets"); }
+};
+
+class LevelMeter : public juce::Component
+{
+public:
+    void update (float peak);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { clipped = false; repaint(); }
+
+private:
+    float level = -100;
+    bool clipped = false;
+};
+
+class TunerPanel : public juce::Component
+{
+public:
+    void update (std::optional<float> hz);
+    void paint (juce::Graphics&) override;
+
+private:
+    PitchDetector::Note note;
+    float shownCents = 0;
+    bool active = false;
+    int missed = 0;
+};
+
+class MainComponent : public juce::Component,
+                      public juce::FileDragAndDropTarget,
+                      private juce::ChangeListener,
+                      private juce::Timer,
+                      private BlockCard::Listener
+{
+public:
+    MainComponent (Session&, juce::AudioDeviceManager&, juce::KnownPluginList&, PluginScanner&, MidiController&, AppFolders);
+    ~MainComponent() override;
+
+    void showAudioSettings();
+    void showMidiSettings();
+    void showAbout();
+    void stepPreset (int direction);
+    void selectPresetNumber (int index); // 0-based
+    juce::File getCurrentPreset() const { return currentPreset; }
+    void setTunerVisible (bool);
+    void setMuted (bool);
+    void openEditor (int uid) override;
+    void closeEditors();
+    void notify (const juce::String& message); // shown in the status bar for a while
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+private:
+    struct ChainStrip : juce::Component
+    {
+        void paint (juce::Graphics&) override;
+        int dropX = -1;
+    };
+    struct EditorWindow;
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+    void cardDragged (BlockCard&, const juce::MouseEvent&, bool finished) override;
+
+    void rebuildCards();
+    void layoutCards();
+    int insertionIndex (int xInStrip, const BlockCard* ignore) const;
+    void showAddMenu();
+    void scanPlugins (bool all);
+    void refreshPresets();
+    void savePresetAs();
+    void selectPreset (const juce::File&);
+    void refreshInputChannels();
+    void updateStatus();
+
+    Session& session;
+    juce::AudioDeviceManager& devices;
+    juce::KnownPluginList& plugins;
+    PluginScanner& scanner;
+    MidiController& midi;
+    const AppFolders folders;
+
+    juce::TextButton addButton { juce::String (u8"+ 블록 추가") }, tunerButton { juce::String (u8"튜너") }, audioButton { juce::String (u8"오디오 설정") }, midiButton { "MIDI" }, aboutButton { juce::String (u8"정보") },
+                     saveButton { juce::String (u8"저장") }, muteButton { juce::String (u8"음소거") };
+    juce::ComboBox presetBox, inputBox;
+    style::Knob inputKnob, outputKnob, bpmKnob;
+    LevelMeter inputMeter, outputMeter;
+    TunerPanel tuner;
+    juce::Viewport viewport;
+    ChainStrip strip;
+    juce::OwnedArray<BlockCard> cards;
+    std::map<int, std::unique_ptr<EditorWindow>> editors;
+    std::vector<std::unique_ptr<EditorWindow>> closingEditors; // hidden, waiting for a safe moment to be deleted
+    void closeEditor (int uid);
+    juce::Array<juce::File> presetFiles;
+    juce::File currentPreset;
+    std::unique_ptr<juce::AlertWindow> dialog;
+    juce::Component::SafePointer<juce::DialogWindow> audioWindow, midiWindow, aboutWindow;
+    juce::TooltipWindow tooltips { this };
+
+    std::vector<float> tunerWindow;
+    juce::String status, message;
+    juce::uint32 messageUntil = 0;
+    int ticks = 0;
+};

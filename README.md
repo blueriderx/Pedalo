@@ -1,0 +1,115 @@
+# Pedalo
+
+기타리스트를 위한 이펙트 호스트(Windows, macOS). NAM(Neural Amp Modeler) 모델, 캐비닛 IR, VST3 이펙트를 한 체인에서 자유로운 순서로 씁니다.
+
+## 기능
+
+- **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
+- **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
+- **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
+- **내장 블록**: 노이즈 게이트, EQ
+- **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
+- **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
+- **프리셋**: 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
+- Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit 이펙트
+
+> macOS용 코드와 빌드 설정은 들어 있지만, 아직 실제 맥에서 빌드하거나 실행해 확인하지 않았습니다.
+
+## 사용법
+
+1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요.
+2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
+3. `+ 블록 추가` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
+4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
+
+| 키 | 동작 |
+|---|---|
+| `T` | 튜너 (켠 동안 출력이 꺼짐) |
+| `M` | 음소거 |
+| `PageUp` / `PageDown` | 이전 / 다음 프리셋 |
+| `Ctrl+S` | 프리셋 저장 |
+
+설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
+
+### MIDI 풋스위치
+
+1. 위쪽 `MIDI`를 누르고 풋스위치가 연결된 입력을 켭니다.
+2. 원하는 기능의 `지정`을 누르고 풋스위치를 밟습니다.
+3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거 지정은 모든 프리셋에 공통입니다.
+
+- 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다.
+- 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
+
+## 빌드
+
+### Windows
+
+필요한 것: Visual Studio 2022 이상(C++), CMake 3.24 이상, AVX2 지원 CPU.
+JUCE 9.0.7과 NeuralAmpModelerCore 0.6.2는 `external/`에 있으면 그것을 쓰고, 없으면 자동으로 내려받습니다.
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release --parallel
+```
+
+결과물: `build\Pedalo_artefacts\Release\Pedalo.exe`
+
+### 설치 파일
+
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)이 있으면 `build\installer\Pedalo-<버전>-Setup.exe`를 만듭니다.
+
+```powershell
+cmake --build build --config Release --target installer
+```
+
+기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다.
+
+### macOS
+
+필요한 것: macOS 11 이상, Xcode, CMake 3.24 이상. Apple Silicon과 Intel(AVX2)에서 모두 실행되는 앱을 만듭니다.
+
+```sh
+cmake -S . -B build -G Xcode
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+cmake --build build --config Release --target installer
+```
+
+결과물은 `build/Pedalo_artefacts/Release/Pedalo.app`과 `build/installer/Pedalo-<버전>.dmg`입니다. 기본 서명은 임시(ad-hoc) 서명이라, 다른 맥에서는 실행이 막힐 수 있습니다. 배포하려면 `-DPEDALO_SIGN_IDENTITY="Developer ID Application: ..."`로 구성한 뒤 DMG를 `xcrun notarytool`로 공증하세요.
+
+## 테스트
+
+```powershell
+ctest --test-dir build -C Release --output-on-failure -j 4
+```
+
+설치된 실제 플러그인은 수동으로 점검합니다. 두 번째 명령의 `0`은 목록 번호이고, 크래시하거나 멈추면 호출 스택을 출력합니다.
+
+```powershell
+build\PedaloTests_artefacts\Release\PedaloTests.exe scan-installed build\list.xml
+build\PedaloTests_artefacts\Release\PedaloTests.exe host build\list.xml 0 build\editor.png
+```
+
+NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션과 비교합니다. 플러그인 테스트는 함께 빌드되는 작은 VST3를 스캔, 호스팅하고 일부러 크래시와 멈춤을 일으킵니다.
+
+## 구조
+
+- `src/engine`: 오디오 스레드에서 도는 코드. 체인 교체는 원자적 포인터로 하며 락과 메모리 할당이 없음
+- `src/session`: 블록 목록, 백그라운드 로딩, 프리셋, 플러그인 스캐너
+- `src/ui`: 화면
+
+## 개인정보
+
+앱은 개인정보를 수집하거나 전송하지 않습니다. 자세한 내용은 [PRIVACY.md](PRIVACY.md)에 있고, 앱의 `정보` 창에서도 볼 수 있습니다.
+
+## 라이선스
+
+Copyright © 2026 blueriderx
+
+Pedalo는 [GNU Affero General Public License v3.0](LICENSE)(AGPL-3.0-only)으로 배포합니다. 수정하거나 재배포할 때는 같은 라이선스로 소스를 공개해야 합니다.
+
+- [JUCE](https://github.com/juce-framework/JUCE): AGPLv3 (또는 상용)
+- [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore): MIT
+- Steinberg ASIO SDK(Windows): GPLv3 (또는 Steinberg와의 계약)
+
+그 밖의 라이브러리를 포함한 전체 고지는 빌드할 때 `build/THIRD-PARTY-NOTICES.txt`로 만들어집니다. VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다.

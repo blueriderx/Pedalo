@@ -1,0 +1,165 @@
+cmake_minimum_required(VERSION 3.24)
+# The C++ runtime goes into the executables, so nothing else needs to be installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
+project(Pedalo VERSION 0.1.0 LANGUAGES C CXX)
+set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
+
+get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT multi_config AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE) # an unoptimised NAM can't keep up
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+option(PEDALO_BUILD_TESTS "Build the test runner and its fixture plug-in" ON)
+
+# ---- Dependencies (pinned). A checkout in external/ is used when present. ----
+include(FetchContent)
+if(EXISTS "${CMAKE_SOURCE_DIR}/external/JUCE/CMakeLists.txt")
+  set(FETCHCONTENT_SOURCE_DIR_JUCE "${CMAKE_SOURCE_DIR}/external/JUCE")
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/external/NeuralAmpModelerCore/NAM/dsp.h")
+  set(FETCHCONTENT_SOURCE_DIR_NAMCORE "${CMAKE_SOURCE_DIR}/external/NeuralAmpModelerCore")
+endif()
+FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 9.0.7 GIT_SHALLOW ON)
+# SOURCE_SUBDIR points at a folder without a CMakeLists: we only want the sources, not NAM's own tools.
+FetchContent_Declare(namcore GIT_REPOSITORY https://github.com/sdatkinson/NeuralAmpModelerCore.git GIT_TAG v0.6.2
+                     GIT_SHALLOW ON SOURCE_SUBDIR NAM)
+FetchContent_MakeAvailable(JUCE namcore)
+
+if(MSVC)
+  add_compile_options(/utf-8 /MP)
+endif()
+
+# ---- Neural Amp Modeler ----
+# An OBJECT library on purpose: model architectures register themselves through static
+# initialisers, which the linker would drop from a static library.
+file(GLOB NAM_SOURCES CONFIGURE_DEPENDS "${namcore_SOURCE_DIR}/NAM/*.cpp" "${namcore_SOURCE_DIR}/NAM/*/*.cpp")
+add_library(nam_core OBJECT ${NAM_SOURCES} src/engine/NamModel.cpp src/engine/NamModel.h)
+target_include_directories(nam_core SYSTEM PRIVATE
+  "${namcore_SOURCE_DIR}"
+  "${namcore_SOURCE_DIR}/NAM"
+  "${namcore_SOURCE_DIR}/Dependencies/eigen"
+  "${namcore_SOURCE_DIR}/Dependencies/nlohmann"
+  "${namcore_SOURCE_DIR}/Dependencies/AudioDSPTools")
+target_compile_definitions(nam_core PRIVATE NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+  set(NAM_ARCH_OPTIONS /arch:AVX2 /bigobj /W0)
+  target_compile_options(nam_core PRIVATE ${NAM_ARCH_OPTIONS} $<$<CONFIG:Release>:/O2 /Ob3 /fp:fast>)
+else()
+  set(NAM_ARCH_OPTIONS -w)
+  if(APPLE)
+    list(APPEND NAM_ARCH_OPTIONS -Xarch_x86_64 -march=haswell) # the Intel half only; ARM always has NEON
+  endif()
+  # NAM checks its input with isfinite(), so infinities and NaNs have to keep working.
+  target_compile_options(nam_core PRIVATE ${NAM_ARCH_OPTIONS} $<$<CONFIG:Release>:-O3 -ffast-math -fno-finite-math-only>)
+endif()
+
+# ---- Documents and pictures inside the app ----
+include(cmake/Notices.cmake)
+juce_add_binary_data(PedaloData HEADER_NAME PedaloData.h NAMESPACE PedaloData
+  SOURCES LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png)
+
+# ---- Everything except main(), so the app and the tests run the same code ----
+add_library(pedalo_core STATIC
+  src/engine/Block.h       src/engine/MidiTrigger.h
+  src/engine/Blocks.h      src/engine/Blocks.cpp
+  src/engine/PluginBlock.h src/engine/PluginBlock.cpp
+  src/engine/PluginReaper.h src/engine/PluginReaper.cpp
+  src/engine/Engine.h      src/engine/Engine.cpp
+  src/engine/DspUtils.h
+  src/engine/PitchDetector.h
+  src/session/Session.h       src/session/Session.cpp
+  src/session/PluginScanner.h src/session/PluginScanner.cpp
+  src/session/MidiController.h src/session/MidiController.cpp
+  src/ui/Style.h
+  src/ui/AboutPanel.h    src/ui/AboutPanel.cpp
+  src/ui/BlockCard.h     src/ui/BlockCard.cpp
+  src/ui/MidiPanel.h     src/ui/MidiPanel.cpp
+  src/ui/MainComponent.h src/ui/MainComponent.cpp)
+target_include_directories(pedalo_core PUBLIC src)
+target_compile_definitions(pedalo_core PUBLIC
+  JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+  JUCE_PLUGINHOST_VST3=1
+  $<$<BOOL:${WIN32}>:JUCE_ASIO=1> $<$<BOOL:${WIN32}>:JUCE_WASAPI=1> $<$<BOOL:${WIN32}>:JUCE_DIRECTSOUND=1>
+  $<$<BOOL:${APPLE}>:JUCE_PLUGINHOST_AU=1>
+  JUCE_MODAL_LOOPS_PERMITTED=0
+  PEDALO_VERSION="${PROJECT_VERSION}" PEDALO_SOURCE_URL="${PEDALO_SOURCE_URL}")
+target_link_libraries(pedalo_core
+  PRIVATE PedaloData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+  PUBLIC juce::juce_recommended_config_flags)
+# JUCE modules are compiled once here; consumers only need their headers and definitions.
+target_include_directories(pedalo_core INTERFACE $<TARGET_PROPERTY:pedalo_core,INCLUDE_DIRECTORIES>)
+target_compile_definitions(pedalo_core INTERFACE $<TARGET_PROPERTY:pedalo_core,COMPILE_DEFINITIONS>)
+target_sources(pedalo_core INTERFACE $<TARGET_OBJECTS:nam_core>)
+
+# ---- App ----
+juce_add_gui_app(Pedalo PRODUCT_NAME "Pedalo" COMPANY_NAME "Pedalo" VERSION ${PROJECT_VERSION}
+  BUNDLE_ID io.github.blueriderx.pedalo
+  MICROPHONE_PERMISSION_ENABLED TRUE
+  MICROPHONE_PERMISSION_TEXT "Pedalo plays your guitar through the audio input. Nothing is recorded."
+  ICON_BIG "${CMAKE_SOURCE_DIR}/assets/icon.png" ICON_SMALL "${CMAKE_SOURCE_DIR}/assets/icon-small.png")
+target_sources(Pedalo PRIVATE src/Main.cpp)
+target_link_libraries(Pedalo PRIVATE pedalo_core)
+
+# ---- Installer: cmake --build build --config Release --target installer ----
+if(APPLE)
+  # "-" signs for this Mac only. To give the app to others, pass a "Developer ID Application" identity and notarise the image.
+  set(PEDALO_SIGN_IDENTITY "-" CACHE STRING "codesign identity")
+  if(PEDALO_SIGN_IDENTITY STREQUAL "-")
+    set(sign_options --force --sign -)
+  else()
+    set(sign_options --force --options runtime --timestamp --entitlements "${CMAKE_SOURCE_DIR}/installer/Pedalo.entitlements" --sign "${PEDALO_SIGN_IDENTITY}")
+  endif()
+  set(stage "${CMAKE_BINARY_DIR}/dmg")
+  add_custom_target(installer
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${stage}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}" "${CMAKE_BINARY_DIR}/installer"
+    COMMAND ditto "$<TARGET_BUNDLE_DIR:Pedalo>" "${stage}/Pedalo.app"
+    COMMAND codesign ${sign_options} "${stage}/Pedalo.app"
+    COMMAND ${CMAKE_COMMAND} -E create_symlink /Applications "${stage}/Applications"
+    COMMAND hdiutil create -volname Pedalo -srcfolder "${stage}" -ov -format UDZO "${CMAKE_BINARY_DIR}/installer/Pedalo-${PROJECT_VERSION}.dmg"
+    DEPENDS Pedalo VERBATIM)
+endif()
+find_program(ISCC NAMES ISCC HINTS "${CMAKE_BINARY_DIR}/tools/inno" "$ENV{ProgramFiles\(x86\)}/Inno Setup 6" "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6")
+if(ISCC AND WIN32)
+  add_custom_target(installer
+    COMMAND "${ISCC}" /Qp "/DAppVersion=${PROJECT_VERSION}" "/DAppExe=$<TARGET_FILE:Pedalo>" "/DNotices=${NOTICES_FILE}"
+            "/DOutput=${CMAKE_BINARY_DIR}/installer" "${CMAKE_SOURCE_DIR}/installer/Pedalo.iss"
+    DEPENDS Pedalo VERBATIM)
+elseif(WIN32)
+  message(STATUS "Inno Setup 6 not found: no installer target")
+endif()
+
+# ---- Tests ----
+if(PEDALO_BUILD_TESTS)
+  enable_testing()
+  juce_add_plugin(HostFixture PRODUCT_NAME "HostFixture" COMPANY_NAME "PedaloTests" FORMATS VST3
+    PLUGIN_MANUFACTURER_CODE Nmht PLUGIN_CODE Fixt IS_SYNTH FALSE VST3_AUTO_MANIFEST FALSE COPY_PLUGIN_AFTER_BUILD FALSE)
+  target_sources(HostFixture PRIVATE tests/fixture/Fixture.cpp)
+  target_compile_definitions(HostFixture PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
+
+  juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/NamReference.cpp)
+  target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
+  set_source_files_properties(tests/NamReference.cpp PROPERTIES
+    COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
+  target_link_libraries(PedaloTests PRIVATE pedalo_core $<$<BOOL:${WIN32}>:dbghelp>)
+  target_link_options(PedaloTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DEBUG>) # symbols for the stack dumps
+  target_compile_definitions(PedaloTests PRIVATE
+    TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
+    TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+  add_dependencies(PedaloTests HostFixture_VST3)
+  foreach(group dsp nam ir engine session midi plugin tuner ui)
+    add_test(NAME ${group} COMMAND PedaloTests ${group})
+    set_tests_properties(${group} PROPERTIES TIMEOUT 120)
+  endforeach()
+  add_test(NAME bench COMMAND PedaloTests bench)
+  set_tests_properties(bench PROPERTIES RUN_SERIAL ON TIMEOUT 120)
+endif()

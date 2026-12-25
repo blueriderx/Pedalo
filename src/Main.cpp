@@ -1,0 +1,179 @@
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "engine/PluginReaper.h"
+#include "ui/MainComponent.h"
+
+class PedaloApplication : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override { return "Pedalo"; }
+    const juce::String getApplicationVersion() override { return PEDALO_VERSION; }
+    bool moreThanOneInstanceAllowed() override { return true; } // the plug-in scanner starts more
+
+    void initialise (const juce::String&) override
+    {
+        const auto args = getCommandLineParameterArray();
+        if (args.size() >= 3 && args[0] == PluginScanner::childFlag)
+        {
+            setApplicationReturnValue (PluginScanner::runChild (args[1].unquoted(), juce::File (args[2].unquoted())));
+            quit();
+            return;
+        }
+
+       #if JUCE_INTEL
+        if (! juce::SystemStats::hasAVX2())
+        {
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Pedalo").withMessage (u8"이 앱은 AVX2를 지원하는 CPU가 필요합니다.").withButton ("OK", 0),
+                                          [] (int) { quit(); });
+            return;
+        }
+       #endif
+        rig = std::make_unique<Rig>();
+    }
+
+    void shutdown() override
+    {
+        rig.reset();
+        PluginReaper::collectAll();
+        if (PluginReaper::anyPluginUsed())
+            exitImmediately (getApplicationReturnValue());
+    }
+
+    void systemRequestedQuit() override
+    {
+        // Save first: from here on a misbehaving plug-in can only cost us its own clean-up.
+        if (rig != nullptr)
+            rig->save();
+        exitWithin (10000);
+        quit();
+    }
+
+private:
+    struct Window : juce::DocumentWindow
+    {
+        explicit Window (juce::Component& content) : DocumentWindow ("Pedalo", style::background, allButtons)
+        {
+            setUsingNativeTitleBar (true);
+            setContentNonOwned (&content, true);
+            setResizable (true, true);
+            setResizeLimits (820, 560, 4000, 2000);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+            content.grabKeyboardFocus();
+        }
+        void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    };
+
+    static juce::File dataFolder()
+    {
+        const auto custom = juce::SystemStats::getEnvironmentVariable ("PEDALO_DATA_DIR", {});
+        if (juce::File::isAbsolutePath (custom))
+            return juce::File (custom);
+        const auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+       #if JUCE_MAC
+        return base.getChildFile ("Application Support/Pedalo"); // base is ~/Library
+       #else
+        return base.getChildFile ("Pedalo");
+       #endif
+    }
+
+    /** The running app. Members are destroyed bottom-up: window first, engine last. */
+    struct Rig : private juce::Timer
+    {
+        Rig()
+        {
+            juce::LookAndFeel::setDefaultLookAndFeel (&look);
+            folders.presets().createDirectory();
+            if (const auto xml = juce::parseXML (folders.plugins()))
+                plugins.recreateFromXml (*xml);
+
+            const auto audioState = juce::parseXML (folders.audio());
+            const auto settings = juce::parseXML (folders.settings());
+            const auto firstRun = settings == nullptr;
+            session.loadDefault();
+            // Nobody wants a surprise feedback loop between a laptop's microphone and its speakers.
+            engine.muted = firstRun || settings->getBoolAttribute ("muted");
+            engine.inputChannel = firstRun ? 0 : juce::jmax (0, settings->getIntAttribute ("inputChannel"));
+            const auto audioError = devices.initialise (2, 2, audioState.get(), true);
+            devices.addAudioCallback (&engine);
+
+            // If the marker is still there, the last start died while restoring: don't walk into it again.
+            const auto crashed = folders.loadingMarker().existsAsFile();
+            if (crashed)
+            {
+                folders.session().copyFileTo (folders.root.getChildFile ("session-crashed.pedalo"));
+                folders.loadingMarker().deleteFile();
+            }
+            else if (folders.session().existsAsFile())
+            {
+                folders.loadingMarker().create();
+                restoring = true;
+                session.loadPreset (folders.session());
+            }
+
+            if (const auto xml = juce::parseXML (folders.midi()))
+                midi.fromXml (*xml);
+            main = std::make_unique<MainComponent> (session, devices, plugins, scanner, midi, folders);
+            main->setMuted (engine.muted);
+            window = std::make_unique<Window> (*main);
+
+            if (crashed)
+                main->notify (u8"지난번에 플러그인을 불러오다 종료되어 기본 체인으로 시작했습니다. 이전 세션은 session-crashed.pedalo에 있습니다.");
+            else if (audioError.isNotEmpty())
+                main->notify (audioError);
+            if (firstRun)
+                main->showAudioSettings();
+            startTimer (500);
+        }
+
+        ~Rig() override
+        {
+            stopTimer();
+            save();
+            main->closeEditors();
+            devices.removeAudioCallback (&engine);
+            devices.closeAudioDevice();
+            window.reset();
+            main.reset();
+            juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        }
+
+        void save()
+        {
+            if (std::exchange (saved, true))
+                return;
+            // Still loading means the session file holds more than the chain does.
+            if (! restoring)
+                session.savePreset (folders.session());
+            folders.loadingMarker().deleteFile();
+            juce::XmlElement settings ("SETTINGS");
+            settings.setAttribute ("muted", engine.muted.load());
+            settings.setAttribute ("inputChannel", engine.inputChannel.load());
+            settings.writeTo (folders.settings());
+        }
+
+        void timerCallback() override
+        {
+            if (restoring && ! session.isLoading())
+            {
+                restoring = false;
+                folders.loadingMarker().deleteFile();
+            }
+        }
+
+        style::LookAndFeel look;
+        const AppFolders folders { dataFolder() };
+        juce::AudioDeviceManager devices;
+        Engine engine;
+        juce::KnownPluginList plugins;
+        PluginScanner scanner { plugins, juce::File::getSpecialLocation (juce::File::currentExecutableFile) };
+        Session session { engine };
+        MidiController midi { session };
+        std::unique_ptr<MainComponent> main;
+        std::unique_ptr<Window> window;
+        bool restoring = false, saved = false;
+    };
+
+    std::unique_ptr<Rig> rig;
+};
+
+START_JUCE_APPLICATION (PedaloApplication)
