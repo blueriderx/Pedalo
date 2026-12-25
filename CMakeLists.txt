@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 # The C++ runtime goes into the executables, so nothing else needs to be installed.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
-set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
 project(Pedalo VERSION 0.1.1 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")

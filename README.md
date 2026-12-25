@@ -8,7 +8,7 @@
 
 ### 다운로드
 
-Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
 
 ### 기능
 
@@ -22,7 +22,7 @@ Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/rel
 - **프리셋**: 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit 이펙트
 
-> macOS용 코드와 빌드 설정은 들어 있지만, 아직 실제 맥에서 빌드하거나 실행해 확인하지 않았습니다.
+> macOS 버전은 Apple Silicon 맥에서만 확인했고, Intel 맥에서는 아직 실행해 보지 않았습니다.
 
 ### 사용법
 
@@ -75,7 +75,7 @@ cmake --build build --config Release --target installer
 
 #### macOS
 
-필요한 것: macOS 11 이상, Xcode, CMake 3.24 이상. Apple Silicon과 Intel(AVX2)에서 모두 실행되는 앱을 만듭니다.
+필요한 것: macOS 12 이상, Xcode, CMake 3.24 이상. Apple Silicon과 Intel(AVX2)에서 모두 실행되는 앱을 만듭니다.
 
 ```sh
 cmake -S . -B build -G Xcode
@@ -137,7 +137,7 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 ### Download
 
-Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
 
 ### Features
 
@@ -151,7 +151,7 @@ Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/relea
 - **Presets**: the old sound keeps playing until the new preset is completely ready
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit effects
 
-> The code and build settings for macOS are included, but have not been built or run on a real Mac yet.
+> The macOS version has only been checked on an Apple silicon Mac, not on an Intel Mac yet.
 
 ### How to use
 
@@ -199,7 +199,7 @@ cmake --build build --config Release --target installer
 
 #### macOS
 
-You need macOS 11 or later, Xcode and CMake 3.24 or later. The app runs on both Apple Silicon and Intel (AVX2).
+You need macOS 12 or later, Xcode and CMake 3.24 or later. The app runs on both Apple Silicon and Intel (AVX2).
 
 ```sh
 cmake -S . -B build -G Xcode
