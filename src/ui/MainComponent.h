@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "AboutPanel.h"
+#include "AudioPanel.h"
 #include "BlockCard.h"
 #include "MidiPanel.h"
 #include "session/PluginScanner.h"

@@ -975,6 +975,17 @@ static void testUi (const juce::File& snapshots)
                     found.add ("about page " + juce::String (k));
                 save (about, "en-about-" + juce::String (k));
             }
+            for (auto* type : { "ASIO", "Windows Audio" })
+                for (int sizes : { 1, 8 })
+                    if (hangul (AudioPanel::advice (type, sizes, true)))
+                        found.add ("audio advice");
+            check (AudioPanel::advice ("ASIO", 1, true).contains ("Control Panel") && ! AudioPanel::advice ("ASIO", 8, true).contains ("Control Panel")
+                       && AudioPanel::advice ("Windows Audio", 8, true).contains ("ASIO") && ! AudioPanel::advice ("CoreAudio", 8, false).contains ("ASIO"), "Buffer size advice fits the device");
+            {
+                AudioPanel audio (devices);
+                collect (audio, found);
+                save (audio, "en-audio");
+            }
             panel.setSize (560, 760);
             collect (panel, found);
             save (panel, "en-midi");

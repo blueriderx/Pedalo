@@ -480,10 +480,8 @@ void MainComponent::showAudioSettings()
         audioWindow->toFront (true);
         return;
     }
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (devices, 1, 16, 1, 2, false, false, false, false);
-    selector->setSize (560, 480);
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (selector.release());
+    o.content.setOwned (new AudioPanel (devices));
     o.dialogTitle = audioTitle();
     o.dialogBackgroundColour = panel;
     o.componentToCentreAround = this;
@@ -529,7 +527,10 @@ void MainComponent::retranslate()
     repaint();
 
     if (audioWindow != nullptr)
-        audioWindow->setName (audioTitle());
+    {
+        audioWindow.deleteAndZero();
+        showAudioSettings();
+    }
     if (aboutWindow != nullptr)
         aboutWindow->setName (aboutTitle());
     if (midiWindow != nullptr)

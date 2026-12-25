@@ -26,7 +26,7 @@ Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/rel
 
 ### 사용법
 
-1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요.
+1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
 3. `+ 블록 추가` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
 4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
@@ -155,7 +155,7 @@ Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/relea
 
 ### How to use
 
-1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, then turn `Mute` off.
+1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn `Mute` off.
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
 3. Run `+ Add block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
 4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
