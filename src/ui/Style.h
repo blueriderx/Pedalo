@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Language.h"
 #include "engine/Block.h"
 
 namespace style
@@ -141,7 +142,7 @@ private:
 class PowerButton : public juce::Button
 {
 public:
-    explicit PowerButton (juce::Colour c) : Button ("Power"), colour (c) { setTitle (u8"켜기/끄기"); }
+    explicit PowerButton (juce::Colour c) : Button ("Power"), colour (c) { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         const auto r = getLocalBounds().toFloat().reduced (5.0f);

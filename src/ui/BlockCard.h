@@ -15,6 +15,7 @@ public:
 
     BlockCard (Session&, BlockPtr, Listener&);
 
+    juce::String details() const; // the lines under the title
     static int widthFor (const Block&);
     void sync();    // after the block's state changed without the block being replaced
     void refresh(); // called a few times a second, for live indicators
@@ -31,7 +32,6 @@ private:
     void chooseFile();
     void showMenu();
     juce::String title() const;
-    juce::String details() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
     bool hasCurve() const { return block->type == BlockType::eq || block->type == BlockType::ir; }

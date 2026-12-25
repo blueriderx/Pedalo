@@ -844,6 +844,7 @@ static void testTuner()
 static void testUi (const juce::File& snapshots)
 {
     TempFolder t;
+    language::choose (language::Choice::korean);
     style::LookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel (&look);
     {
@@ -927,6 +928,70 @@ static void testUi (const juce::File& snapshots)
             juce::PNGImageFormat().writeImageToStream (p.createComponentSnapshot (p.getLocalBounds()), stream);
         }
         {
+            // Every text in a window, except the user's own file names
+            const auto hangul = [] (const juce::String& t) { for (auto c : t) if (c >= 0xac00 && c <= 0xd7a3) return true; return false; };
+            std::function<void (juce::Component&, juce::StringArray&)> collect = [&] (juce::Component& c, juce::StringArray& found)
+            {
+                juce::StringArray texts { c.getTitle(), c.getName() };
+                if (auto* b = dynamic_cast<juce::Button*> (&c)) { texts.add (b->getButtonText()); texts.add (b->getTooltip()); }
+                if (auto* l = dynamic_cast<juce::Label*> (&c)) texts.add (l->getText());
+                if (auto* x = dynamic_cast<juce::ComboBox*> (&c)) texts.add (x->getTextWhenNothingSelected());
+                if (auto* card = dynamic_cast<BlockCard*> (&c)) texts.add (card->details());
+                for (auto& t : texts)
+                    if (! juce::File::isAbsolutePath (t) && hangul (t.replace (juce::String (u8"브리티시 크런치"), {}).replace (juce::String (u8"한국어"), {})))
+                        found.add (t);
+                for (auto* child : c.getChildren())
+                    collect (*child, found);
+            };
+            const auto save = [&] (juce::Component& c, const juce::String& name)
+            {
+                if (snapshots == juce::File())
+                    return;
+                const auto f = snapshots.getChildFile (name + ".png");
+                f.deleteFile();
+                juce::FileOutputStream stream (f);
+                juce::PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), stream);
+            };
+            check (language::isKorean ("ko-KR") && language::isKorean ("ko") && ! language::isKorean ("en-US") && ! language::isKorean ("ja")
+                       && language::fromString (language::toString (language::Choice::english)) == language::Choice::english
+                       && language::fromString ({}) == language::Choice::automatic, "The language follows the system unless it is chosen");
+            juce::StringArray found;
+            collect (m, found);
+            check (! found.isEmpty(), "The app is in Korean when Korean is chosen");
+
+            m.showMidiSettings();
+            language::choose (language::Choice::english); // switching while windows are open
+            m.retranslate();
+            pump (50);
+            found.clear();
+            collect (m, found);
+            AboutPanel about;
+            MidiPanel panel (midi, s);
+            for (int k = 0; k < AboutPanel::numPages; ++k)
+            {
+                about.show ((AboutPanel::Page) k);
+                collect (about, found);
+                if (hangul (AboutPanel::textFor ((AboutPanel::Page) k)))
+                    found.add ("about page " + juce::String (k));
+                save (about, "en-about-" + juce::String (k));
+            }
+            panel.setSize (560, 760);
+            collect (panel, found);
+            save (panel, "en-midi");
+            for (int k = juce::TopLevelWindow::getNumTopLevelWindows(); --k >= 0;)
+                collect (*juce::TopLevelWindow::getTopLevelWindow (k), found);
+            check (found.isEmpty(), "No Korean is left when English is chosen: " + found.joinIntoString (" | "));
+            snap ("en-main");
+            m.setSize (820, 560);
+            snap ("en-small");
+            m.setSize (1240, 640);
+            m.setTunerVisible (true);
+            snap ("en-tuner");
+            m.setTunerVisible (false);
+            language::choose (language::Choice::korean);
+            m.retranslate();
+        }
+        {
             AboutPanel p;
             const auto has = [] (AboutPanel::Page page, const char* what) { return AboutPanel::textFor (page).contains (what); };
             check (has (AboutPanel::privacy, "%APPDATA%\\Pedalo") && has (AboutPanel::licence, "GNU AFFERO GENERAL PUBLIC LICENSE") && has (AboutPanel::licence, "END OF TERMS AND CONDITIONS")
@@ -947,6 +1012,7 @@ static void testUi (const juce::File& snapshots)
         }
         e.stop();
     }
+    language::choose (language::Choice::automatic);
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     check (true, "UI opens, rebuilds and closes cleanly");
 }

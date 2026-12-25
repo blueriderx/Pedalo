@@ -1,8 +1,16 @@
 # Pedalo
 
+[한국어](#한국어) · [English](#english)
+
+## 한국어
+
 기타리스트를 위한 이펙트 호스트(Windows, macOS). NAM(Neural Amp Modeler) 모델, 캐비닛 IR, VST3 이펙트를 한 체인에서 자유로운 순서로 씁니다.
 
-## 기능
+### 다운로드
+
+Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+
+### 기능
 
 - **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
@@ -10,12 +18,13 @@
 - **내장 블록**: 노이즈 게이트, EQ
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
+- **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
 - **프리셋**: 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit 이펙트
 
 > macOS용 코드와 빌드 설정은 들어 있지만, 아직 실제 맥에서 빌드하거나 실행해 확인하지 않았습니다.
 
-## 사용법
+### 사용법
 
 1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
@@ -31,7 +40,7 @@
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
 
-### MIDI 풋스위치
+#### MIDI 풋스위치
 
 1. 위쪽 `MIDI`를 누르고 풋스위치가 연결된 입력을 켭니다.
 2. 원하는 기능의 `지정`을 누르고 풋스위치를 밟습니다.
@@ -40,9 +49,9 @@
 - 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다.
 - 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
 
-## 빌드
+### 빌드
 
-### Windows
+#### Windows
 
 필요한 것: Visual Studio 2022 이상(C++), CMake 3.24 이상, AVX2 지원 CPU.
 JUCE 9.0.7과 NeuralAmpModelerCore 0.6.2는 `external/`에 있으면 그것을 쓰고, 없으면 자동으로 내려받습니다.
@@ -54,7 +63,7 @@ cmake --build build --config Release --parallel
 
 결과물: `build\Pedalo_artefacts\Release\Pedalo.exe`
 
-### 설치 파일
+#### 설치 파일
 
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)이 있으면 `build\installer\Pedalo-<버전>-Setup.exe`를 만듭니다.
 
@@ -64,7 +73,7 @@ cmake --build build --config Release --target installer
 
 기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다.
 
-### macOS
+#### macOS
 
 필요한 것: macOS 11 이상, Xcode, CMake 3.24 이상. Apple Silicon과 Intel(AVX2)에서 모두 실행되는 앱을 만듭니다.
 
@@ -77,7 +86,7 @@ cmake --build build --config Release --target installer
 
 결과물은 `build/Pedalo_artefacts/Release/Pedalo.app`과 `build/installer/Pedalo-<버전>.dmg`입니다. 기본 서명은 임시(ad-hoc) 서명이라, 다른 맥에서는 실행이 막힐 수 있습니다. 배포하려면 `-DPEDALO_SIGN_IDENTITY="Developer ID Application: ..."`로 구성한 뒤 DMG를 `xcrun notarytool`로 공증하세요.
 
-## 테스트
+### 테스트
 
 ```powershell
 ctest --test-dir build -C Release --output-on-failure -j 4
@@ -92,17 +101,23 @@ build\PedaloTests_artefacts\Release\PedaloTests.exe host build\list.xml 0 build\
 
 NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션과 비교합니다. 플러그인 테스트는 함께 빌드되는 작은 VST3를 스캔, 호스팅하고 일부러 크래시와 멈춤을 일으킵니다.
 
-## 구조
+### 구조
 
 - `src/engine`: 오디오 스레드에서 도는 코드. 체인 교체는 원자적 포인터로 하며 락과 메모리 할당이 없음
 - `src/session`: 블록 목록, 백그라운드 로딩, 프리셋, 플러그인 스캐너
 - `src/ui`: 화면
+- `src/Language.h`: 한국어와 영어 문구를 `tr (u8"…", u8"…")`로 나란히 적음
 
-## 개인정보
+### 개인정보
 
-앱은 개인정보를 수집하거나 전송하지 않습니다. 자세한 내용은 [PRIVACY.md](PRIVACY.md)에 있고, 앱의 `정보` 창에서도 볼 수 있습니다.
+앱은 개인정보를 수집하거나 전송하지 않습니다. 자세한 내용은 [PRIVACY.md](PRIVACY.md#pedalo-개인정보-처리방침)에 있고, 앱의 `정보` 창에서도 볼 수 있습니다.
 
-## 라이선스
+### 기여자
+
+- [blueriderx](https://github.com/blueriderx)
+- [Claude](https://claude.com/claude-code) (Anthropic의 AI): 코드, 테스트, 문서 작성
+
+### 라이선스
 
 Copyright © 2026 blueriderx
 
@@ -113,3 +128,127 @@ Pedalo는 [GNU Affero General Public License v3.0](LICENSE)(AGPL-3.0-only)으로
 - Steinberg ASIO SDK(Windows): GPLv3 (또는 Steinberg와의 계약)
 
 그 밖의 라이브러리를 포함한 전체 고지는 빌드할 때 `build/THIRD-PARTY-NOTICES.txt`로 만들어집니다. VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다.
+
+---
+
+## English
+
+An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler) models, cabinet IRs and VST3 effects in one chain, in any order.
+
+### Download
+
+Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+
+### Features
+
+- **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate
+- **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
+- **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
+- **Built-in blocks**: noise gate, EQ
+- **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
+- **Tuner**, tempo, input and output meters, round-trip latency and CPU display
+- **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
+- **Presets**: the old sound keeps playing until the new preset is completely ready
+- Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit effects
+
+> The code and build settings for macOS are included, but have not been built or run on a real Mac yet.
+
+### How to use
+
+1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, then turn `Mute` off.
+2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
+3. Run `+ Add block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
+4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
+
+| Key | Action |
+|---|---|
+| `T` | Tuner (the output is off while it is on) |
+| `M` | Mute |
+| `PageUp` / `PageDown` | Previous / next preset |
+| `Ctrl+S` | Save preset |
+
+Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
+
+#### MIDI footswitches
+
+1. Press `MIDI` at the top and turn on the input your footswitch is connected to.
+2. Press `Assign` next to a function, then press the footswitch.
+3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner and mute are shared by all presets.
+
+- Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers.
+- If you have to press twice for each reaction, turn on `Latching switch`.
+
+### Build
+
+JUCE 9.0.7 and NeuralAmpModelerCore 0.6.2 are taken from `external/` if they are there, and downloaded otherwise.
+
+#### Windows
+
+You need Visual Studio 2022 or later (C++), CMake 3.24 or later and a CPU with AVX2.
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release --parallel
+```
+
+The result is `build\Pedalo_artefacts\Release\Pedalo.exe`. With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, this makes `build\installer\Pedalo-<version>-Setup.exe`:
+
+```powershell
+cmake --build build --config Release --target installer
+```
+
+#### macOS
+
+You need macOS 11 or later, Xcode and CMake 3.24 or later. The app runs on both Apple Silicon and Intel (AVX2).
+
+```sh
+cmake -S . -B build -G Xcode
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+cmake --build build --config Release --target installer
+```
+
+The results are `build/Pedalo_artefacts/Release/Pedalo.app` and `build/installer/Pedalo-<version>.dmg`. The default signature is ad hoc, so other Macs may refuse to run the app. To distribute it, configure with `-DPEDALO_SIGN_IDENTITY="Developer ID Application: ..."` and notarise the DMG with `xcrun notarytool`.
+
+### Tests
+
+```powershell
+ctest --test-dir build -C Release --output-on-failure -j 4
+```
+
+Installed plug-ins are checked by hand. `0` in the second command is the number in the list; a crash or hang prints the call stack (Windows).
+
+```powershell
+build\PedaloTests_artefacts\Release\PedaloTests.exe scan-installed build\list.xml
+build\PedaloTests_artefacts\Release\PedaloTests.exe host build\list.xml 0 build\editor.png
+```
+
+NAM output is compared with NeuralAmpModelerCore, and IRs with direct time-domain convolution. The plug-in tests scan and host a small VST3 that is built along with them, and make it crash and hang on purpose.
+
+### Structure
+
+- `src/engine`: the code that runs on the audio thread. Chains are swapped through an atomic pointer, without locks or memory allocation
+- `src/session`: the list of blocks, background loading, presets, the plug-in scanner
+- `src/ui`: the screen
+- `src/Language.h`: Korean and English texts sit side by side as `tr (u8"…", u8"…")`
+
+### Privacy
+
+The app collects and sends no personal information. See [PRIVACY.md](PRIVACY.md#pedalo-privacy-policy), or `About` in the app.
+
+### Contributors
+
+- [blueriderx](https://github.com/blueriderx)
+- [Claude](https://claude.com/claude-code) (AI by Anthropic): code, tests and documentation
+
+### License
+
+Copyright © 2026 blueriderx
+
+Pedalo is distributed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). If you modify or redistribute it, you must publish the source under the same license.
+
+- [JUCE](https://github.com/juce-framework/JUCE): AGPLv3 (or commercial)
+- [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore): MIT
+- Steinberg ASIO SDK (Windows): GPLv3 (or an agreement with Steinberg)
+
+Building creates `build/THIRD-PARTY-NOTICES.txt` with the notices of these and all other libraries. VST and ASIO are trademarks of Steinberg Media Technologies GmbH.

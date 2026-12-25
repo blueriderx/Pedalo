@@ -1,3 +1,5 @@
+[한국어](#pedalo-개인정보-처리방침) · [English](#pedalo-privacy-policy)
+
 # Pedalo 개인정보 처리방침
 
 시행일: 2026년 12월 25일
@@ -13,7 +15,7 @@ Pedalo는 개인정보를 수집하지 않으며, 어떤 정보도 개발자나 
 앱을 다시 열었을 때 이어서 쓸 수 있도록 다음 정보를 이 컴퓨터에만 저장합니다.
 
 - 프리셋과 마지막 세션: 블록 순서와 설정값, 사용한 NAM·IR 파일의 위치, 플러그인의 이름·위치·상태
-- 오디오와 MIDI 장치의 이름과 설정, 풋스위치 지정, 음소거와 입력 채널
+- 오디오와 MIDI 장치의 이름과 설정, 풋스위치 지정, 음소거와 입력 채널, 언어
 - 설치된 플러그인 목록
 
 저장 위치
@@ -38,10 +40,42 @@ Pedalo가 불러오는 플러그인은 각 제작사의 프로그램입니다. �
 
 내용이 바뀌면 이 문서를 고치고 시행일을 갱신합니다. 문의는 소스 저장소의 Issues에 남겨 주세요. Issues는 누구나 볼 수 있으니 개인정보는 적지 마세요.
 
-# Privacy policy (English)
+# Pedalo privacy policy
 
-Pedalo collects no personal information and sends nothing to the developer or anyone else. There are no accounts, ads, analytics, crash reporting or update checks, and the app itself makes no internet connections.
+Effective date: December 25, 2026
 
-Audio and MIDI input are processed live in memory and never recorded. Presets, the last session, device names and settings, footswitch assignments and the list of installed plug-ins are stored only on this computer, in %APPDATA%\Pedalo (Windows) or ~/Library/Application Support/Pedalo (macOS). Uninstalling leaves that folder in place; delete it to remove the data.
+Pedalo collects no personal information and sends nothing to the developer or anyone else. There are no accounts, ads, usage statistics, automatic crash reports or update checks, and the app itself makes no internet connections.
 
-Preset files contain the full paths of the NAM and IR files they use, which may reveal your user or folder names when you share them. Third-party plug-ins are separate programs that may connect to the internet or store data on their own; see their makers' policies. The source code link opens GitHub in your web browser.
+## Audio and MIDI
+
+Guitar or microphone input is processed live in memory to produce sound. It is never recorded or saved to a file. The tuner and the level meters work the same way. MIDI messages are used only for control, such as changing presets, and are not saved.
+
+## What is stored on this computer
+
+To let you continue where you left off, the following is stored on this computer only.
+
+- Presets and the last session: the order and settings of the blocks, the locations of the NAM and IR files used, and the names, locations and states of plug-ins
+- Names and settings of audio and MIDI devices, footswitch assignments, mute, input channel and language
+- The list of installed plug-ins
+
+Location
+- Windows: %APPDATA%\Pedalo
+- macOS: ~/Library/Application Support/Pedalo
+
+This folder stays when you uninstall the app. Delete it to remove the data.
+
+## When you share a preset
+
+Preset files contain the full paths of the NAM and IR files, which can reveal your user name on the computer or your folder names. What a plug-in puts into its own state differs from plug-in to plug-in.
+
+## Plug-ins from other companies
+
+The plug-ins that Pedalo loads are programs of their own makers. They may connect to the internet or store data by themselves, for activation or updates for example, and Pedalo does not control this. See the privacy policy of the maker.
+
+## External links
+
+The source code link in the About window opens GitHub in your web browser. From there, GitHub's privacy policy applies.
+
+## Changes and contact
+
+If anything changes, this document is updated along with its effective date. For questions, open an issue in the source repository. Issues are public, so don't include personal information.

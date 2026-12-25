@@ -56,6 +56,8 @@ public:
     void showAudioSettings();
     void showMidiSettings();
     void showAbout();
+    void retranslate();
+    std::function<void()> onLanguageChanged; // after everything has been translated
     void stepPreset (int direction);
     void selectPresetNumber (int index); // 0-based
     juce::File getCurrentPreset() const { return currentPreset; }
@@ -101,8 +103,7 @@ private:
     MidiController& midi;
     const AppFolders folders;
 
-    juce::TextButton addButton { juce::String (u8"+ 블록 추가") }, tunerButton { juce::String (u8"튜너") }, audioButton { juce::String (u8"오디오 설정") }, midiButton { "MIDI" }, aboutButton { juce::String (u8"정보") },
-                     saveButton { juce::String (u8"저장") }, muteButton { juce::String (u8"음소거") };
+    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton; // texts: retranslate()
     juce::ComboBox presetBox, inputBox;
     style::Knob inputKnob, outputKnob, bpmKnob;
     LevelMeter inputMeter, outputMeter;

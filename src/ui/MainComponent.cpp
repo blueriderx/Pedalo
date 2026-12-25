@@ -83,7 +83,7 @@ void TunerPanel::paint (juce::Graphics& g)
 
     g.setFont (font (18));
     g.setColour (dim);
-    g.drawText (active ? (shownCents >= 0 ? "+" : "") + juce::String (shownCents, 1) + " cents" : juce::String (u8"한 줄씩 울려 주세요. 튜너를 켠 동안 출력은 꺼집니다."),
+    g.drawText (active ? (shownCents >= 0 ? "+" : "") + juce::String (shownCents, 1) + " cents" : tr (u8"한 줄씩 울려 주세요. 튜너를 켠 동안 출력은 꺼집니다.", u8"Play one string at a time. The output is off while the tuner is on."),
                 r.removeFromTop (40), juce::Justification::centred);
 }
 
@@ -118,10 +118,12 @@ struct MainComponent::EditorWindow : juce::DocumentWindow
 };
 
 //==============================================================================
+static juce::String audioTitle() { return tr (u8"오디오 설정", u8"Audio settings"); }
+static juce::String aboutTitle() { return tr (u8"Pedalo 정보", u8"About Pedalo"); }
 static juce::String pluginKind()
 {
    #if JUCE_MAC
-    return u8"플러그인"; // VST3 and Audio Units
+    return tr (u8"플러그인", u8"plug-ins"); // VST3 and Audio Units
    #else
     return "VST3";
    #endif
@@ -158,13 +160,9 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     audioButton.onClick = [this] { showAudioSettings(); };
     midiButton.onClick = [this] { showMidiSettings(); };
     aboutButton.onClick = [this] { showAbout(); };
-    aboutButton.setTooltip (u8"버전, 개인정보 처리방침, 라이선스");
     saveButton.onClick = [this] { savePresetAs(); };
     muteButton.onClick = [this] { setMuted (! session.engine.muted); };
-    presetBox.setTextWhenNothingSelected (u8"프리셋 선택");
-    presetBox.setTitle (u8"프리셋");
     presetBox.onChange = [this] { if (const auto i = presetBox.getSelectedId() - 1; juce::isPositiveAndBelow (i, presetFiles.size())) selectPreset (presetFiles[i]); };
-    inputBox.setTitle (u8"입력 채널");
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
     for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &muteButton, &presetBox, &inputBox,
@@ -195,21 +193,19 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     {
         if (const auto xml = plugins.createXml())
             xml->writeTo (folders.plugins());
-        auto text = juce::String (u8"스캔 완료: 플러그인 ") + juce::String (plugins.getNumTypes()) + juce::String (u8"개");
+        auto text = tr (u8"스캔 완료: 플러그인 %1개", u8"Scan finished: %1 plug-ins").replace ("%1", juce::String (plugins.getNumTypes()));
         if (! failures.isEmpty())
         {
             juce::StringArray names;
             for (auto& x : failures)
                 names.add ((juce::File::isAbsolutePath (x.path) ? juce::File (x.path).getFileNameWithoutExtension() : x.path) + " (" + x.reason + ")");
-            text << juce::String (u8" · 제외됨: ") << names.joinIntoString (", ");
+            text << tr (u8" · 제외됨: ", u8" · left out: ") << names.joinIntoString (", ");
         }
         notify (text);
     };
 
     refreshPresets();
-    refreshInputChannels();
-    rebuildCards();
-    updateStatus();
+    retranslate();
     setSize (1240, 640);
     startTimerHz (30);
 }
@@ -433,9 +429,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 void MainComponent::showAddMenu()
 {
     juce::PopupMenu m;
-    m.addItem (u8"NAM 앰프/페달", [this] { session.add (BlockType::nam); });
-    m.addItem (u8"캐비닛 IR", [this] { session.add (BlockType::ir); });
-    m.addItem (u8"노이즈 게이트", [this] { session.add (BlockType::gate, 0); });
+    m.addItem (tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), [this] { session.add (BlockType::nam); });
+    m.addItem (tr (u8"캐비닛 IR", u8"Cabinet IR"), [this] { session.add (BlockType::ir); });
+    m.addItem (tr (u8"노이즈 게이트", u8"Noise gate"), [this] { session.add (BlockType::gate, 0); });
     m.addItem (u8"EQ", [this] { session.add (BlockType::eq); });
     m.addSeparator();
 
@@ -446,15 +442,15 @@ void MainComponent::showAddMenu()
     for (auto& t : types)
         if (! t.isInstrument)
         {
-            vendors[t.manufacturerName.isEmpty() ? juce::String (u8"기타") : t.manufacturerName].addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), [this, t] { session.addPlugin (t); });
+            vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName].addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), [this, t] { session.addPlugin (t); });
             ++effects;
         }
     juce::PopupMenu vst;
     for (auto& [name, menu] : vendors)
         vst.addSubMenu (name, menu);
     m.addSubMenu (pluginKind(), vst, effects > 0);
-    m.addItem (pluginKind() + juce::String (scanner.isScanning() ? u8" 스캔 중…" : u8" 스캔"), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
-    m.addItem (pluginKind() + juce::String (u8" 전체 다시 스캔"), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
+    m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
+    m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton).withDeletionCheck (*this));
 }
 
@@ -488,7 +484,7 @@ void MainComponent::showAudioSettings()
     selector->setSize (560, 480);
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (selector.release());
-    o.dialogTitle = u8"오디오 설정";
+    o.dialogTitle = audioTitle();
     o.dialogBackgroundColour = panel;
     o.componentToCentreAround = this;
     o.resizable = true;
@@ -504,11 +500,43 @@ void MainComponent::showMidiSettings()
     }
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (new MidiPanel (midi, session));
-    o.dialogTitle = u8"MIDI 풋스위치";
+    o.dialogTitle = tr (u8"MIDI 풋스위치", u8"MIDI footswitch");
     o.dialogBackgroundColour = panel;
     o.componentToCentreAround = this;
     o.resizable = true;
     midiWindow = o.launchAsync();
+}
+
+/** Puts every text in the language that is chosen now. */
+void MainComponent::retranslate()
+{
+    addButton.setButtonText (tr (u8"+ 블록 추가", u8"+ Add block"));
+    tunerButton.setButtonText (tr (u8"튜너", u8"Tuner"));
+    audioButton.setButtonText (tr (u8"오디오 설정", u8"Audio settings"));
+    midiButton.setButtonText ("MIDI");
+    aboutButton.setButtonText (tr (u8"정보", u8"About"));
+    aboutButton.setTooltip (tr (u8"언어, 버전, 개인정보 처리방침, 라이선스", u8"Language, version, privacy policy, licences"));
+    saveButton.setButtonText (tr (u8"저장", u8"Save"));
+    muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
+    presetBox.setTextWhenNothingSelected (tr (u8"프리셋 선택", u8"Choose a preset"));
+    presetBox.setTitle (tr (u8"프리셋", u8"Preset"));
+    inputBox.setTitle (tr (u8"입력 채널", u8"Input channel"));
+    refreshInputChannels();
+
+    cards.clear(); // to have them made again
+    rebuildCards();
+    updateStatus();
+    repaint();
+
+    if (audioWindow != nullptr)
+        audioWindow->setName (audioTitle());
+    if (aboutWindow != nullptr)
+        aboutWindow->setName (aboutTitle());
+    if (midiWindow != nullptr)
+    {
+        midiWindow.deleteAndZero();
+        showMidiSettings();
+    }
 }
 
 void MainComponent::showAbout()
@@ -519,8 +547,15 @@ void MainComponent::showAbout()
         return;
     }
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new AboutPanel());
-    o.dialogTitle = u8"Pedalo 정보";
+    auto panelToShow = std::make_unique<AboutPanel>();
+    panelToShow->onLanguageChanged = [this]
+    {
+        retranslate();
+        if (onLanguageChanged != nullptr)
+            onLanguageChanged();
+    };
+    o.content.setOwned (panelToShow.release());
+    o.dialogTitle = aboutTitle();
     o.dialogBackgroundColour = panel;
     o.componentToCentreAround = this;
     o.resizable = true;
@@ -531,7 +566,7 @@ void MainComponent::stepPreset (int direction)
 {
     if (presetFiles.isEmpty())
     {
-        notify (u8"저장된 프리셋이 없습니다.");
+        notify (tr (u8"저장된 프리셋이 없습니다.", u8"There are no saved presets."));
         return;
     }
     const auto i = presetFiles.indexOf (currentPreset);
@@ -543,7 +578,7 @@ void MainComponent::selectPresetNumber (int index)
     if (juce::isPositiveAndBelow (index, presetFiles.size()))
         selectPreset (presetFiles[index]);
     else
-        notify (juce::String (index + 1) + juce::String (u8"번 프리셋이 없습니다."));
+        notify (tr (u8"%1번 프리셋이 없습니다.", u8"There is no preset %1.").replace ("%1", juce::String (index + 1)));
 }
 
 void MainComponent::notify (const juce::String& m)
@@ -568,7 +603,7 @@ void MainComponent::selectPreset (const juce::File& f)
 {
     if (! session.loadPreset (f))
     {
-        notify (juce::String (u8"프리셋을 읽을 수 없습니다: ") + f.getFileName());
+        notify (tr (u8"프리셋을 읽을 수 없습니다: ", u8"Couldn't read the preset: ") + f.getFileName());
         return;
     }
     currentPreset = f;
@@ -580,10 +615,10 @@ void MainComponent::selectPreset (const juce::File& f)
 
 void MainComponent::savePresetAs()
 {
-    dialog = std::make_unique<juce::AlertWindow> (juce::String (u8"프리셋 저장"), juce::String (u8"같은 이름이 있으면 덮어씁니다."), juce::MessageBoxIconType::NoIcon, this);
-    dialog->addTextEditor ("name", currentPreset.getFileNameWithoutExtension(), u8"이름");
-    dialog->addButton (u8"저장", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dialog->addButton (u8"취소", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    dialog = std::make_unique<juce::AlertWindow> (tr (u8"프리셋 저장", u8"Save preset"), tr (u8"같은 이름이 있으면 덮어씁니다.", u8"A preset with the same name is replaced."), juce::MessageBoxIconType::NoIcon, this);
+    dialog->addTextEditor ("name", currentPreset.getFileNameWithoutExtension(), tr (u8"이름", u8"Name"));
+    dialog->addButton (tr (u8"저장", u8"Save"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dialog->addButton (tr (u8"취소", u8"Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
     dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this)] (int result)
     {
         if (safe == nullptr)
@@ -596,10 +631,10 @@ void MainComponent::savePresetAs()
         if (safe->session.savePreset (f))
         {
             safe->currentPreset = f;
-            safe->notify (juce::String (u8"저장했습니다: ") + name);
+            safe->notify (tr (u8"저장했습니다: ", u8"Saved: ") + name);
         }
         else
-            safe->notify (juce::String (u8"저장하지 못했습니다: ") + f.getFullPathName());
+            safe->notify (tr (u8"저장하지 못했습니다: ", u8"Couldn't save: ") + f.getFullPathName());
         safe->refreshPresets();
     }), false);
 }
@@ -620,7 +655,7 @@ void MainComponent::refreshInputChannels()
     inputBox.clear (juce::dontSendNotification);
     for (int i = 0; i < names.size(); ++i)
         inputBox.addItem (juce::String (i + 1) + ": " + names[i], i + 1);
-    inputBox.setTextWhenNothingSelected (u8"입력 없음");
+    inputBox.setTextWhenNothingSelected (tr (u8"입력 없음", u8"No input"));
     inputBox.setSelectedId (names.isEmpty() ? 0 : selected + 1, juce::dontSendNotification);
     session.engine.inputChannel = selected;
 }
@@ -644,7 +679,7 @@ void MainComponent::updateStatus()
 {
     juce::StringArray parts;
     if (scanner.isScanning())
-        parts.add (pluginKind() + juce::String (u8" 스캔 중 ") + juce::String (scanner.numDone()) + "/" + juce::String (scanner.numTotal()));
+        parts.add (tr (u8"%1 스캔 중 ", u8"Scanning %1 ").replace ("%1", pluginKind()) + juce::String (scanner.numDone()) + "/" + juce::String (scanner.numTotal()));
 
     if (auto* d = devices.getCurrentAudioDevice())
     {
@@ -654,13 +689,13 @@ void MainComponent::updateStatus()
         parts.add (d->getTypeName() + ": " + d->getName());
         parts.add (juce::String (rate / 1000.0, 1) + " kHz / " + juce::String (d->getCurrentBufferSizeSamples()));
         if (rate > 0)
-            parts.add (juce::String (u8"왕복 지연 ") + juce::String (1000.0 * total / rate, 1) + " ms");
+            parts.add (tr (u8"왕복 지연 ", u8"Round trip ") + juce::String (1000.0 * total / rate, 1) + " ms");
         parts.add ("CPU " + juce::String (juce::roundToInt (devices.getCpuUsage() * 100.0)) + "%");
         if (const auto dropouts = devices.getXRunCount(); dropouts > 0)
-            parts.add (juce::String (u8"끊김 ") + juce::String (dropouts));
+            parts.add (tr (u8"끊김 ", u8"Dropouts ") + juce::String (dropouts));
     }
     else
-        parts.add (u8"오디오 장치가 없습니다. ‘오디오 설정’에서 선택하세요.");
+        parts.add (tr (u8"오디오 장치가 없습니다. ‘오디오 설정’에서 선택하세요.", u8"No audio device. Choose one in ‘Audio settings’."));
 
     if (const auto next = parts.joinIntoString ("    "); next != status)
     {

@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Language.h"
 #include "engine/PluginReaper.h"
 
 static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin" };
@@ -183,7 +184,7 @@ void Session::loadFile (int uid, const juce::File& f)
     loader.addJob ([weak = juce::WeakReference<Session> (this), next = makeBlock (block->type), spec = engine.getSpec(), uid, request, f]() mutable
     {
         juce::String error;
-        const auto ok = f.existsAsFile() ? next->loadFile (f, error) : (error = u8"파일을 찾을 수 없습니다", false);
+        const auto ok = f.existsAsFile() ? next->loadFile (f, error) : (error = tr (u8"파일을 찾을 수 없습니다", u8"File not found"), false);
         if (ok)
             next->prepareBlock (spec);
 
@@ -292,13 +293,13 @@ void Session::instantiateNow (int uid)
             auto problem = error;
             if (instance != nullptr && ! PluginBlock::configureLayout (*instance))
             {
-                problem = u8"오디오 이펙트가 아닙니다";
+                problem = tr (u8"오디오 이펙트가 아닙니다", u8"Not an audio effect");
                 instance.reset();
             }
             if (instance == nullptr)
             {
                 old->loading = false;
-                old->error = problem.isNotEmpty() ? problem : juce::String (u8"플러그인을 불러올 수 없습니다");
+                old->error = problem.isNotEmpty() ? problem : tr (u8"플러그인을 불러올 수 없습니다", u8"The plug-in couldn't be loaded");
                 s.changed (false);
                 return;
             }
@@ -427,7 +428,7 @@ void Session::timerCallback()
     for (auto& b : chain)
         if (b->faulted && b->error.isEmpty())
         {
-            b->error = u8"잘못된 신호(NaN)가 나와 우회했습니다. 전원 버튼을 누르면 다시 불러옵니다.";
+            b->error = tr (u8"잘못된 신호(NaN)가 나와 우회했습니다. 전원 버튼을 누르면 다시 불러옵니다.", u8"Bypassed after producing an invalid signal (NaN). Press the power button to load it again.");
             sendChangeMessage();
         }
 }

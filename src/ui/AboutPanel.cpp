@@ -18,14 +18,28 @@ juce::String AboutPanel::textFor (Page p)
     switch (p)
     {
         case about:
-            return juce::String (u8"기타리스트를 위한 이펙트 호스트입니다. NAM 앰프 모델, 캐비닛 IR, 플러그인을 한 체인에서 자유롭게 이어 씁니다.\n\n"
-                                 u8"Copyright © 2026 blueriderx\n\n"
-                                 u8"이 프로그램은 자유 소프트웨어입니다. 자유 소프트웨어 재단이 공표한 GNU Affero 일반 공중 사용 허가서(AGPL) 제3판에 따라 재배포하거나 수정할 수 있습니다. "
-                                 u8"유용하게 쓰이기를 바라며 배포하지만, 상품성이나 특정 목적에 맞는지에 대한 묵시적 보증을 포함해 어떠한 보증도 하지 않습니다. 전문은 ‘라이선스’에서 볼 수 있습니다.\n\n"
-                                 u8"Neural Amp Modeler Core(Steven Atkinson)와 JUCE를 비롯한 오픈소스로 만들었습니다. 목록은 ‘오픈소스’에 있습니다. "
-                                 u8"Pedalo는 이들 프로젝트나 플러그인 제작사와 제휴 관계가 없습니다.\n\n"
-                                 u8"VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다. 그 밖의 제품 이름은 각 소유자의 상표입니다.");
-        case privacy: return plain (PedaloData::PRIVACY_md, PedaloData::PRIVACY_mdSize);
+            return tr (u8"기타리스트를 위한 이펙트 호스트입니다. NAM 앰프 모델, 캐비닛 IR, 플러그인을 한 체인에서 자유롭게 이어 씁니다.\n\n"
+                       u8"Copyright © 2026 blueriderx\n\n"
+                       u8"만든 사람: blueriderx, Claude (Anthropic의 AI)\n\n"
+                       u8"이 프로그램은 자유 소프트웨어입니다. 자유 소프트웨어 재단이 공표한 GNU Affero 일반 공중 사용 허가서(AGPL) 제3판에 따라 재배포하거나 수정할 수 있습니다. "
+                       u8"유용하게 쓰이기를 바라며 배포하지만, 상품성이나 특정 목적에 맞는지에 대한 묵시적 보증을 포함해 어떠한 보증도 하지 않습니다. 전문은 ‘라이선스’에서 볼 수 있습니다.\n\n"
+                       u8"Neural Amp Modeler Core(Steven Atkinson)와 JUCE를 비롯한 오픈소스로 만들었습니다. 목록은 ‘오픈소스’에 있습니다. "
+                       u8"Pedalo는 이들 프로젝트나 플러그인 제작사와 제휴 관계가 없습니다.\n\n"
+                       u8"VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다. 그 밖의 제품 이름은 각 소유자의 상표입니다.",
+                       u8"An effects host for guitarists. Combine NAM amp models, cabinet IRs and plug-ins freely in one chain.\n\n"
+                       u8"Copyright © 2026 blueriderx\n\n"
+                       u8"Contributors: blueriderx, Claude (AI by Anthropic)\n\n"
+                       u8"This program is free software: you can redistribute it and/or modify it under the terms of version 3 of the GNU Affero General Public License (AGPL) as published by the Free Software Foundation. "
+                       u8"It is distributed in the hope that it will be useful, but without any warranty; without even the implied warranty of merchantability or fitness for a particular purpose. The full text is under ‘License’.\n\n"
+                       u8"Built with Neural Amp Modeler Core (Steven Atkinson), JUCE and other open source software, listed under ‘Open source’. "
+                       u8"Pedalo is not affiliated with these projects or with any plug-in maker.\n\n"
+                       u8"VST and ASIO are trademarks of Steinberg Media Technologies GmbH. Other product names are trademarks of their owners.");
+        case privacy: 
+        {
+            const auto both = plain (PedaloData::PRIVACY_md, PedaloData::PRIVACY_mdSize);
+            const juce::String english ("Pedalo privacy policy"); // the heading of the second half
+            return language::korean() ? both.fromFirstOccurrenceOf (juce::String (u8"Pedalo 개인정보 처리방침"), true, false).upToFirstOccurrenceOf (english, false, false).trim() : both.fromFirstOccurrenceOf (english, true, false);
+        }
         case licence: return plain (PedaloData::LICENSE, PedaloData::LICENSESize);
         case notices: return plain (PedaloData::THIRDPARTYNOTICES_txt, PedaloData::THIRDPARTYNOTICES_txtSize);
         case numPages: break;
@@ -34,13 +48,12 @@ juce::String AboutPanel::textFor (Page p)
 }
 
 AboutPanel::AboutPanel()
-    : source (juce::String (u8"소스 코드: ") + PEDALO_SOURCE_URL, juce::URL (PEDALO_SOURCE_URL)),
+    : source ({}, juce::URL (PEDALO_SOURCE_URL)),
       icon (juce::ImageFileFormat::loadFrom (PedaloData::icon_png, (size_t) PedaloData::icon_pngSize).rescaled (192, 192, juce::Graphics::highResamplingQuality))
 {
-    static const char8_t* const names[] { u8"정보", u8"개인정보", u8"라이선스", u8"오픈소스" };
     for (int i = 0; i < numPages; ++i)
     {
-        auto* b = tabs.add (new juce::TextButton (juce::String (names[i])));
+        auto* b = tabs.add (new juce::TextButton());
         b->onClick = [this, i] { show ((Page) i); };
         addAndMakeVisible (b);
     }
@@ -57,8 +70,34 @@ AboutPanel::AboutPanel()
     source.setFont (font (14), false, juce::Justification::centredLeft);
     source.setColour (juce::HyperlinkButton::textColourId, accent);
     addChildComponent (source);
-    setSize (620, 560);
-    show (about);
+    for (int i = 0; i < 3; ++i)
+    {
+        languages[i].onClick = [this, i]
+        {
+            language::choose ((language::Choice) i);
+            retranslate();
+            if (onLanguageChanged != nullptr)
+                onLanguageChanged();
+        };
+        addChildComponent (languages[i]);
+    }
+    setSize (620, 620);
+    retranslate();
+}
+
+void AboutPanel::retranslate()
+{
+    const juce::String names[] { tr (u8"정보", u8"About"), tr (u8"개인정보", u8"Privacy"), tr (u8"라이선스", u8"License"), tr (u8"오픈소스", u8"Open source") };
+    for (int i = 0; i < numPages; ++i)
+        tabs[i]->setButtonText (names[i]);
+    const juce::String choices[] { tr (u8"자동", u8"Automatic"), juce::String (u8"한국어"), "English" };
+    for (int i = 0; i < 3; ++i)
+    {
+        languages[i].setButtonText (choices[i]);
+        languages[i].setToggleState (i == (int) language::choice(), juce::dontSendNotification);
+    }
+    source.setButtonText (tr (u8"소스 코드: ", u8"Source code: ") + PEDALO_SOURCE_URL);
+    show (page);
 }
 
 void AboutPanel::show (Page p)
@@ -67,6 +106,8 @@ void AboutPanel::show (Page p)
     for (int i = 0; i < tabs.size(); ++i)
         tabs[i]->setToggleState (i == p, juce::dontSendNotification);
     source.setVisible (p == about);
+    for (auto& l : languages)
+        l.setVisible (p == about);
     body.setFont (font (p == licence || p == notices ? 13.0f : 15.0f));
     body.setText (textFor (p), false);
     body.moveCaretToTop (false);
@@ -87,7 +128,7 @@ void AboutPanel::paint (juce::Graphics& g)
     g.drawText ("Pedalo", r.removeFromTop (54), juce::Justification::bottomLeft);
     g.setColour (dim);
     g.setFont (font (15));
-    g.drawText (juce::String (u8"버전 ") + PEDALO_VERSION + juce::String (u8" · AGPLv3"), r.removeFromTop (28), juce::Justification::centredLeft);
+    g.drawText (tr (u8"버전 ", u8"Version ") + PEDALO_VERSION + juce::String (u8" · AGPLv3"), r.removeFromTop (28), juce::Justification::centredLeft);
 }
 
 void AboutPanel::resized()
@@ -104,6 +145,14 @@ void AboutPanel::resized()
     {
         r.removeFromTop (96 + 12);
         source.setBounds (r.removeFromBottom (28));
+        r.removeFromBottom (8);
+        auto row = r.removeFromBottom (32);
+        for (auto& l : languages)
+        {
+            l.setBounds (row.removeFromLeft (96));
+            row.removeFromLeft (6);
+        }
+        r.removeFromBottom (8);
     }
     body.setBounds (r);
 }

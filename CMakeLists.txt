@@ -78,6 +78,7 @@ add_library(pedalo_core STATIC
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Style.h
+  src/Language.h
   src/ui/AboutPanel.h    src/ui/AboutPanel.cpp
   src/ui/BlockCard.h     src/ui/BlockCard.cpp
   src/ui/MidiPanel.h     src/ui/MidiPanel.cpp

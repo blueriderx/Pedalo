@@ -22,7 +22,7 @@ public:
        #if JUCE_INTEL
         if (! juce::SystemStats::hasAVX2())
         {
-            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Pedalo").withMessage (u8"이 앱은 AVX2를 지원하는 CPU가 필요합니다.").withButton ("OK", 0),
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Pedalo").withMessage (tr (u8"이 앱은 AVX2를 지원하는 CPU가 필요합니다.", u8"This app needs a CPU that supports AVX2.")).withButton ("OK", 0),
                                           [] (int) { quit(); });
             return;
         }
@@ -89,6 +89,7 @@ private:
             const auto audioState = juce::parseXML (folders.audio());
             const auto settings = juce::parseXML (folders.settings());
             const auto firstRun = settings == nullptr;
+            language::choose (language::fromString (firstRun ? juce::String() : settings->getStringAttribute ("language")));
             session.loadDefault();
             // Nobody wants a surprise feedback loop between a laptop's microphone and its speakers.
             engine.muted = firstRun || settings->getBoolAttribute ("muted");
@@ -114,10 +115,11 @@ private:
                 midi.fromXml (*xml);
             main = std::make_unique<MainComponent> (session, devices, plugins, scanner, midi, folders);
             main->setMuted (engine.muted);
+            main->onLanguageChanged = [this] { saveSettings(); };
             window = std::make_unique<Window> (*main);
 
             if (crashed)
-                main->notify (u8"지난번에 플러그인을 불러오다 종료되어 기본 체인으로 시작했습니다. 이전 세션은 session-crashed.pedalo에 있습니다.");
+                main->notify (tr (u8"지난번에 플러그인을 불러오다 종료되어 기본 체인으로 시작했습니다. 이전 세션은 session-crashed.pedalo에 있습니다.", u8"Pedalo closed while loading a plug-in last time, so it started with the default chain. The previous session is in session-crashed.pedalo."));
             else if (audioError.isNotEmpty())
                 main->notify (audioError);
             if (firstRun)
@@ -145,9 +147,15 @@ private:
             if (! restoring)
                 session.savePreset (folders.session());
             folders.loadingMarker().deleteFile();
+            saveSettings();
+        }
+
+        void saveSettings()
+        {
             juce::XmlElement settings ("SETTINGS");
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
+            settings.setAttribute ("language", language::toString (language::choice()));
             settings.writeTo (folders.settings());
         }
 

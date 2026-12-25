@@ -9,12 +9,12 @@ struct MidiPanel::Row : juce::Component
     {
         auto& m = p.midi;
         listening = m.learning() == target;
-        learn.setButtonText (listening ? u8"취소" : u8"지정");
+        learn.setButtonText (listening ? tr (u8"취소", u8"Cancel") : tr (u8"지정", u8"Assign"));
         learn.setToggleState (listening, juce::dontSendNotification);
-        learn.setTitle (name + juce::String (u8" 풋스위치 지정"));
+        learn.setTitle (tr (u8"%1 풋스위치 지정", u8"Assign a footswitch to %1").replace ("%1", name));
         learn.onClick = [&m, target, active = listening] { active ? m.cancelLearn() : m.learn (target); };
         clear.setEnabled ((bool) trigger);
-        clear.setTitle (name + juce::String (u8" 지정 해제"));
+        clear.setTitle (tr (u8"%1 지정 해제", u8"Clear the footswitch of %1").replace ("%1", name));
         clear.onClick = [&m, target] { target.isBlock ? m.setBlockTrigger (target.id, {}) : m.setTrigger ((MidiController::Action) target.id, {}); };
         addAndMakeVisible (learn);
         addAndMakeVisible (clear);
@@ -31,7 +31,7 @@ struct MidiPanel::Row : juce::Component
         auto r = getLocalBounds().withTrimmedRight (136);
         g.setFont (font (15));
         g.setColour (listening ? accent : trigger ? text : dim);
-        g.drawFittedText (listening ? juce::String (u8"풋스위치를 밟으세요…") : trigger ? trigger.describe() : juce::String (u8"없음"), r.removeFromRight (170), juce::Justification::centredLeft, 1);
+        g.drawFittedText (listening ? tr (u8"풋스위치를 밟으세요…", u8"Press the footswitch…") : trigger ? trigger.describe() : tr (u8"없음", u8"None"), r.removeFromRight (170), juce::Justification::centredLeft, 1);
         g.setColour (text);
         g.drawFittedText (name, r, juce::Justification::centredLeft, 1);
     }
@@ -39,7 +39,7 @@ struct MidiPanel::Row : juce::Component
     const juce::String name;
     const MidiTrigger trigger;
     bool listening = false;
-    juce::TextButton learn, clear { juce::String (u8"해제") };
+    juce::TextButton learn, clear { tr (u8"해제", u8"Clear") };
 };
 
 MidiPanel::MidiPanel (MidiController& m, Session& s) : midi (m), session (s)
@@ -98,35 +98,35 @@ void MidiPanel::rebuild()
         place (b, 30);
     };
 
-    heading (u8"MIDI 입력");
+    heading (tr (u8"MIDI 입력", u8"MIDI inputs"));
     const auto devices = midi.getDevices();
     if (devices.empty())
-        note (u8"연결된 MIDI 장치가 없습니다. 연결하면 여기에 바로 나타납니다.", 24);
+        note (tr (u8"연결된 MIDI 장치가 없습니다. 연결하면 여기에 바로 나타납니다.", u8"No MIDI devices. They appear here as soon as you connect them."), 24);
     for (auto& d : devices)
-        toggle (d.info.name + (! d.present ? juce::String (u8"  (연결 끊김)") : d.wanted && ! d.connected ? juce::String (u8"  (열 수 없음: 다른 앱이 사용 중일 수 있습니다)") : juce::String()),
+        toggle (d.info.name + (! d.present ? tr (u8"  (연결 끊김)", u8"  (disconnected)") : d.wanted && ! d.connected ? tr (u8"  (열 수 없음: 다른 앱이 사용 중일 수 있습니다)", u8"  (can't be opened: another app may be using it)") : juce::String()),
                 d.wanted, [this, info = d.info] (bool on) { midi.setDeviceWanted (info, on); });
     if (! devices.empty() && std::none_of (devices.begin(), devices.end(), [] (auto& d) { return d.connected; }))
     {
-        note (u8"풋스위치가 연결된 입력을 켜세요. 켜기 전에는 신호를 받지 않습니다.", 24);
+        note (tr (u8"풋스위치가 연결된 입력을 켜세요. 켜기 전에는 신호를 받지 않습니다.", u8"Turn on the input your footswitch is connected to. Until then nothing is received."), 24);
         items.getLast()->setColour (juce::Label::textColourId, accent);
     }
 
-    heading (u8"모든 프리셋 공통");
-    static const char8_t* const names[] { u8"다음 프리셋", u8"이전 프리셋", u8"튜너", u8"음소거" };
+    heading (tr (u8"모든 프리셋 공통", u8"Shared by all presets"));
+    const juce::String names[] { tr (u8"다음 프리셋", u8"Next preset"), tr (u8"이전 프리셋", u8"Previous preset"), tr (u8"튜너", u8"Tuner"), tr (u8"음소거", u8"Mute") };
     for (int a = 0; a < MidiController::numActions; ++a)
         place (new Row (*this, names[a], midi.getTrigger ((MidiController::Action) a), { false, a }), 36);
 
-    heading (u8"블록 켜기/끄기");
-    note (u8"지정은 프리셋과 함께 저장됩니다. 지정한 뒤 프리셋을 저장하세요.", 24);
+    heading (tr (u8"블록 켜기/끄기", u8"Blocks on/off"));
+    note (tr (u8"지정은 프리셋과 함께 저장됩니다. 지정한 뒤 프리셋을 저장하세요.", u8"These are saved with the preset. Save it after assigning."), 24);
     int index = 0;
     for (auto& b : session.blocks())
         place (new Row (*this, juce::String (++index) + ". " + b->displayName() + (b->file != juce::File() ? " - " + b->file.getFileNameWithoutExtension() : juce::String()),
                         b->midi, { true, b->uid }), 36);
 
-    heading (u8"옵션");
-    toggle (u8"프로그램 체인지(PC)로 프리셋 선택: PC 0이 1번 프리셋", midi.programSelectsPreset, [this] (bool on) { midi.programSelectsPreset = on; midi.optionsChanged(); });
-    toggle (u8"래치 스위치: 밟을 때마다 켜짐(127)과 꺼짐(0)을 번갈아 보냄", midi.latching, [this] (bool on) { midi.latching = on; midi.optionsChanged(); });
-    note (u8"두 번 밟아야 한 번 반응하면 래치 스위치 옵션을 켜세요.", 24);
+    heading (tr (u8"옵션", u8"Options"));
+    toggle (tr (u8"프로그램 체인지(PC)로 프리셋 선택: PC 0이 1번 프리셋", u8"Program changes (PC) choose presets: PC 0 is preset 1"), midi.programSelectsPreset, [this] (bool on) { midi.programSelectsPreset = on; midi.optionsChanged(); });
+    toggle (tr (u8"래치 스위치: 밟을 때마다 켜짐(127)과 꺼짐(0)을 번갈아 보냄", u8"Latching switch: alternates between on (127) and off (0)"), midi.latching, [this] (bool on) { midi.latching = on; midi.optionsChanged(); });
+    note (tr (u8"두 번 밟아야 한 번 반응하면 래치 스위치 옵션을 켜세요.", u8"Turn this on if you have to press twice for each reaction."), 24);
 
     content.setSize (width, y + 8);
 }
@@ -148,7 +148,7 @@ void MidiPanel::paint (juce::Graphics& g)
     g.fillRect (r);
     g.setColour (shownMessage.isEmpty() ? dim : text);
     g.setFont (font (14));
-    g.drawText (juce::String (u8"마지막 수신: ") + (shownMessage.isEmpty() ? juce::String (u8"없음") : shownMessage), r.reduced (18, 0), juce::Justification::centredLeft);
+    g.drawText (tr (u8"마지막 수신: ", u8"Last received: ") + (shownMessage.isEmpty() ? tr (u8"없음", u8"None") : shownMessage), r.reduced (18, 0), juce::Justification::centredLeft);
 }
 
 void MidiPanel::resized()

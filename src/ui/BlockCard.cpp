@@ -10,15 +10,15 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
     power.onClick = [this, uid] { session.setBypassed (uid, ! block->bypassed); };
     addAndMakeVisible (power);
 
-    removeButton.setTitle (u8"블록 삭제");
+    removeButton.setTitle (tr (u8"블록 삭제", u8"Remove block"));
     removeButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     removeButton.onClick = [this, uid] { session.remove (uid); };
     addAndMakeVisible (removeButton);
 
     if (isFileBlock())
     {
-        previous.setTitle (u8"이전 파일");
-        next.setTitle (u8"다음 파일");
+        previous.setTitle (tr (u8"이전 파일", u8"Previous file"));
+        next.setTitle (tr (u8"다음 파일", u8"Next file"));
         previous.onClick = [this, uid] { session.stepFile (uid, -1); };
         next.onClick = [this, uid] { session.stepFile (uid, 1); };
         addAndMakeVisible (previous);
@@ -28,7 +28,7 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
     }
     else if (auto* p = dynamic_cast<PluginBlock*> (block.get()))
     {
-        main.setButtonText (u8"편집 창 열기");
+        main.setButtonText (tr (u8"편집 창 열기", u8"Open editor"));
         main.setEnabled (p->getInstance() != nullptr);
         main.onClick = [this, uid] { listener.openEditor (uid); };
         addAndMakeVisible (main);
@@ -67,7 +67,7 @@ void BlockCard::sync()
     {
         previous.setEnabled (block->file != juce::File());
         next.setEnabled (block->file != juce::File());
-        main.setButtonText (block->file == juce::File() ? juce::String (block->type == BlockType::nam ? u8"NAM 파일 열기…" : u8"IR 파일 열기…")
+        main.setButtonText (block->file == juce::File() ? juce::String (block->type == BlockType::nam ? tr (u8"NAM 파일 열기…", u8"Open NAM file…") : tr (u8"IR 파일 열기…", u8"Open IR file…"))
                                                         : block->file.getFileNameWithoutExtension());
         main.setTooltip (block->file.getFullPathName());
     }
@@ -93,7 +93,7 @@ juce::String BlockCard::title() const { return block->displayName(); }
 juce::String BlockCard::details() const
 {
     if (block->loading)
-        return u8"불러오는 중…";
+        return tr (u8"불러오는 중…", u8"Loading…");
     if (block->error.isNotEmpty())
         return block->error;
 
@@ -110,25 +110,25 @@ juce::String BlockCard::details() const
             if (i.hasLoudness)
                 lines.add ("Loudness " + juce::String (i.loudness, 1) + " dB");
             if (m->latencySamples() > 0)
-                lines.add (juce::String (u8"리샘플링 중 (+") + juce::String (m->latencySamples()) + " samples)");
+                lines.add (tr (u8"리샘플링 중 (+", u8"Resampling (+") + juce::String (m->latencySamples()) + " samples)");
         }
         else
-            lines.add (u8".nam 파일을 끌어다 놓아도 됩니다");
+            lines.add (tr (u8".nam 파일을 끌어다 놓아도 됩니다", u8"You can also drop a .nam file here"));
     }
     else if (auto* ir = dynamic_cast<IrBlock*> (block.get()))
     {
         if (ir->hasImpulse())
             lines.add (juce::String (ir->isStereo() ? "Stereo" : "Mono") + juce::String (u8" · ") + juce::String (ir->fileSampleRate() / 1000.0, 1) + juce::String (u8" kHz · ")
-                       + juce::String (juce::roundToInt (ir->lengthMs())) + " ms" + (ir->wasTruncated() ? juce::String (u8" (잘림)") : juce::String()));
+                       + juce::String (juce::roundToInt (ir->lengthMs())) + " ms" + (ir->wasTruncated() ? tr (u8" (잘림)", u8" (cut)") : juce::String()));
         else
-            lines.add (u8"WAV·AIFF·FLAC을 끌어다 놓아도 됩니다");
+            lines.add (tr (u8"WAV·AIFF·FLAC을 끌어다 놓아도 됩니다", u8"You can also drop a WAV, AIFF or FLAC file here"));
     }
     else if (auto* p = dynamic_cast<PluginBlock*> (block.get()))
     {
         lines.add (p->description.manufacturerName);
         lines.add (p->description.pluginFormatName + " " + p->description.version);
         if (p->latencySamples() > 0)
-            lines.add (juce::String (u8"지연 ") + juce::String (p->latencySamples()) + " samples");
+            lines.add (tr (u8"지연 ", u8"Latency ") + juce::String (p->latencySamples()) + " samples");
     }
     return lines.joinIntoString ("\n");
 }
@@ -320,20 +320,20 @@ void BlockCard::showMenu()
     const auto uid = block->uid;
     const auto index = session.indexOf (uid);
     juce::PopupMenu m;
-    m.addItem (u8"왼쪽으로 이동", index > 0, false, [this, uid, index] { session.move (uid, index - 1); });
-    m.addItem (u8"오른쪽으로 이동", index + 1 < (int) session.blocks().size(), false, [this, uid, index] { session.move (uid, index + 1); });
-    m.addItem (u8"다시 불러오기", block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
+    m.addItem (tr (u8"왼쪽으로 이동", u8"Move left"), index > 0, false, [this, uid, index] { session.move (uid, index - 1); });
+    m.addItem (tr (u8"오른쪽으로 이동", u8"Move right"), index + 1 < (int) session.blocks().size(), false, [this, uid, index] { session.move (uid, index + 1); });
+    m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
     if (block->file.exists())
-        m.addItem (u8"파일 위치 열기", [f = block->file] { f.revealToUser(); });
+        m.addItem (tr (u8"파일 위치 열기", u8"Show file in folder"), [f = block->file] { f.revealToUser(); });
     m.addSeparator();
-    m.addItem (u8"삭제", [this, uid] { session.remove (uid); });
+    m.addItem (tr (u8"삭제", u8"Remove"), [this, uid] { session.remove (uid); });
     m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
 void BlockCard::chooseFile()
 {
     const auto isNam = block->type == BlockType::nam;
-    chooser = std::make_unique<juce::FileChooser> (isNam ? juce::String (u8"NAM 모델 선택") : juce::String (u8"캐비닛 IR 선택"), block->file.getParentDirectory(),
+    chooser = std::make_unique<juce::FileChooser> (isNam ? tr (u8"NAM 모델 선택", u8"Choose a NAM model") : tr (u8"캐비닛 IR 선택", u8"Choose a cabinet IR"), block->file.getParentDirectory(),
                                                    isNam ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
     // The card may be rebuilt while the dialog is open, so capture the session rather than `this`.
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

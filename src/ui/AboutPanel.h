@@ -2,7 +2,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Style.h"
 
-/** Version and licence, the privacy policy, and the licences of what we're built from. */
+/** Version, language and licence, the privacy policy, and the licences of what we're built from. */
 class AboutPanel : public juce::Component
 {
 public:
@@ -10,6 +10,7 @@ public:
 
     AboutPanel();
     void show (Page);
+    std::function<void()> onLanguageChanged;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -17,7 +18,10 @@ public:
     static juce::String textFor (Page);
 
 private:
+    void retranslate();
+
     juce::OwnedArray<juce::TextButton> tabs;
+    juce::TextButton languages[3];
     juce::TextEditor body;
     juce::HyperlinkButton source;
     juce::Image icon;
