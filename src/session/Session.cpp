@@ -524,8 +524,9 @@ bool Session::fromTree (const juce::ValueTree& tree)
         const auto v = (float) tree.getProperty (id, def);
         return std::isfinite (v) ? juce::jlimit (lo, hi, v) : def;
     };
-    engine.inputGainDb = number ("inputGain", -24, 24, 0);
-    engine.outputGainDb = number ("outputGain", -60, 12, 0);
+    // The presets that come with the app have no gains: the player's stay as they are.
+    engine.inputGainDb = number ("inputGain", -24, 24, engine.inputGainDb);
+    engine.outputGainDb = number ("outputGain", -60, 12, engine.outputGainDb);
     engine.bpm = number ("bpm", 30, 300, 120);
 
     chain.clear();

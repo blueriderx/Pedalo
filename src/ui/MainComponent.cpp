@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "engine/PluginReaper.h"
+#include "session/FactoryPresets.h"
 
 using namespace style;
 
@@ -925,6 +926,7 @@ void MainComponent::retranslate()
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
     presetBox.setTextWhenNothingSelected (tr (u8"프리셋 선택", u8"Choose a preset"));
     presetBox.setTitle (tr (u8"프리셋", u8"Preset"));
+    refreshPresets(); // its headings
     inputBox.setTitle (tr (u8"입력 채널", u8"Input channel"));
     refreshInputChannels();
 
@@ -997,11 +999,23 @@ void MainComponent::notify (const juce::String& m)
 //==============================================================================
 void MainComponent::refreshPresets()
 {
-    presetFiles = folders.presets().findChildFiles (juce::File::findFiles, false, "*.pedalo");
-    std::sort (presetFiles.begin(), presetFiles.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    auto own = folders.presets().findChildFiles (juce::File::findFiles, false, "*.pedalo");
+    std::sort (own.begin(), own.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    presetFiles.clear();
+    for (auto& name : factory::presetNames())
+        if (const auto f = folders.factoryPresets().getChildFile (name + ".pedalo"); f.existsAsFile())
+            presetFiles.add (f);
+    const auto builtIn = presetFiles.size();
+    presetFiles.addArray (own);
     presetBox.clear (juce::dontSendNotification);
     for (int i = 0; i < presetFiles.size(); ++i)
+    {
+        if (builtIn > 0 && i == 0)
+            presetBox.addSectionHeading (tr (u8"기본 프리셋", u8"Built-in presets"));
+        if (builtIn > 0 && i == builtIn)
+            presetBox.addSectionHeading (tr (u8"내 프리셋", u8"My presets"));
         presetBox.addItem (juce::String (i + 1) + "  " + presetFiles[i].getFileNameWithoutExtension(), i + 1);
+    }
     presetBox.setSelectedId (presetFiles.indexOf (currentPreset) + 1, juce::dontSendNotification);
 }
 

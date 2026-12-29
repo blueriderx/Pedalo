@@ -4,7 +4,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(Pedalo VERSION 0.2.0 LANGUAGES C CXX)
+project(Pedalo VERSION 0.3.0 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
 
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -90,6 +90,7 @@ add_library(pedalo_core STATIC
   src/engine/DspUtils.h
   src/engine/PitchDetector.h
   src/session/Session.h       src/session/Session.cpp
+  src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Skin.h src/ui/Skin.cpp

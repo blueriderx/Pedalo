@@ -1,5 +1,6 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "engine/PluginReaper.h"
+#include "session/FactoryPresets.h"
 #include "ui/MainComponent.h"
 
 class PedaloApplication : public juce::JUCEApplication
@@ -107,6 +108,7 @@ private:
         {
             juce::LookAndFeel::setDefaultLookAndFeel (&look);
             folders.presets().createDirectory();
+            factory::writePresets (folders.factoryPresets());
            #if JUCE_IOS
             // The Files app hides an app's folder while it is empty, and that folder is how models and IRs get in.
             if (const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory); docs.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)

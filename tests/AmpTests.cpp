@@ -3,6 +3,7 @@
 #include "engine/Amps.h"
 #include "engine/Engine.h"
 #include "session/Session.h"
+#include "session/FactoryPresets.h"
 
 namespace
 {
@@ -387,6 +388,53 @@ void testChain()
     }
     e.stop();
 }
+
+void testFactoryPresets()
+{
+    const auto names = factory::presetNames();
+    check (names.size() >= 8, "Comes with " + juce::String (names.size()) + " presets");
+    for (int n = 0; n < names.size(); ++n)
+    {
+        Engine e;
+        e.start ({ 48000, 64 });
+        {
+            Session s (e);
+            e.outputGainDb = -6;
+            const auto wanted = factory::preset (n);
+            auto same = s.fromTree (wanted) && ! s.isLoading();
+            const auto loaded = s.toTree();
+            same = same && loaded.getNumChildren() == wanted.getNumChildren() && loaded["version"] == wanted["version"];
+            for (int i = 0; same && i < wanted.getNumChildren(); ++i)
+                for (int k = 0; k < wanted.getChild (i).getNumProperties(); ++k)
+                {
+                    const auto id = wanted.getChild (i).getPropertyName (k);
+                    const auto a = wanted.getChild (i)[id], b = loaded.getChild (i)[id];
+                    same = same && (a.isString() ? a.toString() == b.toString() : loaded.getChild (i).hasProperty (id) && std::abs ((double) a - (double) b) < 1e-4);
+                }
+            check (same, names[n] + ": every block and setting in it exists");
+            check (e.outputGainDb == -6, names[n] + ": leaves the player's output volume alone");
+            e.outputGainDb = 0;
+
+            const auto sound = [&e] (const Signal& in)
+            {
+                Signal l (in.size()), r (in.size());
+                for (size_t pos = 0; pos + 64 <= in.size(); pos += 64)
+                {
+                    const float* i[] { in.data() + pos };
+                    float* o[] { l.data() + pos, r.data() + pos };
+                    e.process (i, 1, o, 2, 64);
+                }
+                return std::pair { l, r };
+            };
+            const auto [l, r] = sound (guitar (48000, 4, 0.3f));
+            const auto level = dB (std::sqrt ((juce::square (rms (l, 48000)) + juce::square (rms (r, 48000))) / 2));
+            checkNear (level, -21, 1, names[n] + ": as loud as the others, dB RMS");
+            const auto [hotL, hotR] = sound (guitar (48000, 2, 0.9f));
+            check (juce::jmax (peak (hotL), peak (hotR)) < 1, names[n] + ": a hot guitar doesn't clip the output, peak " + str (juce::jmax (peak (hotL), peak (hotR)), 2));
+        }
+        e.stop();
+    }
+}
 }
 
 void testBuiltInRigs()
@@ -394,4 +442,5 @@ void testBuiltInRigs()
     testAmps();
     testCabinets();
     testChain();
+    testFactoryPresets();
 }

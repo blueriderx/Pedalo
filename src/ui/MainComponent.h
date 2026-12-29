@@ -17,6 +17,7 @@ struct AppFolders
     juce::File settings() const { return root.getChildFile ("settings.xml"); }
     juce::File loadingMarker() const { return root.getChildFile ("loading.marker"); }
     juce::File presets() const { return root.getChildFile ("Presets"); }
+    juce::File factoryPresets() const { return root.getChildFile ("Factory Presets"); }
 };
 
 class LevelMeter : public juce::Component
@@ -145,7 +146,7 @@ private:
     std::map<int, std::unique_ptr<EditorWindow>> editors;
     std::vector<std::unique_ptr<EditorWindow>> closingEditors; // hidden, waiting for a safe moment to be deleted
     void closeEditor (int uid);
-    juce::Array<juce::File> presetFiles;
+    juce::Array<juce::File> presetFiles; // those that come with the app, then the player's
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
     juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on phones

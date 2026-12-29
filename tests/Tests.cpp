@@ -2,6 +2,7 @@
 #include <iostream>
 #include <new>
 #include "engine/PluginReaper.h"
+#include "session/FactoryPresets.h"
 #include "ui/MainComponent.h"
 
 #include "Harness.h"
@@ -787,6 +788,19 @@ static void testMidi()
         pumpUntil ([&] { return ! s.isLoading(); }, 10000);
         pump (60);
         check (! s.isLoading() && s.blocks().size() == 2 && bass() == 1.0f && m.getCurrentPreset().getFileName() == "1 clean.pedalo", "Fast preset changes end on the last one");
+
+        // The presets that come with the app are listed before the player's own
+        factory::writePresets (folders.factoryPresets());
+        MainComponent withFactory (s, devices, list, scanner, midi, folders);
+        const auto builtIn = factory::presetNames();
+        withFactory.selectPresetNumber (0);
+        const auto first = withFactory.getCurrentPreset();
+        withFactory.selectPresetNumber (builtIn.size());
+        check (first == folders.factoryPresets().getChildFile (builtIn[0] + ".pedalo") && withFactory.getCurrentPreset().getFileName() == "1 clean.pedalo", "Built-in presets come before the player's own");
+        withFactory.stepPreset (-1);
+        check (withFactory.getCurrentPreset().getFileNameWithoutExtension() == builtIn[builtIn.size() - 1], "... and can be stepped through with them");
+        check (folders.presets().getNumberOfChildFiles (juce::File::findFiles) == 3, "... without adding files to the player's folder");
+        pumpUntil ([&] { return ! s.isLoading(); }, 10000);
         juce::ignoreUnused (gate);
 
         MidiPanel panel (midi, s);

@@ -8,9 +8,10 @@
 
 ### 다운로드
 
-Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+- Windows 10 1809 이상: [0.3.0 설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+- macOS 12 이상: [0.2.0 설치 파일](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0). 내장 이펙터, 앰프, 캐비닛, 새 디자인, 확대·축소는 0.3.0부터라 아직 없습니다.
 
-iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. 같은 릴리스에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 내장 블록, A/B 두 갈래만 됩니다.
+iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. [0.2.0 릴리스](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0)에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 노이즈 게이트, EQ, A/B 두 갈래만 됩니다.
 
 ### 기능
 
@@ -25,7 +26,7 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
-- **프리셋**: 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
+- **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 10개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit 이펙트
 
 > macOS 버전은 Apple Silicon 맥에서만 확인했고, Intel 맥에서는 아직 실행해 보지 않았습니다.
@@ -102,7 +103,7 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 2. 원하는 기능의 `지정`을 누르고 풋스위치를 밟습니다.
 3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거 지정은 모든 프리셋에 공통입니다.
 
-- 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다.
+- 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다. 목록은 기본 프리셋 10개가 먼저라 직접 저장한 프리셋은 11번(PC 10)부터입니다. 0.2.0에서 PC로 프리셋을 고르던 경우 번호를 10만큼 올리세요.
 - 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
 
 ### 빌드
@@ -181,7 +182,7 @@ NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션�
 ### 구조
 
 - `src/engine`: 오디오 스레드에서 도는 코드. 체인 교체는 원자적 포인터로 하며 락과 메모리 할당이 없음
-- `src/session`: 블록 목록, 백그라운드 로딩, 프리셋, 플러그인 스캐너
+- `src/session`: 블록 목록, 백그라운드 로딩, 프리셋(기본 프리셋은 `FactoryPresets.cpp`), 플러그인 스캐너
 - `src/ui`: 화면
 - `src/Language.h`: 한국어와 영어 문구를 `tr (u8"…", u8"…")`로 나란히 적음
 
@@ -219,9 +220,10 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 ### Download
 
-Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+- Windows 10 1809 or later: [0.3.0 installer](https://github.com/blueriderx/Pedalo/releases/latest)
+- macOS 12 or later: [0.2.0 installer](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0). It does not have the built-in effects, amps and cabinets, the new look or zoom yet; they came with 0.3.0.
 
-iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The same release has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the built-in blocks and lanes A and B.
+iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The [0.2.0 release](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0) has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the noise gate, the EQ and lanes A and B.
 
 ### Features
 
@@ -236,7 +238,7 @@ iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **preview
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
-- **Presets**: the old sound keeps playing until the new preset is completely ready
+- **Presets**: ten built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit effects
 
 > The macOS version has only been checked on an Apple silicon Mac, not on an Intel Mac yet.
@@ -313,7 +315,7 @@ Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by t
 2. Press `Assign` next to a function, then press the footswitch.
 3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner and mute are shared by all presets.
 
-- Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers.
+- Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers. The ten built-in presets come first, so your own start at 11 (PC 10). If you chose presets by PC in 0.2.0, add 10 to the numbers.
 - If you have to press twice for each reaction, turn on `Latching switch`.
 
 ### Build
@@ -387,7 +389,7 @@ NAM output is compared with NeuralAmpModelerCore, and IRs with direct time-domai
 ### Structure
 
 - `src/engine`: the code that runs on the audio thread. Chains are swapped through an atomic pointer, without locks or memory allocation
-- `src/session`: the list of blocks, background loading, presets, the plug-in scanner
+- `src/session`: the list of blocks, background loading, presets (the built-in ones are in `FactoryPresets.cpp`), the plug-in scanner
 - `src/ui`: the screen
 - `src/Language.h`: Korean and English texts sit side by side as `tr (u8"…", u8"…")`
 
