@@ -6,7 +6,11 @@
 class AboutPanel : public juce::Component
 {
 public:
-    enum Page { about, privacy, licence, notices, numPages };
+    enum Page { about, privacy, licence, notices,
+               #if ! (JUCE_IOS || JUCE_ANDROID) // store payment rules
+                support,
+               #endif
+                numPages };
 
     AboutPanel();
     void show (Page);
@@ -25,5 +29,9 @@ private:
     juce::TextEditor body;
     juce::HyperlinkButton source;
     juce::Image icon;
+   #if ! (JUCE_IOS || JUCE_ANDROID)
+    juce::HyperlinkButton coffee;
+    juce::Image kakao, toss;
+   #endif
     Page page = about;
 };

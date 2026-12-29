@@ -36,6 +36,8 @@ Pedalo가 불러오는 플러그인은 각 제작사의 프로그램입니다. �
 
 정보 창의 소스 코드 링크를 누르면 웹 브라우저에서 GitHub가 열립니다. 그때부터는 GitHub의 개인정보 처리방침이 적용됩니다.
 
+정보 창의 후원 탭에 있는 링크를 누르면 웹 브라우저에서 Buy Me a Coffee가 열립니다. 한국어 화면의 QR 코드는 그림일 뿐이며, 휴대폰으로 찍으면 카카오페이나 토스가 열립니다. 그때부터는 각 서비스의 개인정보 처리방침이 적용됩니다. 휴대폰과 태블릿 앱에는 후원 탭이 없습니다.
+
 ## 변경과 문의
 
 내용이 바뀌면 이 문서를 고치고 시행일을 갱신합니다. 문의는 소스 저장소의 Issues에 남겨 주세요. Issues는 누구나 볼 수 있으니 개인정보는 적지 마세요.
@@ -75,6 +77,8 @@ The plug-ins that Pedalo loads are programs of their own makers. They may connec
 ## External links
 
 The source code link in the About window opens GitHub in your web browser. From there, GitHub's privacy policy applies.
+
+The link on the Support tab of the About window opens Buy Me a Coffee in your web browser. The QR codes on the Korean screen are only pictures: scanning one with a phone opens KakaoPay or Toss. From there, each service's privacy policy applies. The phone and tablet apps have no Support tab.
 
 ## Changes and contact
 

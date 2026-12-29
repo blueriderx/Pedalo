@@ -69,8 +69,12 @@ endif()
 
 # ---- Documents and pictures inside the app ----
 include(cmake/Notices.cmake)
+# The support QR codes stay out of the phone and tablet apps: store payment rules.
+if(NOT (IOS OR ANDROID))
+  set(SUPPORT_PICTURES assets/support-kakao.jpg assets/support-toss.jpg)
+endif()
 juce_add_binary_data(PedaloData HEADER_NAME PedaloData.h NAMESPACE PedaloData
-  SOURCES LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png)
+  SOURCES LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png ${SUPPORT_PICTURES})
 
 # ---- Everything except main(), so the app and the tests run the same code ----
 add_library(pedalo_core STATIC

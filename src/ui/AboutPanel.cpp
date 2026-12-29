@@ -42,6 +42,9 @@ juce::String AboutPanel::textFor (Page p)
         }
         case licence: return plain (PedaloData::LICENSE, PedaloData::LICENSESize);
         case notices: return plain (PedaloData::THIRDPARTYNOTICES_txt, PedaloData::THIRDPARTYNOTICES_txtSize);
+       #if ! (JUCE_IOS || JUCE_ANDROID)
+        case support: return tr (u8"휴대폰 카메라로 찍어 주세요.", u8"Buy me a coffee");
+       #endif
         case numPages: break;
     }
     return {};
@@ -50,6 +53,11 @@ juce::String AboutPanel::textFor (Page p)
 AboutPanel::AboutPanel()
     : source ({}, juce::URL (PEDALO_SOURCE_URL)),
       icon (juce::ImageFileFormat::loadFrom (PedaloData::icon_png, (size_t) PedaloData::icon_pngSize).rescaled (192, 192, juce::Graphics::highResamplingQuality))
+     #if ! (JUCE_IOS || JUCE_ANDROID)
+      , coffee ("Buy me a coffee", juce::URL ("https://buymeacoffee.com/blueriderxm")),
+      kakao (juce::ImageFileFormat::loadFrom (PedaloData::supportkakao_jpg, (size_t) PedaloData::supportkakao_jpgSize)),
+      toss (juce::ImageFileFormat::loadFrom (PedaloData::supporttoss_jpg, (size_t) PedaloData::supporttoss_jpgSize))
+     #endif
 {
     for (int i = 0; i < numPages; ++i)
     {
@@ -70,6 +78,11 @@ AboutPanel::AboutPanel()
     source.setFont (font (14), false, juce::Justification::centredLeft);
     source.setColour (juce::HyperlinkButton::textColourId, accent);
     addChildComponent (source);
+   #if ! (JUCE_IOS || JUCE_ANDROID)
+    coffee.setFont (font (15), false, juce::Justification::centredLeft);
+    coffee.setColour (juce::HyperlinkButton::textColourId, accent);
+    addChildComponent (coffee);
+   #endif
     for (int i = 0; i < 3; ++i)
     {
         languages[i].onClick = [this, i]
@@ -87,7 +100,7 @@ AboutPanel::AboutPanel()
 
 void AboutPanel::retranslate()
 {
-    const juce::String names[] { tr (u8"정보", u8"About"), tr (u8"개인정보", u8"Privacy"), tr (u8"라이선스", u8"License"), tr (u8"오픈소스", u8"Open source") };
+    const juce::String names[] { tr (u8"정보", u8"About"), tr (u8"개인정보", u8"Privacy"), tr (u8"라이선스", u8"License"), tr (u8"오픈소스", u8"Open source"), tr (u8"후원", u8"Support") };
     for (int i = 0; i < numPages; ++i)
         tabs[i]->setButtonText (names[i]);
     const juce::String choices[] { tr (u8"자동", u8"Automatic"), juce::String (u8"한국어"), "English" };
@@ -108,6 +121,11 @@ void AboutPanel::show (Page p)
     source.setVisible (p == about);
     for (auto& l : languages)
         l.setVisible (p == about);
+   #if ! (JUCE_IOS || JUCE_ANDROID)
+    // Korean gets the KakaoPay and Toss codes, drawn in paint(); everyone else the link.
+    coffee.setVisible (p == support && ! language::korean());
+    body.setVisible (p != support);
+   #endif
     body.setFont (font (p == licence || p == notices ? 13.0f : 15.0f));
     body.setText (textFor (p), false);
     body.moveCaretToTop (false);
@@ -118,6 +136,25 @@ void AboutPanel::show (Page p)
 void AboutPanel::paint (juce::Graphics& g)
 {
     g.fillAll (panel);
+   #if ! (JUCE_IOS || JUCE_ANDROID)
+    if (page == support && language::korean())
+    {
+        auto r = getLocalBounds().reduced (20).withTrimmedTop (48);
+        g.setColour (text);
+        g.setFont (font (15));
+        g.drawText (textFor (support), r.removeFromTop (28), juce::Justification::centredLeft);
+        r.removeFromTop (12);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        for (const auto& [image, name] : { std::pair (&kakao, juce::String (u8"카카오페이")), std::pair (&toss, juce::String (u8"토스")) })
+        {
+            auto column = r.removeFromLeft (170);
+            r.removeFromLeft (24);
+            g.drawImage (*image, column.removeFromTop (170).toFloat(), juce::RectanglePlacement::centred);
+            g.setColour (dim);
+            g.drawText (name, column.removeFromTop (28), juce::Justification::centred);
+        }
+    }
+   #endif
     if (page != about)
         return;
     auto r = getLocalBounds().reduced (20).withTrimmedTop (48).removeFromTop (96);
@@ -154,5 +191,9 @@ void AboutPanel::resized()
         }
         r.removeFromBottom (8);
     }
+   #if ! (JUCE_IOS || JUCE_ANDROID)
+    if (page == support)
+        coffee.setBounds (r.removeFromTop (28).withWidth (200));
+   #endif
     body.setBounds (r);
 }

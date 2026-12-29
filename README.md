@@ -151,6 +151,10 @@ NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션�
 - [blueriderx](https://github.com/blueriderx)
 - [Claude](https://claude.com/claude-code) (Anthropic의 AI): 코드, 테스트, 문서 작성
 
+### 후원
+
+[Buy me a coffee](https://buymeacoffee.com/blueriderxm)
+
 ### 라이선스
 
 Copyright © 2026 blueriderx
@@ -308,6 +312,10 @@ The app collects and sends no personal information. See [PRIVACY.md](PRIVACY.md#
 
 - [blueriderx](https://github.com/blueriderx)
 - [Claude](https://claude.com/claude-code) (AI by Anthropic): code, tests and documentation
+
+### Support
+
+[Buy me a coffee](https://buymeacoffee.com/blueriderxm)
 
 ### License
 
