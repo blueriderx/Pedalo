@@ -8,7 +8,8 @@
 
 ### 다운로드
 
-Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+- Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
+- macOS 12 이상: [0.1.1 설치 파일](https://github.com/blueriderx/Pedalo/releases/tag/v0.1.1) (0.2.0은 아직 없음. 소스에서 빌드할 수 있음)
 
 ### 기능
 
@@ -16,6 +17,7 @@ Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blue
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
 - **내장 블록**: 노이즈 게이트, EQ
+- **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
@@ -39,6 +41,16 @@ Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blue
 | `Ctrl+S` | 프리셋 저장 |
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
+
+#### A/B 두 갈래
+
+1. `+ 블록 추가` → `A/B 두 갈래로 나누기`를 누르면 마지막 NAM부터 캐비닛 IR까지 A 갈래로 들어가고, 빈 B 갈래와 `A/B Mix` 카드가 생깁니다.
+2. 갈래 끝의 `+`를 누르거나, 카드나 파일을 원하는 줄로 끌어다 놓습니다. 비워 둔 갈래는 나누기 전 소리를 그대로 섞습니다.
+3. `A/B Mix`에서 비율(`A - B`), 볼륨, 팬을 맞춥니다. 섞었을 때 저음이 빠지면 `Invert B`를 눌러 보세요. 전원 버튼을 끄면 A만 들리며, 풋스위치로도 지정할 수 있습니다.
+4. IR 두 개를 섞으려면 갈래마다 IR을 하나씩 넣습니다. 앰프 하나에 IR 두 개를 쓰려면 앰프를 나누는 곳 앞으로 옮깁니다.
+5. 한 줄로 되돌리려면 `A/B Mix`의 ✕를 누릅니다.
+
+갈래가 있는 프리셋은 0.1.1 이하 버전에서 열리지 않습니다. 지연은 플러그인이 알려 주는 값으로 맞추므로, 값을 잘못 알려 주는 플러그인은 어긋날 수 있습니다.
 
 #### MIDI 풋스위치
 
@@ -137,7 +149,8 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 ### Download
 
-Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+- Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+- macOS 12 or later: [version 0.1.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.1.1) (0.2.0 is not available yet, but can be built from source)
 
 ### Features
 
@@ -145,6 +158,7 @@ Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blue
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
 - **Built-in blocks**: noise gate, EQ
+- **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
@@ -168,6 +182,16 @@ Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blue
 | `Ctrl+S` | Save preset |
 
 Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
+
+#### Lanes A and B
+
+1. `+ Add block` → `Split into lanes A and B` moves everything from the last NAM to the cabinet IR into lane A, and adds an empty lane B and an `A/B Mix` card.
+2. Press the `+` at the end of a lane, or drag a card or file to the row you want. A lane left empty mixes in the sound from before the split.
+3. Set the balance (`A - B`), levels and pan on `A/B Mix`. If the low end disappears when mixing, try `Invert B`. Its power button leaves only A, and can be assigned to a footswitch.
+4. To blend two IRs, put one in each lane. To use both with a single amp, move the amp in front of the split.
+5. Press ✕ on `A/B Mix` to go back to one path.
+
+Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by the latency that plug-ins report, so a plug-in that reports it wrongly can be off.
 
 #### MIDI footswitches
 

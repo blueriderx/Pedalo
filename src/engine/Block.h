@@ -6,7 +6,10 @@
 #include <vector>
 #include "MidiTrigger.h"
 
-enum class BlockType { gate, nam, eq, ir, plugin };
+enum class BlockType { gate, nam, eq, ir, plugin, mix };
+
+/** Where a block sits: on the shared path, or on one of the two paths that a MixBlock joins again. */
+enum class Lane { main, a, b };
 
 struct AudioSpec
 {
@@ -50,6 +53,7 @@ public:
     juce::File file;      // the .nam or IR in use (or wanted, if it couldn't be loaded)
     juce::String error;
     bool loading = false;
+    Lane lane = Lane::main;   // the engine takes a copy along with the chain
     MidiTrigger midi;         // the footswitch that turns this block on and off
 
     std::vector<std::unique_ptr<BlockParam>> params;

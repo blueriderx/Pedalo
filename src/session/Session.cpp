@@ -2,7 +2,9 @@
 #include "Language.h"
 #include "engine/PluginReaper.h"
 
-static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin" };
+static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix" };
+static constexpr int numTypes = (int) std::size (typeIds);
+static const char* const laneIds[] { "", "a", "b" };
 
 static void copySettings (const Block& from, Block& to)
 {
@@ -11,6 +13,7 @@ static void copySettings (const Block& from, Block& to)
             target->set (p->get());
     to.bypassed = from.bypassed.load();
     to.midi = from.midi;
+    to.lane = from.lane;
 }
 
 Session::Session (Engine& e) : engine (e)
@@ -48,6 +51,7 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::nam:    return std::make_shared<NamBlock>();
         case BlockType::eq:     return std::make_shared<EqBlock>();
         case BlockType::ir:     return std::make_shared<IrBlock>();
+        case BlockType::mix:    return std::make_shared<MixBlock>();
         case BlockType::plugin: break;
     }
     jassertfalse;
@@ -65,7 +69,35 @@ void Session::insert (BlockPtr b, int index)
 {
     const auto at = index < 0 ? chain.size() : juce::jmin (chain.size(), (size_t) index);
     chain.insert (chain.begin() + (std::ptrdiff_t) at, std::move (b));
+    tidy();
     changed (true);
+}
+
+/** Restores the order that the engine relies on: shared, lane A, lane B, mix, shared. */
+void Session::tidy()
+{
+    const auto mix = std::find_if (chain.begin(), chain.end(), [] (auto& b) { return b->type == BlockType::mix; });
+    if (mix == chain.end())
+    {
+        for (auto& b : chain)
+            b->lane = Lane::main;
+        return;
+    }
+    (*mix)->lane = Lane::main;
+    const auto rank = [&, at = mix->get()] (const Block& b, bool after) { return b.lane == Lane::a ? 1 : b.lane == Lane::b ? 2 : &b == at ? 3 : after ? 4 : 0; };
+    std::vector<std::pair<int, BlockPtr>> ranked;
+    auto after = false;
+    for (auto& b : chain)
+    {
+        if (b->type == BlockType::mix && b != *mix)
+            continue; // one is all we do
+        ranked.emplace_back (rank (*b, after), b);
+        after = after || b == *mix;
+    }
+    std::stable_sort (ranked.begin(), ranked.end(), [] (auto& x, auto& y) { return x.first < y.first; });
+    chain.clear();
+    for (auto& r : ranked)
+        chain.push_back (std::move (r.second));
 }
 
 void Session::replace (int uid, BlockPtr next)
@@ -87,6 +119,7 @@ void Session::changed (bool structure)
     }
     if (structure && ! switching)
         engine.setChain (chain);
+    alignLanes(); // last: a plug-in only knows its latency once setChain has prepared it
     sendChangeMessage();
 }
 
@@ -97,36 +130,97 @@ bool Session::isLoading() const
 
 int Session::chainLatencySamples() const
 {
+    const auto m = mixer();
+    const auto lanes = m == nullptr ? 0 : m->bypassed ? laneLatency (Lane::a) : juce::jmax (laneLatency (Lane::a), laneLatency (Lane::b));
+    return laneLatency (Lane::main) + lanes;
+}
+
+int Session::laneLatency (Lane lane) const
+{
     int total = 0;
     for (auto& b : chain)
-        if (! b->bypassed)
+        if (b->lane == lane && ! b->bypassed && ! b->faulted)
             total += b->latencySamples();
     return total;
 }
 
+void Session::alignLanes()
+{
+    if (const auto m = mixer())
+    {
+        const auto a = laneLatency (Lane::a), b = laneLatency (Lane::b), slowest = juce::jmax (a, b);
+        if (m->delayOf (0) != slowest - a || m->delayOf (1) != slowest - b)
+        {
+            m->setDelays (slowest - a, slowest - b);
+            sendChangeMessage();
+        }
+    }
+}
+
+std::shared_ptr<MixBlock> Session::mixer() const
+{
+    for (auto& b : chain)
+        if (b->type == BlockType::mix)
+            return std::static_pointer_cast<MixBlock> (b);
+    return nullptr;
+}
+
+int Session::split()
+{
+    if (const auto m = mixer())
+        return m->uid;
+    int first = -1, last = -1;
+    for (int i = 0; i < (int) chain.size(); ++i)
+        if (chain[(size_t) i]->type == BlockType::nam)
+            first = last = i;
+    for (int i = juce::jmax (0, first); i < (int) chain.size(); ++i)
+        if (chain[(size_t) i]->type == BlockType::ir)
+            last = i;
+    if (first < 0)
+        first = last;
+    for (int i = first; i >= 0 && i <= last; ++i)
+        chain[(size_t) i]->lane = Lane::a;
+    return add (BlockType::mix, last < 0 ? -1 : last + 1);
+}
+
+void Session::unsplit (Lane keep)
+{
+    if (mixer() == nullptr)
+        return;
+    const auto dropped = [keep] (auto& b) { return b->type == BlockType::mix || (keep != Lane::main && b->lane != Lane::main && b->lane != keep); };
+    for (auto& b : chain)
+        if (dropped (b))
+            requests.erase (b->uid);
+    chain.erase (std::remove_if (chain.begin(), chain.end(), dropped), chain.end());
+    tidy();
+    changed (true);
+}
+
 //==============================================================================
-int Session::add (BlockType type, int index)
+int Session::add (BlockType type, int index, Lane lane)
 {
     auto b = makeBlock (type);
+    b->lane = lane;
     const auto uid = b->uid;
     insert (std::move (b), index);
     return uid;
 }
 
-int Session::addPlugin (const juce::PluginDescription& d, int index)
+int Session::addPlugin (const juce::PluginDescription& d, int index, Lane lane)
 {
     auto b = makePluginPlaceholder (d, {});
+    b->lane = lane;
     const auto uid = b->uid;
     insert (std::move (b), index);
     instantiate (uid);
     return uid;
 }
 
-int Session::addFile (const juce::File& f, int index)
+int Session::addFile (const juce::File& f, int index, Lane lane)
 {
     if (! isModelFile (f) && ! isImpulseFile (f))
         return 0;
-    const auto uid = add (isModelFile (f) ? BlockType::nam : BlockType::ir, index);
+    const auto uid = add (isModelFile (f) ? BlockType::nam : BlockType::ir, index, lane);
     loadFile (uid, f);
     return uid;
 }
@@ -135,23 +229,61 @@ void Session::remove (int uid)
 {
     if (const auto i = indexOf (uid); i >= 0)
     {
+        if (chain[(size_t) i]->type == BlockType::mix)
+        {
+            unsplit (Lane::main);
+            return;
+        }
         chain.erase (chain.begin() + i);
         requests.erase (uid);
         changed (true);
     }
 }
 
-void Session::move (int uid, int newIndex)
+void Session::move (int uid, int newIndex, Lane lane)
 {
     const auto from = indexOf (uid);
-    if (from < 0)
+    if (from < 0 || chain[(size_t) from]->type == BlockType::mix)
         return;
+    const auto before = chain;
     auto b = chain[(size_t) from];
+    const auto oldLane = std::exchange (b->lane, lane);
     chain.erase (chain.begin() + from);
     newIndex = juce::jlimit (0, (int) chain.size(), newIndex);
-    chain.insert (chain.begin() + newIndex, std::move (b));
-    if (newIndex != from)
+    chain.insert (chain.begin() + newIndex, b);
+    tidy();
+    if (chain != before || b->lane != oldLane)
         changed (true);
+}
+
+bool Session::canStep (int uid, int direction) const
+{
+    const auto b = find (uid);
+    if (b == nullptr || b->type == BlockType::mix)
+        return false;
+    return b->lane != Lane::main || (direction < 0 ? chain.front() != b : chain.back() != b);
+}
+
+void Session::step (int uid, int direction)
+{
+    if (! canStep (uid, direction))
+        return;
+    const auto b = find (uid);
+    const auto i = indexOf (uid), next = i + direction, size = (int) chain.size();
+    if (juce::isPositiveAndBelow (next, size) && chain[(size_t) next]->lane == b->lane && chain[(size_t) next]->type != BlockType::mix)
+    {
+        move (uid, next, b->lane);
+        return;
+    }
+    // Out of a lane, or over both of them: before the first block of the split, or after the mix.
+    int first = 0;
+    while (chain[(size_t) first]->lane == Lane::main && chain[(size_t) first]->type != BlockType::mix)
+        ++first;
+    const auto mix = indexOf (mixer()->uid);
+    if (direction < 0)
+        move (uid, first);
+    else
+        move (uid, mix); // the block itself comes before the mix, so among the others this is just after it
 }
 
 void Session::setBypassed (int uid, bool shouldBypass)
@@ -164,6 +296,7 @@ void Session::setBypassed (int uid, bool shouldBypass)
             return;
         }
         b->bypassed = shouldBypass;
+        alignLanes();
         sendChangeMessage();
     }
 }
@@ -172,7 +305,7 @@ void Session::setBypassed (int uid, bool shouldBypass)
 void Session::loadFile (int uid, const juce::File& f)
 {
     auto block = find (uid);
-    if (block == nullptr || block->type == BlockType::plugin)
+    if (block == nullptr || (block->type != BlockType::nam && block->type != BlockType::ir))
         return;
 
     const auto request = requests[uid] = ++nextRequest;
@@ -313,7 +446,8 @@ void Session::instantiateNow (int uid)
 juce::ValueTree Session::toTree()
 {
     juce::ValueTree tree ("PEDALO");
-    tree.setProperty ("version", 1, nullptr);
+    // Older versions would play both lanes one after the other, so don't let them try.
+    tree.setProperty ("version", mixer() != nullptr ? 2 : 1, nullptr);
     tree.setProperty ("inputGain", engine.inputGainDb.load(), nullptr);
     tree.setProperty ("outputGain", engine.outputGainDb.load(), nullptr);
     tree.setProperty ("bpm", engine.bpm.load(), nullptr);
@@ -323,6 +457,8 @@ juce::ValueTree Session::toTree()
         juce::ValueTree t ("BLOCK");
         t.setProperty ("type", typeIds[(int) b->type], nullptr);
         t.setProperty ("bypassed", b->bypassed.load(), nullptr);
+        if (b->lane != Lane::main)
+            t.setProperty ("lane", laneIds[(int) b->lane], nullptr);
         if (b->file != juce::File())
             t.setProperty ("file", b->file.getFullPathName(), nullptr);
         for (auto& p : b->params)
@@ -337,7 +473,7 @@ juce::ValueTree Session::toTree()
 
 bool Session::fromTree (const juce::ValueTree& tree)
 {
-    if (! tree.hasType ("PEDALO") || (int) tree["version"] > 1)
+    if (! tree.hasType ("PEDALO") || (int) tree["version"] > 2)
         return false;
 
     const auto number = [&tree] (const char* id, float lo, float hi, float def)
@@ -357,9 +493,9 @@ bool Session::fromTree (const juce::ValueTree& tree)
     {
         const auto typeName = t["type"].toString();
         int type = 0;
-        while (type < 5 && typeName != typeIds[type])
+        while (type < numTypes && typeName != typeIds[type])
             ++type;
-        if (type == 5)
+        if (type == numTypes)
             continue; // from a newer version
 
         BlockPtr b;
@@ -387,10 +523,12 @@ bool Session::fromTree (const juce::ValueTree& tree)
             if (t.hasProperty (p->id))
                 p->set ((float) t[juce::Identifier (p->id)]);
         b->bypassed = (bool) t["bypassed"];
+        b->lane = t["lane"].toString() == "a" ? Lane::a : t["lane"].toString() == "b" ? Lane::b : Lane::main;
         b->midi = MidiTrigger::fromString (t["midi"].toString());
         chain.push_back (std::move (b));
     }
 
+    tidy();
     switching = true;
     for (auto uid : files)
         loadFile (uid, find (uid)->file);
@@ -425,6 +563,7 @@ void Session::timerCallback()
 {
     engine.collectGarbage();
     PluginReaper::collect();
+    alignLanes(); // plug-ins may change their latency at any time
     for (auto& b : chain)
         if (b->faulted && b->error.isEmpty())
         {

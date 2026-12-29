@@ -64,6 +64,37 @@ private:
     juce::SmoothedValue<float> outGain;
 };
 
+/** Joins lanes A and B. The faster lane is delayed so that both arrive together; without that,
+    mixing them would sound hollow. Switched off, only lane A is heard. */
+class MixBlock : public Block
+{
+public:
+    MixBlock();
+    juce::String displayName() const override { return "A/B Mix"; }
+
+    /** Any thread. How much to hold each lane back, in samples. */
+    void setDelays (int a, int b) noexcept { delays[0] = a; delays[1] = b; }
+    int delayOf (int lane) const noexcept { return delays[(size_t) lane]; }
+
+    /** Audio thread: hands over what came out of both lanes. Then call processBlock() on lane A's buffer. */
+    void feed (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b) noexcept;
+
+protected:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+
+private:
+    static constexpr int ringSize = 1 << 16;
+    BlockParam &levelA, &levelB, &panA, &panB, &balance, &invertA, &invertB;
+    std::array<std::atomic<int>, 2> delays {};
+    juce::AudioBuffer<float> ring; // A left, A right, B left, B right
+    int written = 0;
+    std::array<int, 2> from {}, to {};
+    float slide = 1; // from -> to
+    std::array<juce::SmoothedValue<float>, 4> gains;
+    std::array<float, 4> targets() const noexcept;
+};
+
 class IrBlock : public Block
 {
 public:

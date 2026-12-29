@@ -78,8 +78,14 @@ private:
     struct ChainStrip : juce::Component
     {
         void paint (juce::Graphics&) override;
-        int dropX = -1;
+        juce::Rectangle<int> dropMark;
+
+        // Where the path splits in two; nothing to draw if laneLeft is 0
+        int splitX = 0, laneLeft = 0, laneRight = 0, laneHeight = 0;
+        std::array<bool, 2> laneEmpty {};
+        int laneTop (Lane l) const { return l == Lane::b ? getHeight() - laneHeight : 0; }
     };
+    struct Spot { int index; Lane lane; };
     struct EditorWindow;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -88,8 +94,9 @@ private:
 
     void rebuildCards();
     void layoutCards();
-    int insertionIndex (int xInStrip, const BlockCard* ignore) const;
-    void showAddMenu();
+    Spot spotAt (juce::Point<int> inStrip, const BlockCard* ignore) const;
+    juce::Rectangle<int> markFor (Spot, const BlockCard* ignore) const;
+    void showAddMenu (Lane = Lane::main);
     void scanPlugins (bool all);
     void refreshPresets();
     void savePresetAs();
@@ -111,6 +118,7 @@ private:
     TunerPanel tuner;
     juce::Viewport viewport;
     ChainStrip strip;
+    juce::TextButton addToA { "+" }, addToB { "+" };
     juce::OwnedArray<BlockCard> cards;
     std::map<int, std::unique_ptr<EditorWindow>> editors;
     std::vector<std::unique_ptr<EditorWindow>> closingEditors; // hidden, waiting for a safe moment to be deleted

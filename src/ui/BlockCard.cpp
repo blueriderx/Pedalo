@@ -12,7 +12,8 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
 
     removeButton.setTitle (tr (u8"블록 삭제", u8"Remove block"));
     removeButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    removeButton.onClick = [this, uid] { session.remove (uid); };
+    // What should become of the two lanes is the user's call.
+    removeButton.onClick = [this, uid] { if (block->type == BlockType::mix) showMenu(); else session.remove (uid); };
     addAndMakeVisible (removeButton);
 
     if (isFileBlock())
@@ -77,6 +78,15 @@ void BlockCard::sync()
 
 int BlockCard::widthFor (const Block& b)
 {
+    if (b.lane != Lane::main) // everything in one row
+        switch (b.type)
+        {
+            case BlockType::gate: return 184;
+            case BlockType::nam:  return 252;
+            case BlockType::eq:   return 452;
+            case BlockType::ir:   return 300;
+            default:              break;
+        }
     switch (b.type)
     {
         case BlockType::gate:   return 152;
@@ -84,6 +94,7 @@ int BlockCard::widthFor (const Block& b)
         case BlockType::eq:     return 268;
         case BlockType::ir:     return 268;
         case BlockType::plugin: return 200;
+        case BlockType::mix:    return 196;
     }
     return 200;
 }
@@ -129,6 +140,14 @@ juce::String BlockCard::details() const
         lines.add (p->description.pluginFormatName + " " + p->description.version);
         if (p->latencySamples() > 0)
             lines.add (tr (u8"지연 ", u8"Latency ") + juce::String (p->latencySamples()) + " samples");
+    }
+    else if (auto* m = dynamic_cast<MixBlock*> (block.get()))
+    {
+        if (m->bypassed)
+            return tr (u8"꺼짐: A만 들립니다", u8"Off: only A is heard");
+        for (int lane = 0; lane < 2; ++lane)
+            if (m->delayOf (lane) > 0)
+                lines.add (tr (u8"%1을 %2 samples 늦춰 맞춤", u8"%1 held back %2 samples to line up").replace ("%1", lane == 0 ? "A" : "B").replace ("%2", juce::String (m->delayOf (lane))));
     }
     return lines.joinIntoString ("\n");
 }
@@ -182,7 +201,11 @@ void BlockCard::paint (juce::Graphics& g)
 
     g.setColour (block->error.isNotEmpty() ? danger : dim);
     g.setFont (font (13.0f));
-    g.drawFittedText (details(), detailArea, juce::Justification::topLeft, juce::jmax (1, detailArea.getHeight() / 17), 0.85f);
+    const auto maxLines = juce::jmax (1, detailArea.getHeight() / 16);
+    auto lines = juce::StringArray::fromLines (details());
+    if (lines.size() > 1 && lines.size() > maxLines) // a line break is always drawn, room or no room
+        lines.removeRange (maxLines, lines.size());
+    g.drawFittedText (lines.joinIntoString ("\n"), detailArea, juce::Justification::topLeft, maxLines, 0.85f);
 }
 
 void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
@@ -258,6 +281,29 @@ void BlockCard::resized()
         r.removeFromTop (8);
     }
 
+    if (block->type == BlockType::mix)
+    {
+        layoutMixer (r);
+        return;
+    }
+    if (isCompact())
+    {
+        const auto columns = knobs.size() + (toggles.isEmpty() ? 0 : 1);
+        if (columns > 0)
+        {
+            auto row = r.removeFromBottom (juce::jlimit (70, 104, r.getHeight() - 34));
+            const auto width = row.getWidth() / columns;
+            for (auto* k : knobs)
+                k->setBounds (row.removeFromLeft (width));
+            for (auto* t : toggles)
+                t->setBounds (row.withSizeKeepingCentre (juce::jmin (82, row.getWidth() - 2), 28));
+            r.removeFromBottom (6);
+        }
+        curveArea = block->type == BlockType::eq ? r : block->type == BlockType::ir ? r.removeFromRight (r.getWidth() * 3 / 5) : juce::Rectangle<int>();
+        detailArea = block->type == BlockType::eq ? juce::Rectangle<int>() : r.withTrimmedRight (block->type == BlockType::ir ? 6 : 0);
+        return;
+    }
+
     // Controls sit at the bottom so that they line up across cards.
     if (! toggles.isEmpty())
     {
@@ -289,6 +335,37 @@ void BlockCard::resized()
     detailArea = r;
 }
 
+void BlockCard::layoutMixer (juce::Rectangle<int> r)
+{
+    // Balance on top, then what belongs to A on the left and what belongs to B on the right
+    auto row = r.removeFromBottom (28);
+    const auto half = row.getWidth() / 2;
+    toggles[0]->setBounds (row.removeFromLeft (half).reduced (3, 0));
+    toggles[1]->setBounds (row.reduced (3, 0));
+    r.removeFromBottom (8);
+    const auto height = juce::jmin (112, (r.getHeight() - 38) / 3);
+    const auto knob = [this] (const char* id)
+    {
+        int i = 0;
+        for (auto& p : block->params)
+        {
+            if (p->id == id)
+                break;
+            i += p->toggle ? 0 : 1;
+        }
+        return knobs[i];
+    };
+    for (auto [a, b] : { std::pair { "panA", "panB" }, { "levelA", "levelB" } })
+    {
+        row = r.removeFromBottom (height).withTrimmedBottom (4);
+        knob (a)->setBounds (row.removeFromLeft (half));
+        knob (b)->setBounds (row);
+    }
+    knob ("balance")->setBounds (r.removeFromBottom (height).withTrimmedBottom (4).withSizeKeepingCentre (half + 20, height - 4));
+    curveArea = {};
+    detailArea = r;
+}
+
 void BlockCard::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
@@ -297,7 +374,7 @@ void BlockCard::mouseDown (const juce::MouseEvent& e)
 
 void BlockCard::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! e.mods.isLeftButtonDown() || (! dragging && e.getDistanceFromDragStart() < 6))
+    if (block->type == BlockType::mix || ! e.mods.isLeftButtonDown() || (! dragging && e.getDistanceFromDragStart() < 6))
         return;
     dragging = true;
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
@@ -318,10 +395,28 @@ void BlockCard::mouseUp (const juce::MouseEvent& e)
 void BlockCard::showMenu()
 {
     const auto uid = block->uid;
-    const auto index = session.indexOf (uid);
     juce::PopupMenu m;
-    m.addItem (tr (u8"왼쪽으로 이동", u8"Move left"), index > 0, false, [this, uid, index] { session.move (uid, index - 1); });
-    m.addItem (tr (u8"오른쪽으로 이동", u8"Move right"), index + 1 < (int) session.blocks().size(), false, [this, uid, index] { session.move (uid, index + 1); });
+    if (block->type == BlockType::mix)
+    {
+        const auto count = [this] (Lane lane) { return (int) std::count_if (session.blocks().begin(), session.blocks().end(), [lane] (auto& b) { return b->lane == lane; }); };
+        const auto item = [&] (Lane keep, Lane dropped, const juce::String& label)
+        {
+            const auto n = keep == Lane::main ? 0 : count (dropped);
+            m.addItem (n == 0 ? label : label + tr (u8" (블록 %1개 삭제)", u8" (removes %1 blocks)").replace ("%1", juce::String (n)), [this, keep] { session.unsplit (keep); });
+        };
+        m.addSectionHeader (tr (u8"한 줄로 되돌리기", u8"Back to one path"));
+        item (Lane::a, Lane::b, tr (u8"A만 남기기", u8"Keep only A"));
+        item (Lane::b, Lane::a, tr (u8"B만 남기기", u8"Keep only B"));
+        item (Lane::main, Lane::main, tr (u8"모두 남기고 A, B 순서로 잇기", u8"Keep everything, A followed by B"));
+        m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+        return;
+    }
+    m.addItem (tr (u8"왼쪽으로 이동", u8"Move left"), session.canStep (uid, -1), false, [this, uid] { session.step (uid, -1); });
+    m.addItem (tr (u8"오른쪽으로 이동", u8"Move right"), session.canStep (uid, 1), false, [this, uid] { session.step (uid, 1); });
+    if (session.mixer() != nullptr)
+        for (auto [lane, label] : { std::pair { Lane::a, tr (u8"A 갈래로 옮기기", u8"Move to lane A") }, { Lane::b, tr (u8"B 갈래로 옮기기", u8"Move to lane B") } })
+            if (block->lane != lane)
+                m.addItem (label, [this, uid, lane] { session.move (uid, std::numeric_limits<int>::max(), lane); });
     m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
     if (block->file.exists())
         m.addItem (tr (u8"파일 위치 열기", u8"Show file in folder"), [f = block->file] { f.revealToUser(); });

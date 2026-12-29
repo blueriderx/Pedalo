@@ -4,7 +4,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(Pedalo VERSION 0.1.1 LANGUAGES C CXX)
+project(Pedalo VERSION 0.2.0 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
 
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -158,7 +158,7 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp nam ir engine session midi plugin tuner ui)
+  foreach(group dsp nam ir engine lanes session midi plugin tuner ui)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()

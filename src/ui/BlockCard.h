@@ -33,6 +33,8 @@ private:
     void showMenu();
     juce::String title() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
+    void layoutMixer (juce::Rectangle<int>);
+    bool isCompact() const { return block->lane != Lane::main; } // half as high: there are two rows
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
     bool hasCurve() const { return block->type == BlockType::eq || block->type == BlockType::ir; }
 

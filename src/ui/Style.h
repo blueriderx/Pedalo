@@ -17,6 +17,7 @@ inline juce::Colour colourFor (BlockType t)
         case BlockType::eq:     return juce::Colour (0xffc39be8);
         case BlockType::ir:     return juce::Colour (0xff56c2ae);
         case BlockType::plugin: return juce::Colour (0xff79a8ff);
+        case BlockType::mix:    return juce::Colour (0xffe58fb1);
     }
     return accent;
 }

@@ -322,3 +322,95 @@ void IrBlock::process (juce::AudioBuffer<float>& b) noexcept
     outGain.setTargetValue (outputTarget());
     applySmoothedGain (b, outGain);
 }
+
+//==============================================================================
+MixBlock::MixBlock()
+    : Block (BlockType::mix),
+      levelA (add ("levelA", "Level A", -60, 12, 0, "dB", -12)),
+      levelB (add ("levelB", "Level B", -60, 12, 0, "dB", -12)),
+      panA (add ("panA", "Pan A", -100, 100, 0, "")),
+      panB (add ("panB", "Pan B", -100, 100, 0, "")),
+      balance (add ("balance", "A - B", -100, 100, 0, "")),
+      invertA (addToggle ("invertA", "Invert A", false)),
+      invertB (addToggle ("invertB", "Invert B", false))
+{
+}
+
+std::array<float, 4> MixBlock::targets() const noexcept
+{
+    // The shares add up to 1, so two equal lanes come out as loud as one.
+    const auto shareB = 0.5f + balance.get() / 200.0f;
+    const auto lane = [] (float share, const BlockParam& level, const BlockParam& invert)
+    { return share * juce::Decibels::decibelsToGain (level.get(), -60.0f) * (invert.get() > 0.5f ? -1.0f : 1.0f); };
+    const auto a = lane (1.0f - shareB, levelA, invertA), b = lane (shareB, levelB, invertB);
+    const auto left = [] (const BlockParam& pan) { return juce::jmin (1.0f, 1.0f - pan.get() / 100.0f); };
+    const auto right = [] (const BlockParam& pan) { return juce::jmin (1.0f, 1.0f + pan.get() / 100.0f); };
+    return { a * left (panA), a * right (panA), b * left (panB), b * right (panB) };
+}
+
+void MixBlock::prepare()
+{
+    ring.setSize (4, ringSize);
+    ring.clear();
+    written = 0;
+    from = to = { delays[0].load(), delays[1].load() };
+    slide = 1;
+    const auto t = targets();
+    for (size_t i = 0; i < 4; ++i)
+    {
+        gains[i].reset (currentSpec.sampleRate, 0.02);
+        gains[i].setCurrentAndTargetValue (t[i]);
+    }
+}
+
+void MixBlock::feed (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b) noexcept
+{
+    const auto n = a.getNumSamples();
+    const auto first = juce::jmin (n, ringSize - written);
+    for (int ch = 0; ch < 4; ++ch)
+    {
+        const auto& source = ch < 2 ? a : b;
+        ring.copyFrom (ch, written, source, ch % 2, 0, first);
+        if (n > first)
+            ring.copyFrom (ch, 0, source, ch % 2, first, n - first);
+    }
+    written = (written + n) % ringSize;
+}
+
+void MixBlock::process (juce::AudioBuffer<float>& buffer) noexcept
+{
+    const auto n = buffer.getNumSamples();
+    const auto longest = ringSize - currentSpec.maxBlock;
+    const std::array<int, 2> wanted { juce::jlimit (0, longest, delays[0].load (std::memory_order_relaxed)), juce::jlimit (0, longest, delays[1].load (std::memory_order_relaxed)) };
+    if (slide >= 1.0f && wanted != to)
+    {
+        from = to;
+        to = wanted;
+        slide = 0; // crossfade between the two delays instead of jumping
+    }
+
+    const auto t = targets();
+    for (size_t i = 0; i < 4; ++i)
+        gains[i].setTargetValue (t[i]);
+
+    const auto step = (float) (1.0 / (0.01 * currentSpec.sampleRate));
+    const auto start = written - n + ringSize;
+    auto *l = buffer.getWritePointer (0), *r = buffer.getWritePointer (1);
+    for (int i = 0; i < n; ++i)
+    {
+        if (slide < 1.0f)
+            slide = juce::jmin (1.0f, slide + step);
+        const auto read = [&] (int ch)
+        {
+            const auto* x = ring.getReadPointer (ch);
+            const auto lane = (size_t) ch / 2;
+            const auto now = x[(start + i - to[lane] + ringSize) % ringSize];
+            if (slide >= 1.0f)
+                return now;
+            const auto before = x[(start + i - from[lane] + ringSize) % ringSize];
+            return before + slide * (now - before);
+        };
+        l[i] = read (0) * gains[0].getNextValue() + read (2) * gains[2].getNextValue();
+        r[i] = read (1) * gains[1].getNextValue() + read (3) * gains[3].getNextValue();
+    }
+}

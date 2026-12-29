@@ -34,6 +34,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 korean.CloseToUninstall=Pedalo가 실행 중입니다. 종료하고 제거할까요?
 english.CloseToUninstall=Pedalo is running. Close it and uninstall?
+korean.CloseToInstall=Pedalo가 실행 중입니다. 종료하고 설치할까요? 지금 세션은 저장됩니다.
+english.CloseToInstall=Pedalo is running. Close it and install? The current session is saved.
+korean.CloseFirst=Pedalo가 실행 중입니다. 종료한 뒤 다시 시도해 주세요.
+english.CloseFirst=Pedalo is running. Please close it, then try again.
 korean.StillRunning=Pedalo가 종료되지 않았습니다. 직접 종료한 뒤 다시 제거해 주세요.
 english.StillRunning=Pedalo didn't close. Please close it yourself, then uninstall again.
 
@@ -83,25 +87,43 @@ begin
   end;
 end;
 
-function InitializeUninstall(): Boolean;
+// An open dialog closes first and the app after it, so keep asking. The app ends within 10 seconds.
+function CloseAll(): Boolean;
 var
   Tries: Integer;
 begin
   Result := True;
-  if CloseRunning(False) = 0 then
-    Exit;
-  if SuppressibleMsgBox(CustomMessage('CloseToUninstall'), mbConfirmation, MB_OKCANCEL, IDOK) <> IDOK then
-  begin
-    Result := False;
-    Exit;
-  end;
-  // An open dialog closes first and the app after it, so keep asking. The app ends within 10 seconds.
   for Tries := 1 to 20 do
   begin
     if CloseRunning(True) = 0 then
       Exit;
     Sleep(750);
   end;
-  SuppressibleMsgBox(CustomMessage('StillRunning'), mbError, MB_OK, IDOK);
   Result := False;
+end;
+
+// Windows' own way of closing apps (CloseApplications) asks only once, and gives up if a dialog was open.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if CloseRunning(False) = 0 then
+    Exit;
+  if SuppressibleMsgBox(CustomMessage('CloseToInstall'), mbConfirmation, MB_OKCANCEL, IDOK) <> IDOK then
+    Result := CustomMessage('CloseFirst')
+  else if not CloseAll() then
+    Result := CustomMessage('CloseFirst');
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  if CloseRunning(False) = 0 then
+    Exit;
+  if SuppressibleMsgBox(CustomMessage('CloseToUninstall'), mbConfirmation, MB_OKCANCEL, IDOK) <> IDOK then
+    Result := False
+  else if not CloseAll() then
+  begin
+    SuppressibleMsgBox(CustomMessage('StillRunning'), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;

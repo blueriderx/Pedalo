@@ -129,15 +129,59 @@ static juce::String pluginKind()
    #endif
 }
 
+static constexpr int gap = 12, gutter = 40, cableY = 24;
+
 void MainComponent::ChainStrip::paint (juce::Graphics& g)
 {
     // The cable between the pedals
     g.setColour (outline);
-    g.fillRect (0, 24, getWidth(), 3);
-    if (dropX >= 0)
+    if (laneLeft == 0)
+        g.fillRect (0, cableY, getWidth(), 3);
+    else
+    {
+        const auto end = laneRight + gutter;
+        g.fillRect (0, cableY, getWidth(), 3);
+        const auto top = (float) cableY + 1.5f, bottom = (float) (laneTop (Lane::b) + cableY) + 1.5f;
+        const auto from = (float) splitX, to = (float) laneLeft, back = (float) laneRight, joined = (float) end;
+        juce::Path p;
+        p.startNewSubPath (from, top);
+        p.cubicTo (from + 24, top, to - 30, bottom, to, bottom);
+        p.lineTo (back, bottom);
+        p.lineTo (joined, bottom); // into the side of the mixer, which is as high as both lanes
+        g.strokePath (p, juce::PathStrokeType (3.0f));
+
+        for (auto lane : { Lane::a, Lane::b })
+        {
+            const auto y = laneTop (lane);
+            const auto badge = juce::Rectangle<int> (laneLeft - 26, y + cableY - 9, 20, 20).toFloat();
+            g.setColour (colourFor (BlockType::mix));
+            g.fillEllipse (badge);
+            g.setColour (background);
+            g.setFont (font (14, true));
+            g.drawText (lane == Lane::a ? "A" : "B", badge, juce::Justification::centred);
+
+            if (laneEmpty[lane == Lane::a ? 0 : 1])
+            {
+                const auto r = juce::Rectangle<int> (laneLeft, y, laneRight - laneLeft, laneHeight).toFloat().reduced (1);
+                g.setColour (background);
+                g.fillRoundedRectangle (r, 9);
+                juce::Path outlinePath, dashed;
+                outlinePath.addRoundedRectangle (r, 9);
+                const float dashes[] { 6, 5 };
+                juce::PathStrokeType (1.5f).createDashedStroke (dashed, outlinePath, dashes, 2);
+                g.setColour (outline);
+                g.fillPath (dashed);
+                g.setColour (dim);
+                g.setFont (font (13.5f));
+                g.drawFittedText (tr (u8"블록이나 파일을 여기로 끌어오세요.\n비워 두면 나누기 전 소리가 그대로 섞입니다.", u8"Drag a block or a file here.\nLeft empty, it mixes in the sound from before the split."),
+                                  r.reduced (14, 0).toNearestInt(), juce::Justification::centred, 5);
+            }
+        }
+    }
+    if (! dropMark.isEmpty())
     {
         g.setColour (accent);
-        g.fillRoundedRectangle ((float) dropX - 2, 0, 4, (float) getHeight(), 2);
+        g.fillRoundedRectangle (dropMark.toFloat(), 2);
     }
 }
 
@@ -169,6 +213,11 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
                                                             &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
     addChildComponent (tuner);
+    for (auto* b : { &addToA, &addToB })
+    {
+        b->onClick = [this, b] { showAddMenu (b == &addToA ? Lane::a : Lane::b); };
+        strip.addChildComponent (b);
+    }
     viewport.setViewedComponent (&strip, false);
     viewport.setScrollBarsShown (false, true);
     setWantsKeyboardFocus (true);
@@ -307,6 +356,7 @@ void MainComponent::rebuildCards()
     {
         for (auto* c : cards)
             c->sync();
+        layoutCards(); // a block may have changed lanes without changing places
         return;
     }
 
@@ -319,53 +369,106 @@ void MainComponent::rebuildCards()
 void MainComponent::layoutCards()
 {
     const auto position = viewport.getViewPosition();
-    int width = 0;
-    for (auto* c : cards)
-        width += BlockCard::widthFor (*c->block) + 12;
-    width = juce::jmax (width - 12, viewport.getWidth());
+    const auto split = session.mixer() != nullptr;
+    std::vector<int> xs;
+    const auto place = [&]
+    {
+        xs.clear();
+        int x = 0;
+        std::array<int, 2> lanes {};
+        strip.laneEmpty = { true, true };
+        const auto openLanes = [&]
+        {
+            strip.splitX = x;
+            strip.laneLeft = x + gutter;
+            lanes.fill (strip.laneLeft);
+        };
+        auto opened = false;
+        for (auto* c : cards)
+        {
+            const auto& b = *c->block;
+            if (split && ! opened && (b.lane != Lane::main || b.type == BlockType::mix))
+            {
+                openLanes();
+                opened = true;
+            }
+            if (b.lane != Lane::main)
+            {
+                const auto lane = b.lane == Lane::a ? 0u : 1u;
+                xs.push_back (lanes[lane]);
+                lanes[lane] += BlockCard::widthFor (b) + gap;
+                strip.laneEmpty[lane] = false;
+                continue;
+            }
+            if (b.type == BlockType::mix)
+            {
+                strip.laneRight = juce::jmax (lanes[0], lanes[1], strip.laneLeft + 250) - gap;
+                x = strip.laneRight + gutter;
+            }
+            xs.push_back (x);
+            x += BlockCard::widthFor (b) + gap;
+        }
+        return x - gap;
+    };
+    strip.splitX = strip.laneLeft = strip.laneRight = 0;
+    const auto width = juce::jmax (place(), viewport.getWidth());
     const auto scrolls = width > viewport.getWidth();
     strip.setSize (width, viewport.getHeight() - (scrolls ? viewport.getScrollBarThickness() + 4 : 0));
+    strip.laneHeight = (strip.getHeight() - gap) / 2;
 
-    int x = 0;
-    for (auto* c : cards)
+    for (int i = 0; i < cards.size(); ++i)
     {
-        const auto w = BlockCard::widthFor (*c->block);
-        c->setBounds (x, 0, w, strip.getHeight());
-        x += w + 12;
+        const auto& b = *cards[i]->block;
+        const auto inLane = b.lane != Lane::main;
+        cards[i]->setBounds (xs[(size_t) i], inLane ? strip.laneTop (b.lane) : 0, BlockCard::widthFor (b), inLane ? strip.laneHeight : strip.getHeight());
     }
+    addToA.setVisible (split);
+    addToB.setVisible (split);
+    addToA.setBounds (strip.laneRight + 7, strip.laneTop (Lane::a) + cableY - 11, 26, 26);
+    addToB.setBounds (strip.laneRight + 7, strip.laneTop (Lane::b) + cableY - 11, 26, 26);
     viewport.setViewPosition (position);
+    strip.repaint();
 }
 
-int MainComponent::insertionIndex (int x, const BlockCard* ignore) const
+/** Where something dropped at p goes, as a position among the cards other than `ignore`. */
+MainComponent::Spot MainComponent::spotAt (juce::Point<int> p, const BlockCard* ignore) const
 {
-    int index = 0;
+    const auto mixer = session.mixer();
+    const auto afterSplit = mixer != nullptr && p.x >= strip.laneRight + gutter;
+    const auto lane = mixer == nullptr || afterSplit || p.x < strip.splitX + 12 ? Lane::main : p.y < strip.getHeight() / 2 ? Lane::a : Lane::b;
+    int index = 0, i = 0;
     for (auto* c : cards)
-        if (c != ignore && x > c->getBounds().getCentreX())
-            ++index;
-    return index;
+    {
+        if (c == ignore)
+            continue;
+        ++i;
+        if (c->block->lane == lane && (c->block == mixer ? afterSplit : p.x > c->getBounds().getCentreX()))
+            index = i;
+    }
+    return { index, lane };
+}
+
+juce::Rectangle<int> MainComponent::markFor (Spot spot, const BlockCard* ignore) const
+{
+    // Just after the card before it in the same lane, or else just before the first one
+    int x = spot.lane == Lane::main ? 3 : strip.laneLeft - 6, i = 0;
+    for (auto* c : cards)
+        if (c != ignore && i++ < spot.index && c->block->lane == spot.lane)
+            x = c->getRight() + gap / 2;
+    const auto inLane = spot.lane != Lane::main;
+    return { juce::jmin (x, strip.getWidth() - 3) - 2, inLane ? strip.laneTop (spot.lane) : 0, 4, inLane ? strip.laneHeight : strip.getHeight() };
 }
 
 void MainComponent::cardDragged (BlockCard& card, const juce::MouseEvent& e, bool finished)
 {
-    const auto x = e.getEventRelativeTo (&strip).x;
-    const auto index = insertionIndex (x, &card);
+    const auto spot = spotAt (e.getEventRelativeTo (&strip).getPosition(), &card);
+    strip.dropMark = finished ? juce::Rectangle<int>() : markFor (spot, &card);
+    strip.repaint();
     if (finished)
     {
-        strip.dropX = -1;
-        strip.repaint();
-        session.move (card.block->uid, index); // the cards are rebuilt later, asynchronously
+        session.move (card.block->uid, spot.index, spot.lane); // the cards are rebuilt later, asynchronously
         return;
     }
-
-    int i = 0, dropX = strip.getWidth() - 3;
-    for (auto* c : cards)
-        if (c != &card && i++ == index)
-        {
-            dropX = juce::jmax (3, c->getX() - 6);
-            break;
-        }
-    strip.dropX = dropX;
-    strip.repaint();
     const auto p = e.getEventRelativeTo (&viewport).getPosition();
     viewport.autoScroll (p.x, p.y, 40, 12);
 }
@@ -389,7 +492,7 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
 {
     const auto p = strip.getLocalPoint (this, juce::Point<int> (x, y));
-    auto index = insertionIndex (p.x, nullptr);
+    auto [index, lane] = spotAt (p, nullptr);
     for (auto& path : files)
     {
         const juce::File f (path);
@@ -407,7 +510,7 @@ void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
                     target = c;
         if (target != nullptr && target->block->type == type)
             session.loadFile (target->block->uid, f);
-        else if (session.addFile (f, index) != 0)
+        else if (session.addFile (f, index, lane) != 0)
             ++index;
     }
 }
@@ -426,13 +529,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 }
 
 //==============================================================================
-void MainComponent::showAddMenu()
+void MainComponent::showAddMenu (Lane lane)
 {
     juce::PopupMenu m;
-    m.addItem (tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), [this] { session.add (BlockType::nam); });
-    m.addItem (tr (u8"캐비닛 IR", u8"Cabinet IR"), [this] { session.add (BlockType::ir); });
-    m.addItem (tr (u8"노이즈 게이트", u8"Noise gate"), [this] { session.add (BlockType::gate, 0); });
-    m.addItem (u8"EQ", [this] { session.add (BlockType::eq); });
+    m.addItem (tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), [this, lane] { session.add (BlockType::nam, -1, lane); });
+    m.addItem (tr (u8"캐비닛 IR", u8"Cabinet IR"), [this, lane] { session.add (BlockType::ir, -1, lane); });
+    m.addItem (tr (u8"노이즈 게이트", u8"Noise gate"), [this, lane] { session.add (BlockType::gate, 0, lane); });
+    m.addItem (u8"EQ", [this, lane] { session.add (BlockType::eq, -1, lane); });
+    if (lane == Lane::main)
+        m.addItem (tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), session.mixer() == nullptr, false, [this] { session.split(); });
     m.addSeparator();
 
     std::map<juce::String, juce::PopupMenu> vendors;
@@ -442,7 +547,7 @@ void MainComponent::showAddMenu()
     for (auto& t : types)
         if (! t.isInstrument)
         {
-            vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName].addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), [this, t] { session.addPlugin (t); });
+            vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName].addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), [this, t, lane] { session.addPlugin (t, -1, lane); });
             ++effects;
         }
     juce::PopupMenu vst;
@@ -451,7 +556,7 @@ void MainComponent::showAddMenu()
     m.addSubMenu (pluginKind(), vst, effects > 0);
     m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
     m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton).withDeletionCheck (*this));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lane == Lane::a ? addToA : lane == Lane::b ? addToB : addButton).withDeletionCheck (*this));
 }
 
 void MainComponent::scanPlugins (bool all)
@@ -514,6 +619,11 @@ void MainComponent::retranslate()
     midiButton.setButtonText ("MIDI");
     aboutButton.setButtonText (tr (u8"정보", u8"About"));
     aboutButton.setTooltip (tr (u8"언어, 버전, 개인정보 처리방침, 라이선스", u8"Language, version, privacy policy, licences"));
+    for (auto [b, title] : { std::pair { &addToA, tr (u8"A 갈래에 블록 추가", u8"Add a block to lane A") }, { &addToB, tr (u8"B 갈래에 블록 추가", u8"Add a block to lane B") } })
+    {
+        b->setTitle (title);
+        b->setTooltip (title);
+    }
     saveButton.setButtonText (tr (u8"저장", u8"Save"));
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
     presetBox.setTextWhenNothingSelected (tr (u8"프리셋 선택", u8"Choose a preset"));

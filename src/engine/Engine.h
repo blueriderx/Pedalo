@@ -3,7 +3,8 @@
 #include "Block.h"
 #include "PitchDetector.h"
 
-/** Runs the chain: input gain -> blocks -> mute -> output gain.
+/** Runs the chain: input gain -> blocks -> mute -> output gain. Blocks in lanes A and B run side by
+    side, up to the MixBlock after them; the order in the list is shared, A, B, mix, shared.
 
     The audio thread never locks, allocates or frees. The message thread hands over a complete
     new chain through an atomic pointer; the audio thread fades out, swaps, fades back in, and
@@ -45,7 +46,12 @@ public:
     juce::Optional<PositionInfo> getPosition() const override;
 
 private:
-    struct Chain { Blocks blocks; };
+    struct Chain
+    {
+        Blocks blocks;
+        std::vector<Lane> lanes; // of each block, as they were when the chain was made
+        int mix = -1;            // index of the MixBlock
+    };
 
     void processChunk (int numSamples) noexcept;
     void prepareAll (Chain&);
@@ -57,7 +63,7 @@ private:
     std::atomic<Chain*> pending { nullptr }, retired { nullptr };
     std::unique_ptr<Chain> current { new Chain }; // the audio thread's, while running
 
-    juce::AudioBuffer<float> work;
+    juce::AudioBuffer<float> work, laneB;
     float fade = 1;
     juce::SmoothedValue<float> inGain, outGain;
     std::atomic<juce::int64> samplePosition { 0 };

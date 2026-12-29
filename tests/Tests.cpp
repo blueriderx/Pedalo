@@ -441,6 +441,13 @@ static void testEngine()
             c.push_back (random.nextBool() ? BlockPtr (std::make_shared<EqBlock>()) : BlockPtr (std::make_shared<GateBlock>()));
         if (random.nextBool())
             c.push_back (nam);
+        if (random.nextBool())
+        {
+            for (auto& b : c)
+                b->lane = (Lane) random.nextInt (3);
+            c.push_back (std::make_shared<MixBlock>());
+            c.push_back (std::make_shared<EqBlock>());
+        }
         e.setChain (std::move (c));
         e.collectGarbage();
         if (k % 8 == 0)
@@ -462,6 +469,169 @@ static void testEngine()
     checkNear (maxDifference (run (e, in, 256), std::vector<float> (in.size())), 0, 0, "Mute is silent");
     e.stop();
     e.setChain ({});
+}
+
+/** Lanes A and B. The reference is always arithmetic: what the sum of two known signals has to be. */
+static void testLanes()
+{
+    const auto in = sine (1000, 48000, 24000, 0.25f);
+    TempFolder t;
+    const auto eq = [] (Lane lane, float level)
+    {
+        auto b = std::make_shared<EqBlock>();
+        b->lane = lane;
+        b->param ("level")->set (level);
+        return b;
+    };
+    {
+        Engine e;
+        e.start ({ 48000, 64 });
+        auto mix = std::make_shared<MixBlock>();
+        const auto level = [&] { e.collectGarbage(); run (e, in, 64); return amplitude (run (e, in, 64), 1000, 48000, 12000); };
+
+        e.setChain ({ mix });
+        run (e, in, 64);
+        checkNear (maxDifference (run (e, in, 64), in), 0, 1e-6, "Two empty lanes change nothing");
+        mix->param ("invertB")->set (1);
+        checkNear (level(), 0, 1e-6, "Equal lanes cancel when one is inverted");
+        mix->param ("invertB")->set (0);
+
+        e.setChain ({ eq (Lane::main, -6.0206f), eq (Lane::a, 6.0206f), eq (Lane::b, -6.0206f), mix, eq (Lane::main, 6.0206f) });
+        checkNear (level(), 0.25 * (0.5 * 2 + 0.5 * 0.5), 1e-4, "Blocks before, in A, in B and after the split are each heard once");
+        mix->param ("balance")->set (-100);
+        checkNear (level(), 0.5, 1e-4, "Balance all the way to A");
+        mix->param ("balance")->set (100);
+        checkNear (level(), 0.125, 1e-4, "Balance all the way to B");
+        mix->param ("balance")->set (0);
+        mix->param ("panA")->set (100);
+        checkNear (level(), 0.0625, 1e-4, "A panned right leaves only B on the left");
+        mix->param ("panA")->set (0);
+        mix->param ("levelB")->set (-60);
+        checkNear (level(), 0.25, 1e-4, "Level B at minimum is silent");
+        mix->param ("levelB")->set (0);
+        mix->bypassed = true;
+        checkNear (level(), 0.5, 1e-4, "Switched off, only A is heard");
+        mix->bypassed = false;
+        level();
+
+        // Delays: exact, for odd block sizes and across the end of the ring; then changed while playing
+        std::vector<float> ramp (200000);
+        for (size_t i = 0; i < ramp.size(); ++i)
+            ramp[i] = 0.4f * (float) std::sin ((double) i * (double) i * 1e-6);
+        e.collectGarbage();
+        e.setChain ({ mix });
+        mix->param ("balance")->set (100);
+        mix->setDelays (0, 1000);
+        run (e, in, 64);
+        const auto late = run (e, ramp, 37);
+        float worst = 0;
+        for (size_t i = 1000; i < ramp.size(); ++i)
+            worst = juce::jmax (worst, std::abs (late[i] - ramp[i - 1000]));
+        checkNear (worst, 0, 1e-6, "A lane is held back by exactly the samples asked for");
+
+        const auto slow = sine (100, 48000, 48000, 0.25f);
+        float jump = 0, last = run (e, slow, 64).back();
+        trackedAllocations = 0;
+        for (int k = 0; k < 20; ++k)
+        {
+            mix->setDelays (0, k * 37 % 500);
+            mix->param ("invertA")->set ((float) (k % 2));
+            mix->param ("balance")->set ((float) (k * 40 % 200 - 100));
+            std::vector<float> l (4800), r (4800);
+            for (size_t pos = 0; pos < 4800; pos += 64)
+            {
+                const float* i[] { slow.data() + pos };
+                float* o[] { l.data() + pos, r.data() + pos };
+                trackAllocations = true;
+                e.process (i, 1, o, 2, (int) juce::jmin ((size_t) 64, 4800 - pos));
+                trackAllocations = false;
+            }
+            for (auto x : l) { jump = juce::jmax (jump, std::abs (x - last)); last = x; }
+        }
+        check (jump < 0.01f, "Moving delay, polarity and balance while playing doesn't click (largest step " + juce::String (jump, 4) + ")");
+        check (trackedAllocations == 0, "No new/delete on the audio thread with two lanes");
+        mix->param ("invertA")->set (0);
+        mix->param ("balance")->set (0);
+        mix->setDelays (0, 0);
+
+        // Blending two cabinets must equal one cabinet made of their average
+        juce::AudioBuffer<float> one (1, 1500), two (1, 1500), both (1, 1500);
+        for (int i = 0; i < 1500; ++i)
+        {
+            one.setSample (0, i, 0.3f * std::exp (-i / 90.0f) * std::cos (i * 0.31f));
+            two.setSample (0, i, 0.3f * std::exp (-i / 200.0f) * std::sin (i * 0.12f));
+            both.setSample (0, i, 0.5f * (one.getSample (0, i) + two.getSample (0, i)));
+        }
+        const auto cab = [&] (const char* name, juce::AudioBuffer<float>& data, Lane lane)
+        {
+            writeWav (t.folder.getChildFile (name), data, 48000);
+            auto b = std::make_shared<IrBlock>();
+            juce::String error;
+            b->loadFile (t.folder.getChildFile (name), error);
+            b->param ("normalise")->set (0);
+            b->lane = lane;
+            return b;
+        };
+        const auto hiss = noise (24000, 0.2f);
+        const auto render = [&] (Engine::Blocks blocks) { e.collectGarbage(); e.setChain (std::move (blocks)); run (e, in, 64); run (e, std::vector<float> (24000), 64); return run (e, hiss, 64); };
+        const auto blended = render ({ cab ("1.wav", one, Lane::a), cab ("2.wav", two, Lane::b), mix });
+        const auto single = render ({ cab ("12.wav", both, Lane::main) });
+        checkNear (maxDifference (blended, single), 0, 2e-5, "Blending two IRs equals the IR of their average");
+        e.stop();
+        e.setChain ({});
+    }
+    {
+        Engine e;
+        e.start ({ 48000, 64 });
+        {
+            Session s (e);
+            const auto order = [&]
+            {
+                juce::String text;
+                for (auto& b : s.blocks())
+                    text << (b->type == BlockType::mix ? "|" : b->displayName().substring (0, 1)) << (b->lane == Lane::a ? "a " : b->lane == Lane::b ? "b " : " ");
+                return text.trim();
+            };
+            s.loadDefault();
+            const auto plain = s.toTree();
+            check ((int) plain["version"] == 1, "A preset without lanes still opens in older versions");
+            const auto mix = s.split();
+            const auto reverb = s.add (BlockType::eq);
+            const auto other = s.add (BlockType::nam, -1, Lane::b);
+            check (s.split() == mix && order() == "N Na Ea Ca Nb | E", "The amp and cabinet become lane A: " + order());
+            s.step (reverb, -1);
+            check (order() == "N E Na Ea Ca Nb |", "Left of the mix means in front of the split: " + order());
+            s.step (reverb, 1);
+            check (order() == "N Na Ea Ca Nb | E", "... and back: " + order());
+            s.move (reverb, 0, Lane::b);
+            check (order() == "N Na Ea Ca Eb Nb |", "Into the start of lane B: " + order());
+            s.step (reverb, 1);
+            check (order() == "N Na Ea Ca Nb Eb |", "Within a lane: " + order());
+            s.step (reverb, 1);
+            check (order() == "N Na Ea Ca Nb | E", "Out of its end: " + order());
+
+            s.find (mix)->param ("balance")->set (30);
+            s.find (mix)->param ("panB")->set (-70);
+            s.find (mix)->param ("invertB")->set (1);
+            const auto split = s.toTree();
+            check ((int) split["version"] == 2, "Older versions refuse a preset with lanes instead of playing it wrong");
+            check (s.fromTree (plain) && s.mixer() == nullptr && s.toTree().isEquivalentTo (plain), "An old preset opens as before");
+            check (s.fromTree (split) && s.toTree().isEquivalentTo (split) && order() == "N Na Ea Ca Nb | E", "A preset with lanes round-trips");
+
+            s.unsplit (Lane::b);
+            check (order() == "N N E", "Keep only B: " + order());
+            s.fromTree (split);
+            s.remove (s.mixer()->uid);
+            check (order() == "N N E C N E" && s.mixer() == nullptr, "Removing the mix keeps every block: " + order());
+            juce::ignoreUnused (other);
+
+            juce::ValueTree odd ("PEDALO");
+            for (auto [type, lane] : { std::pair { "mix", "a" }, { "eq", "b" }, { "mix", "" }, { "gate", "a" }, { "eq", "zzz" } })
+                odd.appendChild (juce::ValueTree ("BLOCK", { { "type", type }, { "lane", lane } }), nullptr);
+            check (s.fromTree (odd) && order() == "Na Eb | E", "A preset in the wrong order is put right: " + order());
+        }
+        e.stop();
+    }
 }
 
 static void testSession()
@@ -746,6 +916,29 @@ static void testPlugin()
         checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.2, 1e-3, "Audio goes through the plug-in");
         check (s.chainLatencySamples() == 64, "Its latency is reported");
 
+        {
+            // 64 samples late in lane A, against the same level in lane B: only silent if they are lined up
+            const auto mix = s.split();
+            s.move (uid, 0, Lane::a);
+            const auto level = s.add (BlockType::eq, 0, Lane::b);
+            s.find (level)->param ("level")->set (-6.0206f);
+            s.find (mix)->param ("invertB")->set (1);
+            pump (100);
+            const auto hiss = noise (24000, 0.3f);
+            const auto peak = [&] { settle (e); run (e, hiss, 64); const auto out = run (e, hiss, 64); float p = 0; for (size_t i = 12000; i < out.size(); ++i) p = juce::jmax (p, std::abs (out[i])); return p; };
+            checkNear (peak(), 0, 1e-4, "Lanes with different latency are lined up to the sample");
+            check (s.mixer()->delayOf (1) == 64 && s.chainLatencySamples() == 64, "The faster lane waits, and the latency is that of the slower one");
+            const auto twin = s.addPlugin (list.getTypes()[0], -1, Lane::b);
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            check (s.mixer()->delayOf (1) == 0 && s.chainLatencySamples() == 64, "The same latency in both lanes counts once");
+            s.setBypassed (uid, true);
+            check (s.mixer()->delayOf (0) == 64, "Switching a plug-in off lines them up again");
+            s.setBypassed (uid, false);
+            s.remove (twin);
+            s.remove (level);
+            s.unsplit (Lane::a);
+            settle (e);
+        }
         plug()->getInstance()->getParameters()[0]->setValueNotifyingHost (0.25f);
         run (e, in, 64);
         const auto saved = s.toTree();
@@ -913,6 +1106,64 @@ static void testUi (const juce::File& snapshots)
         }
         snap ("tuner");
         m.setTunerVisible (false);
+        {
+            const auto before = s.toTree();
+            const auto wav = t.folder.getChildFile ("V30 SM57 center.wav").getFullPathName(), amp = t.folder.getChildFile (juce::String (u8"브리티시 크런치.nam")).getFullPathName();
+            s.remove (s.blocks()[4]->uid);
+            s.remove (s.blocks()[2]->uid);
+            s.split();
+            pump (60);
+            snap ("lanes-empty");
+            m.filesDropped ({ amp }, 420, 480);
+            pump (60);
+            m.filesDropped ({ wav }, 760, 480);
+            check (pumpUntil ([&] { return ! s.isLoading(); }, 10000) && s.blocks().size() == 6 && s.blocks()[3]->lane == Lane::b && s.blocks()[3]->type == BlockType::nam
+                       && s.blocks()[4]->lane == Lane::b && s.blocks()[4]->type == BlockType::ir, "Files dropped on the lower row land in lane B, in order");
+            s.mixer()->param ("panA")->set (-60);
+            s.mixer()->param ("panB")->set (60);
+            pump (60);
+            snap ("lanes");
+            {
+                // Drag the lower amp behind the mix, and from there to the start of the upper row
+                const auto uid = s.blocks()[3]->uid;
+                const auto drag = [&] (juce::Point<int> to) // in the window
+                {
+                    BlockCard* card = nullptr;
+                    std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* b = dynamic_cast<BlockCard*> (&c); b != nullptr && b->block->uid == uid) card = b; for (auto* child : c.getChildren()) look (*child); };
+                    look (m);
+                    const auto now = juce::Time::getCurrentTime();
+                    const auto at = card->getLocalPoint (&m, to).toFloat();
+                    const juce::MouseEvent event (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, card, card, now, { 5, 5 }, now, 1, true);
+                    card->mouseDrag (event);
+                    snap ("lanes-drag");
+                    card->mouseUp (event);
+                    pump (60);
+                };
+                drag ({ 1115, 300 });
+                check (s.blocks().back()->uid == uid && s.blocks().back()->lane == Lane::main, "Dragging a card behind the mix takes it out of its lane");
+                drag ({ 330, 150 });
+                check (s.indexOf (uid) == 1 && s.find (uid)->lane == Lane::a, "Dragging it to the upper row puts it first in lane A");
+                s.move (uid, 0, Lane::b);
+                pump (60);
+            }
+            m.setSize (820, 560);
+            snap ("lanes-small");
+            m.setSize (1240, 640);
+            s.add (BlockType::eq, -1, Lane::b);
+            s.add (BlockType::gate, 0, Lane::a);
+            pump (60);
+            m.setSize (1700, 640);
+            language::choose (language::Choice::english);
+            m.retranslate();
+            pump (60);
+            snap ("en-lanes-wide");
+            language::choose (language::Choice::korean);
+            m.retranslate();
+            m.setSize (1240, 640);
+            s.fromTree (before);
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            pump (60);
+        }
         s.blocks()[1]->midi = { MidiTrigger::Kind::cc, 1, 80 };
         midi.setTrigger (MidiController::nextPreset, { MidiTrigger::Kind::cc, 1, 81 });
         pump (60);
@@ -1036,16 +1287,29 @@ static void bench()
     for (int i = 0; i < 9600; ++i)
         cab.setSample (0, i, (r.nextFloat() - 0.5f) * std::exp (-i / 900.0f));
     writeWav (t.folder.getChildFile ("cab.wav"), cab, 48000);
-    for (auto* name : { "wavenet_a1_standard.nam", "A2.nam", "lstm.nam" })
+    for (auto* name : { "wavenet_a1_standard.nam", "A2.nam", "lstm.nam", "2 x wavenet_a1_standard.nam" })
         for (auto [sr, block] : { std::pair { 48000.0, 32 }, { 48000.0, 64 }, { 48000.0, 128 }, { 44100.0, 64 } })
         {
             auto nam = std::make_shared<NamBlock>();
             auto ir = std::make_shared<IrBlock>();
             juce::String error;
-            nam->loadFile (models.getChildFile (name), error);
+            const auto dual = juce::String (name).startsWith ("2 x ");
+            const auto model = models.getChildFile (juce::String (name).fromLastOccurrenceOf (" ", false, false));
+            nam->loadFile (model, error);
             ir->loadFile (t.folder.getChildFile ("cab.wav"), error);
             Engine e;
-            e.setChain ({ std::make_shared<GateBlock>(), nam, std::make_shared<EqBlock>(), ir });
+            Engine::Blocks chain { std::make_shared<GateBlock>(), nam, std::make_shared<EqBlock>(), ir };
+            if (dual)
+            {
+                auto nam2 = std::make_shared<NamBlock>();
+                auto ir2 = std::make_shared<IrBlock>();
+                nam2->loadFile (model, error);
+                ir2->loadFile (t.folder.getChildFile ("cab.wav"), error);
+                nam->lane = ir->lane = chain[2]->lane = Lane::a;
+                nam2->lane = ir2->lane = Lane::b;
+                chain.insert (chain.end(), { nam2, ir2, std::make_shared<MixBlock>() });
+            }
+            e.setChain (std::move (chain));
             e.start ({ sr, block });
             const auto in = noise (block, 0.2f);
             std::vector<float> l ((size_t) block), rr ((size_t) block);
@@ -1062,7 +1326,7 @@ static void bench()
             std::sort (times.begin(), times.end());
             const auto budget = block / sr;
             const auto median = 100 * times[times.size() / 2] / budget, p999 = 100 * times[(size_t) ((double) times.size() * 0.999)] / budget;
-            check (p999 < 50, juce::String (name).paddedRight (' ', 25) + juce::String (sr / 1000, 1) + " kHz / " + juce::String (block).paddedLeft (' ', 3)
+            check (p999 < 50, juce::String (name).paddedRight (' ', 29) + juce::String (sr / 1000, 1) + " kHz / " + juce::String (block).paddedLeft (' ', 3)
                               + ": median " + juce::String (median, 1) + "%, 99.9th percentile " + juce::String (p999, 1) + "% of real time");
         }
 }
@@ -1647,6 +1911,7 @@ int main (int argc, char* argv[])
     group ("nam", testNam);
     group ("ir", testIr);
     group ("engine", testEngine);
+    group ("lanes", testLanes);
     group ("session", testSession);
     group ("midi", testMidi);
     group ("plugin", testPlugin);

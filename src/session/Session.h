@@ -18,12 +18,21 @@ public:
     BlockPtr find (int uid) const;
     int indexOf (int uid) const;
 
-    int add (BlockType, int index = -1);
-    int addPlugin (const juce::PluginDescription&, int index = -1);
-    int addFile (const juce::File&, int index = -1); // .nam or IR; returns 0 if it's neither
+    // The index is a position in blocks(). In a lane, it only decides the order within that lane.
+    int add (BlockType, int index = -1, Lane = Lane::main);
+    int addPlugin (const juce::PluginDescription&, int index = -1, Lane = Lane::main);
+    int addFile (const juce::File&, int index = -1, Lane = Lane::main); // .nam or IR; returns 0 if it's neither
     void remove (int uid);
-    void move (int uid, int newIndex); // newIndex: position among the *other* blocks
+    void move (int uid, int newIndex, Lane = Lane::main); // newIndex: position among the *other* blocks
+    bool canStep (int uid, int direction) const;
+    void step (int uid, int direction); // one place left or right, in and out of a lane as well
     void setBypassed (int uid, bool);
+
+    /** Splits the path in two: the last amp and its cabinet become lane A, lane B starts out empty. */
+    int split();
+    /** Back to one path. Keeps the blocks of one lane, or for Lane::main all of them, one after the other. */
+    void unsplit (Lane keep);
+    std::shared_ptr<MixBlock> mixer() const;
 
     /** Loads in the background. Whatever was playing keeps playing until it's ready, and if it fails. */
     void loadFile (int uid, const juce::File&);
@@ -54,6 +63,9 @@ private:
     void instantiateNow (int uid);
     void replace (int uid, BlockPtr);
     void insert (BlockPtr, int index);
+    void tidy();
+    void alignLanes();
+    int laneLatency (Lane) const;
     void changed (bool structure);
     void timerCallback() override;
 

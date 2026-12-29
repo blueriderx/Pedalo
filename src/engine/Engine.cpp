@@ -1,9 +1,14 @@
 #include "Engine.h"
+#include "Blocks.h"
 #include "PluginBlock.h"
 
 using juce::Decibels;
 
-Engine::Engine() { work.setSize (2, spec.maxBlock); }
+Engine::Engine()
+{
+    work.setSize (2, spec.maxBlock);
+    laneB.setSize (2, spec.maxBlock);
+}
 
 Engine::~Engine()
 {
@@ -22,6 +27,12 @@ void Engine::setChain (Blocks blocks)
 {
     auto next = std::make_unique<Chain>();
     next->blocks = std::move (blocks);
+    for (size_t i = 0; i < next->blocks.size(); ++i)
+    {
+        next->lanes.push_back (next->blocks[i]->lane);
+        if (next->blocks[i]->type == BlockType::mix)
+            next->mix = (int) i;
+    }
 
     const juce::ScopedLock lock (control);
     // Blocks that are already playing were prepared by start(), so this only ever touches new ones.
@@ -55,6 +66,7 @@ void Engine::start (AudioSpec s)
     prepareAll (*current);
 
     work.setSize (2, s.maxBlock);
+    laneB.setSize (2, s.maxBlock);
     inGain.reset (s.sampleRate, 0.02);
     outGain.reset (s.sampleRate, 0.03);
     inGain.setCurrentAndTargetValue (Decibels::decibelsToGain (inputGainDb.load()));
@@ -166,8 +178,23 @@ void Engine::processChunk (int n) noexcept
     }
 
     juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
-    for (auto& b : current->blocks)
-        b->processBlock (view);
+    juce::AudioBuffer<float> other (laneB.getArrayOfWritePointers(), 2, n);
+    const auto& chain = *current;
+    auto isSplit = false;
+    for (int i = 0; i < (int) chain.blocks.size(); ++i)
+    {
+        auto& block = *chain.blocks[(size_t) i];
+        const auto lane = i < chain.mix ? chain.lanes[(size_t) i] : Lane::main;
+        if (! isSplit && (lane != Lane::main || i == chain.mix))
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                other.copyFrom (ch, 0, view, ch, 0, n);
+            isSplit = true;
+        }
+        if (i == chain.mix)
+            static_cast<MixBlock&> (block).feed (view, other);
+        block.processBlock (lane == Lane::b ? other : view);
+    }
 
     const auto target = swapWanted ? 0.0f : 1.0f;
     if (fade != target)
