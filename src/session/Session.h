@@ -2,6 +2,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "engine/Blocks.h"
+#include "engine/Amps.h"
 #include "engine/Pedals.h"
 #include "engine/Modulation.h"
 #include "engine/Engine.h"

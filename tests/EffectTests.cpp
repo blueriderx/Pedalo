@@ -1074,7 +1074,7 @@ void testEffectSession()
     e.start ({ 48000, 64 });
     {
         Session s (e);
-        s.loadDefault();
+        loadFileChain (s);
 
         const auto od = s.add (BlockType::overdrive, s.usualPlace (BlockType::overdrive));
         const auto echo = s.add (BlockType::delay, s.usualPlace (BlockType::delay));
@@ -1122,7 +1122,7 @@ void testEffectSession()
         check (added == 11, "All eleven new types can be added: " + juce::String (added));
 
         const auto saved = s.toTree();
-        s.loadDefault();
+        loadFileChain (s);
         check (s.fromTree (saved) && s.toTree().isEquivalentTo (saved), "A chain with every effect round-trips through toTree / fromTree");
         for (const auto* k : allKinds)
         {
@@ -1137,7 +1137,7 @@ void testEffectSession()
         }
 
         // Two lanes: the one without the drive waits for the other.
-        s.loadDefault();
+        loadFileChain (s);
         const auto mix = s.split();
         const auto inA = s.add (BlockType::overdrive, s.usualPlace (BlockType::overdrive, Lane::a), Lane::a);
         const auto latency = s.find (inA)->latencySamples();

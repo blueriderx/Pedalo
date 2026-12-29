@@ -3,7 +3,8 @@
 #include "engine/PluginReaper.h"
 
 static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix",
-                                       "compressor", "wah", "fuzz", "overdrive", "distortion", "sustainer", "phaser", "chorus", "tremolo", "delay", "reverb" };
+                                       "compressor", "wah", "fuzz", "overdrive", "distortion", "sustainer", "phaser", "chorus", "tremolo", "delay", "reverb",
+                                       "amp", "cabinet" };
 static constexpr int numTypes = (int) std::size (typeIds);
 static const char* const laneIds[] { "", "a", "b" };
 
@@ -65,6 +66,8 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::tremolo:    return std::make_shared<TremoloBlock>();
         case BlockType::delay:      return std::make_shared<DelayBlock>();
         case BlockType::reverb:     return std::make_shared<ReverbBlock>();
+        case BlockType::amp:        return std::make_shared<AmpBlock>();
+        case BlockType::cabinet:    return std::make_shared<CabinetBlock>();
     }
     jassertfalse;
     return std::make_shared<EqBlock>();
@@ -183,10 +186,10 @@ int Session::split()
         return m->uid;
     int first = -1, last = -1;
     for (int i = 0; i < (int) chain.size(); ++i)
-        if (chain[(size_t) i]->type == BlockType::nam)
+        if (isAmp (chain[(size_t) i]->type))
             first = last = i;
     for (int i = juce::jmax (0, first); i < (int) chain.size(); ++i)
-        if (chain[(size_t) i]->type == BlockType::ir)
+        if (isCabinet (chain[(size_t) i]->type))
             last = i;
     if (first < 0)
         first = last;
@@ -216,10 +219,20 @@ int Session::usualPlace (BlockType type, Lane lane) const
             return 0;
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion: case BlockType::sustainer:
             // In front of the amp. From the shared path, that is in front of an amp in a lane as well.
-            for (auto amp : { BlockType::nam, BlockType::ir })
+            for (auto matches : { isAmp, isCabinet })
                 for (size_t i = 0; i < chain.size(); ++i)
-                    if (chain[i]->type == amp && (lane == Lane::main || chain[i]->lane == lane))
+                    if (matches (chain[i]->type) && (lane == Lane::main || chain[i]->lane == lane))
                         return (int) i;
+            return -1;
+        case BlockType::amp:
+            for (size_t i = 0; i < chain.size(); ++i)
+                if (isCabinet (chain[i]->type) && chain[i]->lane == lane)
+                    return (int) i;
+            return -1;
+        case BlockType::cabinet:
+            for (size_t i = chain.size(); i-- > 0;)
+                if (isAmp (chain[i]->type) && chain[i]->lane == lane)
+                    return (int) i + 1;
             return -1;
         default:
             return -1;
@@ -589,7 +602,7 @@ void Session::loadDefault()
 {
     chain.clear();
     requests.clear();
-    for (auto type : { BlockType::gate, BlockType::nam, BlockType::eq, BlockType::ir })
+    for (auto type : { BlockType::gate, BlockType::amp, BlockType::cabinet })
         chain.push_back (makeBlock (type));
     changed (true);
 }

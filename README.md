@@ -17,6 +17,7 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 - **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
+- **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 3종과 캐비닛 9종](#기본-앰프와-캐비닛)
 - **내장 블록**: 노이즈 게이트, EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
@@ -42,6 +43,24 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 | `Ctrl+S` | 프리셋 저장 |
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
+
+#### 기본 앰프와 캐비닛
+
+처음 실행하면 노이즈 게이트, 앰프, 캐비닛이 놓여 있습니다. 카드의 ◀ ▶나 이름을 눌러 모델을 바꿉니다. `.nam`이나 IR 파일을 이 카드에 끌어다 놓으면 그 자리에 파일이 들어갑니다.
+
+| 앰프 | 바탕이 된 회로 |
+|---|---|
+| US Clean | Fender Twin Reverb (AB763), 노멀 채널 |
+| Tweed Crunch | Fender Bassman 5F6-A, Marshall 1959 |
+| British Lead | Marshall JCM800 2203, 미국 판매용 6550 출력관 |
+
+진공관은 Koren의 식, 톤단은 회로의 부품값으로 계산합니다. 자료에 없는 값은 흔히 쓰는 값으로 채웠고, 위상 반전단과 스피커 부하는 단순화했습니다. 마스터가 원래 없는 앞의 두 앰프에도 `Master`를 넣었습니다. 모노입니다.
+
+캐비닛은 두 종류입니다.
+
+`2x12 Open US`, `2x12 Open UK`, `4x12 Closed Vintage`, `4x12 Closed Modern`은 **실측 IR이 아닙니다**. 저역 공진은 스피커 데이터시트를 따르고, 나머지 응답은 가까이 댄 다이내믹 마이크의 전형적인 모양으로 직접 그린 필터입니다. `Mic Edge`를 올리면 콘 가장자리처럼 어두워집니다. 실제 앰프나 캐비닛과 비교해 측정하지는 않았습니다. 자료 출처는 `src/engine/Amps.cpp`에 있습니다.
+
+`1x12 IR`, `1x15 IR`, `2x10 IR`, `4x12 IR`, `US Modern IR`은 [Guitarix](https://github.com/brummer10/guitarix) 프로젝트의 임펄스 응답입니다(GPL v2 이상, © 2012 Hermann Meyer, Andreas Degert, Pete Shorthose, Steve Poskitt). `US Modern IR`은 원본에서 `mesa`라는 이름입니다. 어떤 캐비닛과 마이크로 어떻게 녹음했는지는 원본에 적혀 있지 않습니다. `Mic Edge`가 처음 값(30 %)일 때 원본 그대로의 음색입니다.
 
 #### 내장 이펙터
 
@@ -183,6 +202,7 @@ Pedalo는 [GNU Affero General Public License v3.0](LICENSE)(AGPL-3.0-only)으로
 
 - [JUCE](https://github.com/juce-framework/JUCE): AGPLv3 (또는 상용)
 - [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore): MIT
+- [Guitarix](https://github.com/brummer10/guitarix)의 캐비닛 IR 5개: GPL v2 이상(여기서는 v3)
 - Steinberg ASIO SDK(Windows): GPLv3 (또는 Steinberg와의 계약)
 
 그 밖의 라이브러리를 포함한 전체 고지는 빌드할 때 `build/THIRD-PARTY-NOTICES.txt`로 만들어집니다. VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다.
@@ -204,6 +224,7 @@ iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **preview
 - **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
+- **Built-in amps and cabinets**: [three amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
 - **Built-in blocks**: noise gate, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
@@ -229,6 +250,24 @@ iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **preview
 | `Ctrl+S` | Save preset |
 
 Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
+
+#### Built-in amps and cabinets
+
+The first start has a noise gate, an amp and a cabinet in the chain. Change the model with ◀ ▶ on the card, or by clicking its name. Drop a `.nam` or IR file on such a card and the file takes its place.
+
+| Amp | Circuit |
+|---|---|
+| US Clean | Fender Twin Reverb (AB763), normal channel |
+| Tweed Crunch | Fender Bassman 5F6-A, Marshall 1959 |
+| British Lead | Marshall JCM800 2203, with the 6550s of the amps sold in the USA |
+
+The valves are computed with Koren's equations and the tone stacks from their part values. Values that the sources don't give are usual ones; the phase inverter and the speaker's load are simplified. The first two amps have a `Master` too, although the originals don't. They are mono.
+
+There are two kinds of cabinets.
+
+`2x12 Open US`, `2x12 Open UK`, `4x12 Closed Vintage` and `4x12 Closed Modern` are **not measured IRs**. Their low resonance follows the speakers' data sheets; the rest is drawn by us as filters, in the shape that a close dynamic microphone typically gives. `Mic Edge` darkens the sound like the edge of the cone. None of this has been compared with measurements of real amps or cabinets. The sources are listed in `src/engine/Amps.cpp`.
+
+`1x12 IR`, `1x15 IR`, `2x10 IR`, `4x12 IR` and `US Modern IR` are impulse responses from the [Guitarix](https://github.com/brummer10/guitarix) project (GPL v2 or later, © 2012 Hermann Meyer, Andreas Degert, Pete Shorthose, Steve Poskitt). `US Modern IR` is called `mesa` there. Guitarix doesn't say which cabinets and microphones they were recorded with, or how. With `Mic Edge` where it starts (30 %) they sound as in the original data.
 
 #### Built-in effects
 
@@ -365,6 +404,7 @@ Pedalo is distributed under the [GNU Affero General Public License v3.0](LICENSE
 
 - [JUCE](https://github.com/juce-framework/JUCE): AGPLv3 (or commercial)
 - [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore): MIT
+- Five cabinet IRs from [Guitarix](https://github.com/brummer10/guitarix): GPL v2 or later (used here under v3)
 - Steinberg ASIO SDK (Windows): GPLv3 (or an agreement with Steinberg)
 
 Building creates `build/THIRD-PARTY-NOTICES.txt` with the notices of these and all other libraries. VST and ASIO are trademarks of Steinberg Media Technologies GmbH.

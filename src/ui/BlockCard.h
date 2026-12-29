@@ -34,10 +34,13 @@ private:
     void showMenu();
     juce::String title() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
+    void chooseModel (int index);
+    void showModels();
     void layoutMixer (juce::Rectangle<int>);
     bool isCompact() const { return block->lane != Lane::main; } // lower: there are two rows
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
-    bool hasCurve() const { return block->type == BlockType::eq || block->type == BlockType::ir; }
+    bool isModelBlock() const { return block->type == BlockType::amp || block->type == BlockType::cabinet; } // the same row, for what is built in
+    bool hasCurve() const { return block->type == BlockType::eq || isCabinet (block->type); }
 
     Session& session;
     Listener& listener;

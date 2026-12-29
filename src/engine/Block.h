@@ -8,7 +8,12 @@
 
 // Presets store these by name (typeIds in Session.cpp, same order).
 enum class BlockType { gate, nam, eq, ir, plugin, mix,
-                       compressor, wah, fuzz, overdrive, distortion, sustainer, phaser, chorus, tremolo, delay, reverb };
+                       compressor, wah, fuzz, overdrive, distortion, sustainer, phaser, chorus, tremolo, delay, reverb,
+                       amp, cabinet };
+
+/** What plays the part of the amp, or of the cabinet: a file, or one that is built in. */
+inline bool isAmp (BlockType t) noexcept { return t == BlockType::nam || t == BlockType::amp; }
+inline bool isCabinet (BlockType t) noexcept { return t == BlockType::ir || t == BlockType::cabinet; }
 
 /** Where a block sits: on the shared path, or on one of the two paths that a MixBlock joins again. */
 enum class Lane { main, a, b };

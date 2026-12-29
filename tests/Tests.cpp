@@ -527,7 +527,7 @@ static void testLanes()
                     text << (b->type == BlockType::mix ? "|" : b->displayName().substring (0, 1)) << (b->lane == Lane::a ? "a " : b->lane == Lane::b ? "b " : " ");
                 return text.trim();
             };
-            s.loadDefault();
+            loadFileChain (s);
             const auto plain = s.toTree();
             check ((int) plain["version"] == 1, "A preset without lanes still opens in older versions");
             const auto mix = s.split();
@@ -610,7 +610,7 @@ static void testSession()
         const auto preset = t.folder.getChildFile (juce::String (u8"프리셋.pedalo"));
         check (s.savePreset (preset), "Saves a preset");
         const auto before = s.toTree();
-        s.loadDefault();
+        loadFileChain (s);
         e.inputGainDb = 0;
         check (s.loadPreset (preset) && pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Loads it back");
         check (s.toTree().isEquivalentTo (before), "Preset round trip is lossless");
@@ -749,7 +749,7 @@ static void testMidi()
         s.reload (id);
         check (s.find (id)->midi.number == 30, "... and survives a reload");
         const auto saved = s.toTree();
-        s.loadDefault();
+        loadFileChain (s);
         s.fromTree (saved);
         check (s.blocks()[0]->midi == MidiTrigger { Kind::cc, 1, 30 } && s.toTree().isEquivalentTo (saved), "... and is saved in the preset");
 
@@ -877,7 +877,7 @@ static void testPlugin()
         plug()->getInstance()->getParameters()[0]->setValueNotifyingHost (0.25f);
         run (e, in, 64);
         const auto saved = s.toTree();
-        s.loadDefault();
+        loadFileChain (s);
         settle (e);
         checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.4, 1e-3, "Removing the plug-in takes it out of the signal");
         check (s.fromTree (saved) && pumpUntil ([&] { return ! s.isLoading(); }, 10000), "Restores a preset with a plug-in");
@@ -982,7 +982,7 @@ static void testUi (const juce::File& snapshots)
         juce::KnownPluginList list;
         PluginScanner scanner (list, {});
         Session s (e);
-        s.loadDefault();
+        loadFileChain (s);
         MidiController midi (s);
         MainComponent m (s, devices, list, scanner, midi, AppFolders { t.folder });
         const auto snap = [&] (const juce::String& name)
@@ -1103,7 +1103,7 @@ static void testUi (const juce::File& snapshots)
             // Every built-in pedal, on the shared path and in a lane: no card taller than its contents, no control outside its card
             const auto before = s.toTree();
             const std::vector<BlockType> pedals { BlockType::compressor, BlockType::wah, BlockType::fuzz, BlockType::overdrive, BlockType::distortion, BlockType::sustainer,
-                                                  BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb };
+                                                  BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb, BlockType::amp, BlockType::cabinet };
             const auto cardsFit = [&]
             {
                 bool fits = true;
@@ -1186,9 +1186,42 @@ static void testUi (const juce::File& snapshots)
                 s.add (BlockType::nam);
                 s.add (BlockType::ir);
                 const auto order = [&] { juce::StringArray t; for (auto& b : s.blocks()) t.add (b->displayName()); return t.joinIntoString (", "); };
-                const auto opened = pick (6, 0, "menu-drive") && pick (9, 1, "menu-time");
+                const auto opened = pick (8, 0, "menu-drive") && pick (11, 1, "menu-time");
                 check (opened && s.blocks().size() == 4, "The add menu puts pedals into the chain: " + order());
                 snap ("added");
+
+                // The built-in amp and cabinet: from the menu, and their arrows
+                while (! s.blocks().empty())
+                    s.remove (s.blocks()[0]->uid);
+                const auto rig = pick (1, 1, "menu-amp") && pick (2, 0, "menu-cabinet");
+                check (rig && order() == "Amp, Cabinet" && s.blocks()[0]->param ("model")->get() == 1, "... and the built-in amps and cabinets: " + order());
+                s.loadDefault();
+                m.setSize (1240, 640);
+                pump (60);
+                {
+                    juce::TextButton* next = nullptr;
+                    std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+                    {
+                        if (auto* b = dynamic_cast<juce::TextButton*> (&c); b != nullptr && next == nullptr && b->getTitle() == juce::String (u8"다음 모델"))
+                            next = b;
+                        for (auto* child : c.getChildren())
+                            visit (*child);
+                    };
+                    visit (m);
+                    if (next != nullptr)
+                        next->onClick();
+                    check (next != nullptr && s.blocks()[1]->param ("model")->get() == 1, "The arrow on the amp's card changes the model");
+                }
+                snap ("default");
+                s.loadDefault();
+                s.blocks()[2]->param ("model")->set ((float) CabinetBlock::numDrawn + 3);
+                pump (60);
+                m.repaint();
+                snap ("cabinet-ir");
+                m.filesDropped ({ t.folder.getChildFile (juce::String (u8"브리티시 크런치.nam")).getFullPathName() }, 420, 200);
+                pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+                check (order() == "Noise Gate, NAM, Cabinet", "A NAM file dropped on the built-in amp takes its place: " + order());
+                m.setSize (820, 560);
             }
             while (! s.blocks().empty())
                 s.remove (s.blocks()[0]->uid);
@@ -1953,6 +1986,7 @@ int main (int argc, char* argv[])
     };
     group ("dsp", testDsp);
     group ("effects", testEffects);
+    group ("amps", testBuiltInRigs);
     group ("nam", testNam);
     group ("ir", testIr);
     group ("engine", testEngine);

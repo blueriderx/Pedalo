@@ -75,4 +75,15 @@ inline double maxDifference (const std::vector<float>& a, const std::vector<floa
     return m;
 }
 
+/** Gate, NAM, EQ and IR, waiting for files. (The app itself starts with a built-in amp and cabinet.) */
+template <typename Session>
+void loadFileChain (Session& s)
+{
+    while (! s.blocks().empty())
+        s.remove (s.blocks()[0]->uid);
+    for (auto type : { BlockType::gate, BlockType::nam, BlockType::eq, BlockType::ir })
+        s.add (type);
+}
+
 void testEffects(); // EffectTests.cpp
+void testBuiltInRigs(); // AmpTests.cpp

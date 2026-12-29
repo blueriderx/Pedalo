@@ -81,6 +81,8 @@ add_library(pedalo_core STATIC
   src/engine/Block.h       src/engine/MidiTrigger.h
   src/engine/Blocks.h      src/engine/Blocks.cpp
   src/engine/Pedals.h      src/engine/Pedals.cpp
+  src/engine/Amps.h        src/engine/Amps.cpp
+  src/engine/CabinetData.h src/engine/CabinetData.cpp
   src/engine/Modulation.h  src/engine/Modulation.cpp
   src/engine/PluginBlock.h src/engine/PluginBlock.cpp
   src/engine/PluginReaper.h src/engine/PluginReaper.cpp
@@ -169,7 +171,7 @@ if(PEDALO_BUILD_TESTS)
   target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
-  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/NamReference.cpp)
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/NamReference.cpp)
   target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
   set_source_files_properties(tests/NamReference.cpp PROPERTIES
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
@@ -179,7 +181,7 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp effects nam ir engine lanes session midi plugin tuner ui)
+  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()

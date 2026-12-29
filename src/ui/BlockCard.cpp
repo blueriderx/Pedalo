@@ -17,7 +17,8 @@ Parts partsOf (const Block& b)
     const auto compact = b.lane != Lane::main;
     int knobs = 0, toggles = 0;
     for (auto& p : b.params)
-        ++(p->toggle ? toggles : knobs);
+        if (p->id != "model")
+            ++(p->toggle ? toggles : knobs);
 
     Parts s;
     switch (b.type)
@@ -25,6 +26,8 @@ Parts partsOf (const Block& b)
         case BlockType::gate:   s.detail = 36; break; // lamp and label
         case BlockType::nam:    s.file = 40; s.detail = compact ? 48 : 80; break;
         case BlockType::eq:     s.curve = compact ? 90 : 110; break;
+        case BlockType::amp:    s.file = 40; s.detail = 48; break;
+        case BlockType::cabinet:
         case BlockType::ir:     s.file = 40; s.detail = compact ? 0 : 32; s.curve = compact ? 64 : 110; break; // in a lane the text is beside the curve
         case BlockType::plugin: s.file = 40; s.detail = 48; break; // the "file row" is the editor button
         case BlockType::mix:    s.detail = 32; break;
@@ -39,7 +42,7 @@ Parts partsOf (const Block& b)
     }
     else
     {
-        s.columns = b.type == BlockType::gate ? 1 : knobs == 4 ? 2 : juce::jmin (3, knobs);
+        s.columns = b.type == BlockType::gate ? 1 : b.type == BlockType::amp || b.type == BlockType::cabinet ? 4 : knobs == 4 ? 2 : juce::jmin (3, knobs);
         s.rows = s.columns > 0 ? (knobs + s.columns - 1) / s.columns : 0;
         s.toggles = toggles > 0 ? 36 : 0;
     }
@@ -80,8 +83,26 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         addAndMakeVisible (main);
     }
 
+    else if (isModelBlock())
+    {
+        previous.setTitle (tr (u8"이전 모델", u8"Previous model"));
+        next.setTitle (tr (u8"다음 모델", u8"Next model"));
+        const auto step = [this] (int by)
+        {
+            const auto count = block->param ("model")->choices.size();
+            chooseModel ((juce::roundToInt (block->param ("model")->get()) + by + count) % count);
+        };
+        previous.onClick = [step] { step (-1); };
+        next.onClick = [step] { step (1); };
+        main.onClick = [this] { showModels(); };
+        for (auto* c : { &previous, &next, &main })
+            addAndMakeVisible (c);
+    }
+
     for (auto& p : block->params)
     {
+        if (p->id == "model")
+            continue;
         if (p->toggle)
         {
             auto* t = toggles.add (new juce::TextButton (p->name));
@@ -117,6 +138,8 @@ void BlockCard::sync()
                                                         : block->file.getFileNameWithoutExtension());
         main.setTooltip (block->file.getFullPathName());
     }
+    else if (isModelBlock())
+        main.setButtonText (block->param ("model")->choices[juce::roundToInt (block->param ("model")->get())]);
     resized();
     repaint();
 }
@@ -144,6 +167,8 @@ int BlockCard::widthFor (const Block& b)
             case BlockType::ir:         return 300;
             case BlockType::plugin:     return 200;
             case BlockType::mix:        return 196;
+            case BlockType::amp:        return 540;
+            case BlockType::cabinet:    return 340;
             case BlockType::compressor: return 210;
             case BlockType::wah:        return 250;
             case BlockType::fuzz:       return 200;
@@ -164,6 +189,8 @@ int BlockCard::widthFor (const Block& b)
         case BlockType::ir:         return 268;
         case BlockType::plugin:     return 200;
         case BlockType::mix:        return 196;
+        case BlockType::amp:        return 320;
+        case BlockType::cabinet:    return 320;
         case BlockType::compressor: return 210;
         case BlockType::wah:        return 250;
         case BlockType::fuzz:       return 200;
@@ -252,6 +279,17 @@ juce::String BlockCard::details() const
             case BlockType::phaser:     lines.add (tr (u8"올패스 4단", u8"Four all-pass stages")); break;
             case BlockType::chorus:     lines.add (tr (u8"1024단 BBD", u8"1024-stage bucket brigade")); break;
             case BlockType::tremolo:    lines.add (tr (u8"음량 변조", u8"Volume modulation")); break;
+            case BlockType::amp:
+                switch (juce::roundToInt (block->param ("model")->get()))
+                {
+                    case 0:  lines.add (tr (u8"60년대 미국식 콤보, 6L6 4개", u8"Sixties American combo, four 6L6")); break;
+                    case 1:  lines.add (tr (u8"50년대 트위드, 6L6 2개", u8"Fifties tweed, two 6L6")); break;
+                    default: lines.add (tr (u8"80년대 영국식 헤드, 6550 4개", u8"Eighties British head, four 6550")); break;
+                }
+                lines.add (tr (u8"뒤에 캐비닛이 필요합니다", u8"Needs a cabinet behind it"));
+                break;
+            case BlockType::cabinet:    lines.add (static_cast<CabinetBlock&> (*block).isDrawn() ? tr (u8"계산해 만든 응답, 지연 없음", u8"Computed response, no latency")
+                                                                                                    : tr (u8"Guitarix 프로젝트의 IR, 지연 없음", u8"IR from the Guitarix project, no latency")); break;
             case BlockType::reverb:     lines.add (tr (u8"플레이트 (Dattorro 알고리즘)", u8"Plate, Dattorro algorithm")); break;
             case BlockType::gate: case BlockType::nam: case BlockType::eq: case BlockType::ir: case BlockType::plugin: case BlockType::mix:
             case BlockType::compressor: case BlockType::delay: break; // above
@@ -339,6 +377,7 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
 
     auto* eq = dynamic_cast<EqBlock*> (block.get());
     auto* ir = dynamic_cast<IrBlock*> (block.get());
+    auto* cabinet = dynamic_cast<CabinetBlock*> (block.get());
     if (ir != nullptr && ! ir->hasImpulse())
         return;
 
@@ -347,7 +386,7 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
     for (int i = 0; i <= 120; ++i)
     {
         const auto f = 20.0 * std::pow (1000.0, i / 120.0);
-        dB.push_back (juce::Decibels::gainToDecibels (eq != nullptr ? eq->magnitudeAt (f) : ir->magnitudeAt (f), -100.0f));
+        dB.push_back (juce::Decibels::gainToDecibels (eq != nullptr ? eq->magnitudeAt (f) : cabinet != nullptr ? cabinet->magnitudeAt (f) : ir->magnitudeAt (f), -100.0f));
     }
     // An EQ is read against 0 dB; a cabinet against its own loudest point.
     const auto top = eq != nullptr ? range : *std::max_element (dB.begin(), dB.end()) + 3.0f;
@@ -380,7 +419,7 @@ void BlockCard::resized()
     removeButton.setBounds (header.removeFromRight (26).reduced (1));
     r.removeFromTop (8);
 
-    if (isFileBlock())
+    if (isFileBlock() || isModelBlock())
     {
         auto row = r.removeFromTop (32);
         previous.setBounds (row.removeFromLeft (28));
@@ -416,8 +455,8 @@ void BlockCard::resized()
             for (auto* t : toggles)
                 t->setBounds (row.withSizeKeepingCentre (juce::jmin (82, row.getWidth() - 2), 28));
         }
-        curveArea = block->type == BlockType::eq ? content : block->type == BlockType::ir ? content.removeFromRight (content.getWidth() * 3 / 5) : juce::Rectangle<int>();
-        detailArea = block->type == BlockType::eq ? juce::Rectangle<int>() : content.withTrimmedRight (block->type == BlockType::ir ? 6 : 0);
+        curveArea = block->type == BlockType::eq ? content : isCabinet (block->type) ? content.removeFromRight (content.getWidth() * 3 / 5) : juce::Rectangle<int>();
+        detailArea = block->type == BlockType::eq ? juce::Rectangle<int>() : content.withTrimmedRight (isCabinet (block->type) ? 6 : 0);
         return;
     }
 
@@ -429,7 +468,7 @@ void BlockCard::resized()
         knobHeight = juce::jlimit (juce::jlimit (0, smallestKnobRow, room / s.rows), knobRow, (room - need) / s.rows);
     }
     auto content = r.removeFromTop (juce::jlimit (0, need, r.getHeight() - s.toggles - (s.rows > 0 ? 8 + s.rows * knobHeight : 0)));
-    if (block->type == BlockType::ir)
+    if (isCabinet (block->type))
     {
         curveArea = content.removeFromBottom (juce::jmax (0, content.getHeight() - 38));
         content.removeFromBottom (6);
@@ -579,6 +618,21 @@ static juce::File importCopy (const juce::URL& url)
     return copy.getParentDirectory().createDirectory() && copy.replaceWithData (data.getData(), data.getSize()) ? copy : juce::File();
 }
 #endif
+
+void BlockCard::chooseModel (int index)
+{
+    block->param ("model")->set ((float) index);
+    sync();
+}
+
+void BlockCard::showModels()
+{
+    juce::PopupMenu m;
+    const auto& p = *block->param ("model");
+    for (int i = 0; i < p.choices.size(); ++i)
+        m.addItem (p.choices[i], true, i == juce::roundToInt (p.get()), [s = juce::Component::SafePointer<BlockCard> (this), i] { if (s != nullptr) s->chooseModel (i); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (main).withDeletionCheck (*this));
+}
 
 void BlockCard::chooseFile()
 {

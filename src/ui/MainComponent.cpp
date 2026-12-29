@@ -632,6 +632,14 @@ void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
                     target = c;
         if (target != nullptr && target->block->type == type)
             session.loadFile (target->block->uid, f);
+        else if (target != nullptr && (type == BlockType::nam ? target->block->type == BlockType::amp : target->block->type == BlockType::cabinet))
+        {
+            // On the built-in one: the file takes its place
+            const auto at = session.indexOf (target->block->uid);
+            const auto where = target->block->lane;
+            session.remove (target->block->uid);
+            session.addFile (f, at, where);
+        }
         else if (session.addFile (f, index, lane) != 0)
             ++index;
     }
@@ -654,6 +662,19 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 void MainComponent::showAddMenu (Lane lane)
 {
     juce::PopupMenu m;
+    const auto models = [&] (const juce::String& name, BlockType type, const juce::StringArray& entries)
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < entries.size(); ++i)
+            sub.addItem (entries[i], [this, type, lane, i]
+            {
+                const auto uid = session.add (type, session.usualPlace (type, lane), lane);
+                session.find (uid)->param ("model")->set ((float) i);
+            });
+        m.addSubMenu (name, sub);
+    };
+    models (tr (u8"기본 앰프", u8"Built-in amp"), BlockType::amp, AmpBlock().param ("model")->choices);
+    models (tr (u8"기본 캐비닛", u8"Built-in cabinet"), BlockType::cabinet, CabinetBlock().param ("model")->choices);
     m.addItem (tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), [this, lane] { session.add (BlockType::nam, -1, lane); });
     m.addItem (tr (u8"캐비닛 IR", u8"Cabinet IR"), [this, lane] { session.add (BlockType::ir, -1, lane); });
     m.addItem (tr (u8"노이즈 게이트", u8"Noise gate"), [this, lane] { session.add (BlockType::gate, 0, lane); });
