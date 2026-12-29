@@ -29,8 +29,14 @@ juce::String AudioPanel::advice (const juce::String& type, int numBufferSizes, b
     else if (asioInstalled)
         return tr (u8"연주할 때 지연이 느껴지면 맨 위의 ‘Audio device type’을 ASIO로 바꾸세요. 보통 지연이 가장 짧습니다.",
                    u8"If you notice a delay while playing, change ‘Audio device type’ at the top to ASIO. It usually has the lowest latency.");
+   #if JUCE_ANDROID
+    // The sizes there are multiples of the device's own burst (often 96 to 960), so there are no fixed numbers to recommend.
+    return tr (u8"‘Audio buffer size’가 작을수록 지연이 짧습니다. 목록의 작은 값부터 써 보고, 소리가 끊기면 한 단계씩 높이세요.",
+               u8"The smaller the ‘Audio buffer size’, the lower the latency. Try the small sizes in the list first; if the sound drops out, go up one step at a time.");
+   #else
     return tr (u8"‘Audio buffer size’가 작을수록 지연이 짧습니다. 64~128을 권하며, 소리가 끊기면 높이세요.",
                u8"The smaller the ‘Audio buffer size’, the lower the latency. 64 to 128 is recommended; if the sound drops out, raise it.");
+   #endif
 }
 
 void AudioPanel::changeListenerCallback (juce::ChangeBroadcaster*)
