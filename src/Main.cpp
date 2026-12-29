@@ -122,12 +122,18 @@ private:
             const auto audioError = devices.initialise (2, 2, audioState.get(), true);
             devices.addAudioCallback (&engine);
            #if JUCE_ANDROID
+            if (audioState == nullptr)
+                shortenBuffer();
             // Without the microphone no device opens: ask, then open it again.
             if (! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
                 juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this] (bool granted)
                 {
-                    if (granted)
-                        devices.initialise (2, 2, juce::parseXML (folders.audio()).get(), true);
+                    if (! granted)
+                        return;
+                    const auto state = juce::parseXML (folders.audio());
+                    devices.initialise (2, 2, state.get(), true);
+                    if (state == nullptr)
+                        shortenBuffer();
                 });
            #endif
 
@@ -172,6 +178,25 @@ private:
             main.reset();
             juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         }
+
+       #if JUCE_ANDROID
+        // JUCE opens Android devices with 40 or 100 ms, too long to play through. Until the player chooses, use the
+        // smallest size of at least 256 samples and two of the device's bursts (the sizes offered are multiples of
+        // one burst, and a stream that holds a single burst drops out all the time).
+        // shortcut: 256 is a starting guess, not measured on a phone; tune it once real devices have been heard.
+        void shortenBuffer()
+        {
+            if (auto* device = devices.getCurrentAudioDevice())
+                for (const auto sizes = device->getAvailableBufferSizes(); const auto size : sizes)
+                    if (size >= juce::jmax (256, 2 * sizes.getFirst()))
+                    {
+                        auto setup = devices.getAudioDeviceSetup();
+                        setup.bufferSize = size;
+                        devices.setAudioDeviceSetup (setup, true);
+                        break;
+                    }
+        }
+       #endif
 
         void save()
         {
