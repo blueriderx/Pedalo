@@ -18,6 +18,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 option(PEDALO_BUILD_TESTS "Build the test runner and its fixture plug-in" ON)
 
+if(ANDROID)
+  # JUCE logs assertions there even in release builds, with each source file's full path: keep this machine's folders out of the app.
+  add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+endif()
+
 # ---- Dependencies (pinned). A checkout in external/ is used when present. ----
 include(FetchContent)
 if(EXISTS "${CMAKE_SOURCE_DIR}/external/JUCE/CMakeLists.txt")
@@ -55,6 +60,8 @@ else()
   set(NAM_ARCH_OPTIONS -w)
   if(APPLE)
     list(APPEND NAM_ARCH_OPTIONS -Xarch_x86_64 -march=haswell) # the Intel half only; ARM always has NEON
+  elseif(ANDROID)
+    list(APPEND NAM_ARCH_OPTIONS -fsigned-char) # WDL (in AudioDSPTools) refuses to build where char is unsigned, as on ARM Linux
   endif()
   # NAM checks its input with isfinite(), so infinities and NaNs have to keep working.
   target_compile_options(nam_core PRIVATE ${NAM_ARCH_OPTIONS} $<$<CONFIG:Release>:-O3 -ffast-math -fno-finite-math-only>)
@@ -112,6 +119,10 @@ juce_add_gui_app(Pedalo PRODUCT_NAME "Pedalo" COMPANY_NAME "Pedalo" VERSION ${PR
   ICON_BIG "${CMAKE_SOURCE_DIR}/assets/icon.png" ICON_SMALL "${CMAKE_SOURCE_DIR}/assets/icon-small.png")
 target_sources(Pedalo PRIVATE src/Main.cpp)
 target_link_libraries(Pedalo PRIVATE pedalo_core)
+if(ANDROID)
+  # JUCE's CMake makes only the native library on Android; android/ packages it under the name JUCE's Java code loads.
+  set_target_properties(Pedalo PROPERTIES OUTPUT_NAME juce_jni)
+endif()
 
 # ---- Installer: cmake --build build --config Release --target installer ----
 if(APPLE)

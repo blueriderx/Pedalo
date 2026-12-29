@@ -90,7 +90,7 @@ bool PluginReaper::isPluginOnStack()
         if (juce::String (path).endsWithIgnoreCase (".vst3"))
             return true;
     }
-   #else
+   #elif ! JUCE_ANDROID // no plug-ins there, and backtrace() needs Android 13
     const auto n = backtrace (frames, 256);
     for (int i = 0; i < n; ++i)
         if (Dl_info info {}; dladdr (frames[i], &info) != 0 && info.dli_fname != nullptr)

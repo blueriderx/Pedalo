@@ -25,6 +25,8 @@ inline juce::Colour colourFor (BlockType t)
 // Ships with the system, and covers both Latin and Hangul.
 #if JUCE_MAC
 inline const juce::String fontName { "Apple SD Gothic Neo" };
+#elif JUCE_ANDROID
+inline const juce::String fontName { juce::Font::getDefaultSansSerifFontName() }; // the system sans-serif, with Noto CJK for Hangul
 #else
 inline const juce::String fontName { "Malgun Gothic" };
 #endif
@@ -55,7 +57,14 @@ public:
         setColour (juce::Slider::textBoxTextColourId, text);
         setColour (juce::TextButton::buttonOnColourId, accent);
         setColour (juce::TextButton::textColourOnId, background);
+       #if JUCE_ANDROID
+        // JUCE 9.0.7 copies the whole 32 MB CJK font for each Hangul fallback there, until the app runs out of memory: use that font for all text.
+        // shortcut: fixed system path and no bold; drop when JUCE's cloneWithVariableSettings (juce_Fonts_android.cpp) stops copying.
+        if (juce::MemoryBlock data; juce::File ("/system/fonts/NotoSansCJK-Regular.ttc").loadFileAsData (data))
+            setDefaultSansSerifTypeface (juce::Typeface::createSystemTypefaceFor (data.getData(), data.getSize()));
+       #else
         setDefaultSansSerifTypefaceName (fontName);
+       #endif
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return font (juce::jmin (15.0f, (float) h * 0.55f)); }

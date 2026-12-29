@@ -1,0 +1,53 @@
+apply plugin: 'com.android.application'
+
+// One version for every platform: the one in the root CMakeLists.txt
+def version = (file('../../CMakeLists.txt').text =~ /project\(Pedalo VERSION (\d+)\.(\d+)\.(\d+)/)[0]
+def modules = '../../external/JUCE/modules'
+
+android {
+    namespace = 'io.github.blueriderx.pedalo'
+    compileSdk = 36
+    ndkVersion = '28.2.13676358'
+
+    defaultConfig {
+        applicationId = 'io.github.blueriderx.pedalo'
+        minSdk = 24 // the oldest JUCE 9.0.7 supports
+        targetSdk = 36
+        versionName = "${version[1]}.${version[2]}.${version[3]}"
+        versionCode = version[1].toInteger() * 10000 + version[2].toInteger() * 100 + version[3].toInteger()
+        // shortcut: arm64 phones only, no x86_64 (Intel Chromebooks, x86 emulators); add it here when someone needs it.
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                arguments '-DPEDALO_BUILD_TESTS=OFF', '-DANDROID_STL=c++_static', '-DANDROID_WEAK_API_DEFS=ON'
+            }
+        }
+    }
+
+    // The app is built by the same CMakeLists.txt as on the other platforms.
+    externalNativeBuild {
+        cmake {
+            path = file('../../CMakeLists.txt')
+            version = '4.5.1' // the root CMakeLists needs 3.24, newer than the SDK's 3.22.1: found on PATH or through cmake.dir
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.debug
+            // Release, not the RelWithDebInfo Gradle would pick: an unoptimised NAM can't keep up.
+            externalNativeBuild { cmake { arguments '-DCMAKE_BUILD_TYPE=Release' } }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // What Projucer adds without push notifications, content sharing or virtual MIDI
+    sourceSets {
+        main.java.srcDirs += ["${modules}/juce_core/native/javacore/init",
+                              "${modules}/juce_core/native/javacore/app"]
+    }
+}

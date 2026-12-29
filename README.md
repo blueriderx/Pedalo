@@ -10,6 +10,8 @@
 
 Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
 
+iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. 같은 릴리스에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 노이즈 게이트, EQ, A/B 두 갈래만 됩니다.
+
 ### 기능
 
 - **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
@@ -97,6 +99,27 @@ cmake --build build --config Release --target installer
 
 결과물은 `build/Pedalo_artefacts/Release/Pedalo.app`과 `build/installer/Pedalo-<버전>.dmg`입니다. 기본 서명은 임시(ad-hoc) 서명이라, 다른 맥에서는 실행이 막힐 수 있습니다. 배포하려면 `-DPEDALO_SIGN_IDENTITY="Developer ID Application: ..."`로 구성한 뒤 DMG를 `xcrun notarytool`로 공증하세요.
 
+#### iOS (미리보기)
+
+Xcode가 필요합니다. 시뮬레이터용은 `iphoneos`를 `iphonesimulator`로 바꿉니다. 서명 없이 빌드하므로 기기에 넣으려면 Xcode에서 서명하거나 `Payload/Pedalo.app`으로 묶은 IPA를 직접 서명해야 합니다.
+
+```sh
+cmake -S . -B build/ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DPEDALO_BUILD_TESTS=OFF -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+cmake --build build/ios --config Release --target Pedalo -- -sdk iphoneos
+```
+
+#### Android (미리보기)
+
+Android SDK(플랫폼 36, NDK 28.2.13676358), JDK 17, CMake 3.24 이상이 필요합니다. `android/`의 Gradle 프로젝트가 루트 `CMakeLists.txt`를 그대로 씁니다. SDK에 든 CMake는 오래됐으므로 `android/local.properties`의 `cmake.dir`로 새 CMake를 가리키고, `android/app/build.gradle`의 CMake `version`을 그 버전에 맞춥니다.
+
+```sh
+cd android
+printf 'sdk.dir=%s\ncmake.dir=/opt/homebrew\n' "$HOME/Library/Android/sdk" > local.properties
+./gradlew assembleRelease
+```
+
+결과물은 `android/app/build/outputs/apk/release/app-release.apk`이고 디버그 키로 서명됩니다.
+
 ### 테스트
 
 ```powershell
@@ -149,6 +172,8 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 ### Download
 
 Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
+
+iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The same release has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the noise gate, the EQ and lanes A and B.
 
 ### Features
 
@@ -231,6 +256,27 @@ cmake --build build --config Release --target installer
 ```
 
 The results are `build/Pedalo_artefacts/Release/Pedalo.app` and `build/installer/Pedalo-<version>.dmg`. The default signature is ad hoc, so other Macs may refuse to run the app. To distribute it, configure with `-DPEDALO_SIGN_IDENTITY="Developer ID Application: ..."` and notarise the DMG with `xcrun notarytool`.
+
+#### iOS (preview)
+
+You need Xcode. For the simulator, replace `iphoneos` with `iphonesimulator`. The build is not signed: to put it on a device, sign it in Xcode, or sign an IPA made of `Payload/Pedalo.app` yourself.
+
+```sh
+cmake -S . -B build/ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DPEDALO_BUILD_TESTS=OFF -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+cmake --build build/ios --config Release --target Pedalo -- -sdk iphoneos
+```
+
+#### Android (preview)
+
+You need the Android SDK (platform 36, NDK 28.2.13676358), JDK 17 and CMake 3.24 or later. The Gradle project in `android/` uses the root `CMakeLists.txt` as it is. The CMake in the SDK is too old, so point `cmake.dir` in `android/local.properties` at a newer one and set the CMake `version` in `android/app/build.gradle` to match it.
+
+```sh
+cd android
+printf 'sdk.dir=%s\ncmake.dir=/opt/homebrew\n' "$HOME/Library/Android/sdk" > local.properties
+./gradlew assembleRelease
+```
+
+The result is `android/app/build/outputs/apk/release/app-release.apk`, signed with the debug key.
 
 ### Tests
 

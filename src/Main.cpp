@@ -49,7 +49,7 @@ public:
 
     void suspended() override
     {
-        // iOS ends background apps without asking: this is the last chance to save.
+        // Phones end background apps without asking: this is the last chance to save.
         if (rig != nullptr)
             rig->save();
     }
@@ -60,6 +60,8 @@ public:
             rig->saved = false; // so that what changes from now on is saved at the next suspend
     }
 
+    bool backButtonPressed() override { return rig != nullptr && rig->main->closeSheet(); } // Android
+
 private:
     struct Window : juce::DocumentWindow
     {
@@ -67,7 +69,7 @@ private:
         {
             setUsingNativeTitleBar (true);
             setContentNonOwned (&content, true);
-           #if JUCE_IOS
+           #if JUCE_IOS || JUCE_ANDROID
             setFullScreen (true);
            #else
             setResizable (true, true);
@@ -119,6 +121,15 @@ private:
             engine.inputChannel = firstRun ? 0 : juce::jmax (0, settings->getIntAttribute ("inputChannel"));
             const auto audioError = devices.initialise (2, 2, audioState.get(), true);
             devices.addAudioCallback (&engine);
+           #if JUCE_ANDROID
+            // Without the microphone no device opens: ask, then open it again.
+            if (! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
+                juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this] (bool granted)
+                {
+                    if (granted)
+                        devices.initialise (2, 2, juce::parseXML (folders.audio()).get(), true);
+                });
+           #endif
 
             // If the marker is still there, the last start died while restoring: don't walk into it again.
             const auto crashed = folders.loadingMarker().existsAsFile();

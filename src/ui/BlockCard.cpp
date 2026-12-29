@@ -434,7 +434,7 @@ void BlockCard::showMenu()
             if (block->lane != lane)
                 m.addItem (label, [this, uid, lane] { session.move (uid, std::numeric_limits<int>::max(), lane); });
     m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
-   #if ! JUCE_IOS // revealToUser() does nothing there
+   #if ! (JUCE_IOS || JUCE_ANDROID) // revealToUser() does nothing there
     if (block->file.exists())
         m.addItem (tr (u8"파일 위치 열기", u8"Show file in folder"), [f = block->file] { f.revealToUser(); });
    #endif
@@ -442,6 +442,21 @@ void BlockCard::showMenu()
     m.addItem (tr (u8"삭제", u8"Remove"), [this, uid] { session.remove (uid); });
     m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
+
+#if JUCE_ANDROID
+// Android picks documents as content:// URLs, which juce::File can't open and the session can't store.
+// shortcut: keeps a copy in the app (a changed original is not seen, files with the same name replace each other); store document URLs if that matters.
+static juce::File importCopy (const juce::URL& url)
+{
+    const auto document = juce::AndroidDocument::fromDocument (url);
+    juce::MemoryBlock data;
+    if (const auto in = document.createInputStream(); in == nullptr || in->readIntoMemoryBlock (data) <= 0)
+        return {};
+    const auto copy = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Imported")
+                          .getChildFile (juce::File::createLegalFileName (document.getInfo().getName()));
+    return copy.getParentDirectory().createDirectory() && copy.replaceWithData (data.getData(), data.getSize()) ? copy : juce::File();
+}
+#endif
 
 void BlockCard::chooseFile()
 {
@@ -452,7 +467,12 @@ void BlockCard::chooseFile()
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [s = juce::Component::SafePointer<BlockCard> (this), uid = block->uid] (const juce::FileChooser& fc)
                           {
-                              if (s != nullptr && fc.getResult() != juce::File())
-                                  s->session.loadFile (uid, fc.getResult());
+                             #if JUCE_ANDROID
+                              const auto file = fc.getURLResult().isEmpty() ? juce::File() : importCopy (fc.getURLResult());
+                             #else
+                              const auto file = fc.getResult();
+                             #endif
+                              if (s != nullptr && file != juce::File())
+                                  s->session.loadFile (uid, file);
                           });
 }

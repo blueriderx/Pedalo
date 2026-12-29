@@ -57,6 +57,7 @@ public:
     void showAudioSettings();
     void showMidiSettings();
     void showAbout();
+    bool closeSheet(); // the one in front, if any (phones)
     void retranslate();
     std::function<void()> onLanguageChanged; // after everything has been translated
     void stepPreset (int direction);
@@ -130,7 +131,7 @@ private:
     juce::Array<juce::File> presetFiles;
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
-    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on iOS
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on phones
     juce::BorderSize<int> insets; // what the notch and the home indicator cover
     juce::TooltipWindow tooltips { this };
 

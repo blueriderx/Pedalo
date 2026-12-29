@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- enableOnBackInvokedCallback off: JUCE gets Back only as a key press, which predictive back (API 36) no longer sends -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <application android:label="@string/app_name" android:name="com.rmsl.juce.JuceApp" android:icon="@drawable/icon" android:hardwareAccelerated="false"
+               android:enableOnBackInvokedCallback="false">
+    <activity android:name="android.app.Activity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode"
+              android:launchMode="singleTask" android:hardwareAccelerated="true" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

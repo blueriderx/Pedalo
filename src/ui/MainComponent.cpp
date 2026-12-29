@@ -117,8 +117,8 @@ struct MainComponent::EditorWindow : juce::DocumentWindow
     const std::shared_ptr<PluginBlock> block; // the editor must not outlive its plug-in
 };
 
-#if JUCE_IOS
-/** A settings panel over the main screen: iOS windows have no title bar to close them with. */
+#if JUCE_IOS || JUCE_ANDROID
+/** A settings panel over the main screen: phone windows have no title bar to close them with. */
 struct MainComponent::Sheet : juce::Component
 {
     Sheet (juce::Component* c, const juce::String& title) : content (c)
@@ -330,7 +330,7 @@ void MainComponent::closeEditors()
 
 juce::BorderSize<int> MainComponent::safeInsets()
 {
-   #if JUCE_IOS
+   #if JUCE_IOS || JUCE_ANDROID
     if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         return d->safeAreaInsets;
    #endif
@@ -632,7 +632,7 @@ void MainComponent::showAddMenu (Lane lane)
     m.addItem (u8"EQ", [this, lane] { session.add (BlockType::eq, -1, lane); });
     if (lane == Lane::main)
         m.addItem (tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), session.mixer() == nullptr, false, [this] { session.split(); });
-   #if ! JUCE_IOS // no plug-ins there
+   #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
     m.addSeparator();
 
     std::map<juce::String, juce::PopupMenu> vendors;
@@ -684,10 +684,23 @@ void MainComponent::showAudioSettings()
     audioWindow = present (new AudioPanel (devices), audioTitle());
 }
 
-/** Takes ownership of content and shows it in a window, or over this screen on iOS. */
+bool MainComponent::closeSheet()
+{
+   #if JUCE_IOS || JUCE_ANDROID
+    for (int i = getNumChildComponents(); --i >= 0;)
+        if (auto* sheet = dynamic_cast<Sheet*> (getChildComponent (i)))
+        {
+            delete sheet;
+            return true;
+        }
+   #endif
+    return false;
+}
+
+/** Takes ownership of content and shows it in a window, or over this screen on phones. */
 juce::Component* MainComponent::present (juce::Component* content, const juce::String& title)
 {
-   #if JUCE_IOS
+   #if JUCE_IOS || JUCE_ANDROID
     auto* sheet = new Sheet (content, title);
     addAndMakeVisible (sheet);
     sheet->setBounds (insets.subtractedFrom (getLocalBounds()));
@@ -751,7 +764,7 @@ void MainComponent::retranslate()
         midiWindow.deleteAndZero();
         showMidiSettings();
     }
-   #if JUCE_IOS
+   #if JUCE_IOS || JUCE_ANDROID
     if (aboutWindow != nullptr)
         aboutWindow->toFront (false); // the language was changed there: the sheets made again must not cover it
    #endif
@@ -920,7 +933,7 @@ void MainComponent::timerCallback()
 {
     if (! closingEditors.empty() && ! PluginReaper::isPluginOnStack())
         std::exchange (closingEditors, {}).clear();
-   #if JUCE_IOS
+   #if JUCE_IOS || JUCE_ANDROID
     if (safeInsets() != insets) // there is no callback when only the safe area changes
     {
         resized();
