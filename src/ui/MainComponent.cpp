@@ -117,6 +117,42 @@ struct MainComponent::EditorWindow : juce::DocumentWindow
     const std::shared_ptr<PluginBlock> block; // the editor must not outlive its plug-in
 };
 
+#if JUCE_IOS
+/** A settings panel over the main screen: iOS windows have no title bar to close them with. */
+struct MainComponent::Sheet : juce::Component
+{
+    Sheet (juce::Component* c, const juce::String& title) : content (c)
+    {
+        setName (title);
+        close.onClick = [this] { juce::MessageManager::callAsync ([s = SafePointer<Sheet> (this)] { delete s.getComponent(); }); };
+        addAndMakeVisible (close);
+        addAndMakeVisible (*content);
+    }
+    void setName (const juce::String& n) override // retranslate() renames the sheet when the language changes
+    {
+        Component::setName (n);
+        close.setButtonText (tr (u8"닫기", u8"Close"));
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (panel);
+        g.setColour (text);
+        g.setFont (font (17, true));
+        g.drawText (getName(), getLocalBounds().removeFromTop (52).reduced (16, 0), juce::Justification::centredLeft);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        close.setBounds (r.removeFromTop (52).removeFromRight (96).reduced (8, 4));
+        content->setBounds (r);
+    }
+
+    std::unique_ptr<juce::Component> content;
+    juce::TextButton close;
+};
+#endif
+
 //==============================================================================
 static juce::String audioTitle() { return tr (u8"오디오 설정", u8"Audio settings"); }
 static juce::String aboutTitle() { return tr (u8"Pedalo 정보", u8"About Pedalo"); }
@@ -292,24 +328,82 @@ void MainComponent::closeEditors()
             e.release(); // the process is about to end anyway
 }
 
+juce::BorderSize<int> MainComponent::safeInsets()
+{
+   #if JUCE_IOS
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        return d->safeAreaInsets;
+   #endif
+    return {};
+}
+
+// On a phone held upright the bars get taller, so that everything fits and fingers can hit it.
+static int topHeight (bool narrow) { return narrow ? 148 : 56; }
+static int bottomHeight (bool narrow) { return narrow ? 44 : 28; }
+
 void MainComponent::paint (juce::Graphics& g)
 {
+    const auto narrow = isNarrow();
+    auto r = insets.subtractedFrom (getLocalBounds());
     g.fillAll (background);
     g.setColour (panel);
-    g.fillRect (getLocalBounds().removeFromTop (56));
-    g.fillRect (getLocalBounds().removeFromBottom (28));
+    g.fillRect (getLocalBounds().withBottom (r.getY() + topHeight (narrow)));
+    g.fillRect (getLocalBounds().withTop (r.getBottom() - bottomHeight (narrow)));
     g.setColour (text);
     g.setFont (font (20, true));
-    g.drawText ("Pedalo", 18, 0, 110, 56, juce::Justification::centredLeft);
+    g.drawText ("Pedalo", r.getX() + 18, r.getY(), 110, narrow ? 48 : 56, juce::Justification::centredLeft);
     g.setFont (font (13));
     const auto showingMessage = juce::Time::getMillisecondCounter() < messageUntil;
     g.setColour (showingMessage ? accent : dim);
-    g.drawFittedText (showingMessage ? message : status, getLocalBounds().removeFromBottom (28).reduced (16, 0).withTrimmedRight (64), juce::Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedRight (narrow ? 80 : 64), juce::Justification::centredLeft, 1, 0.75f);
 }
 
 void MainComponent::resized()
 {
-    auto r = getLocalBounds();
+    insets = safeInsets();
+    auto r = insets.subtractedFrom (getLocalBounds());
+    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent() })
+        if (w != nullptr && w->getParentComponent() == this)
+            w->setBounds (r);
+
+    if (isNarrow())
+    {
+        auto top = r.removeFromTop (topHeight (true)).reduced (12, 0);
+        auto row = top.removeFromTop (48).reduced (0, 4);
+        row.removeFromLeft (100); // the title
+        muteButton.setBounds (row.removeFromRight (84));
+        row.removeFromRight (8);
+        inputBox.setBounds (row);
+        row = top.removeFromTop (48).reduced (0, 4);
+        saveButton.setBounds (row.removeFromRight (72));
+        row.removeFromRight (6);
+        presetBox.setBounds (row);
+        row = top.removeFromTop (48).reduced (0, 4);
+        audioButton.setBounds (row.removeFromRight (112));
+        row.removeFromRight (6);
+        midiButton.setBounds (row.removeFromRight (60));
+        row.removeFromRight (6);
+        tunerButton.setBounds (row.removeFromRight (64));
+        row.removeFromRight (6);
+        addButton.setBounds (row);
+
+        aboutButton.setBounds (r.removeFromBottom (bottomHeight (true)).removeFromRight (88).reduced (8, 4));
+        auto controls = r.removeFromBottom (124).reduced (12, 8);
+        inputMeter.setBounds (controls.removeFromLeft (16));
+        controls.removeFromLeft (8);
+        inputKnob.setBounds (controls.removeFromLeft (92));
+        bpmKnob.setBounds (controls.removeFromLeft (92));
+        outputMeter.setBounds (controls.removeFromRight (16));
+        controls.removeFromRight (8);
+        outputKnob.setBounds (controls.removeFromRight (92));
+
+        r.reduce (12, 10);
+        viewport.setBounds (r);
+        tuner.setBounds (r);
+        layoutCards();
+        return;
+    }
+
     auto top = r.removeFromTop (56).reduced (14, 12);
     aboutButton.setBounds (r.removeFromBottom (28).removeFromRight (72).reduced (8, 3));
     top.removeFromLeft (112);
@@ -538,6 +632,7 @@ void MainComponent::showAddMenu (Lane lane)
     m.addItem (u8"EQ", [this, lane] { session.add (BlockType::eq, -1, lane); });
     if (lane == Lane::main)
         m.addItem (tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), session.mixer() == nullptr, false, [this] { session.split(); });
+   #if ! JUCE_IOS // no plug-ins there
     m.addSeparator();
 
     std::map<juce::String, juce::PopupMenu> vendors;
@@ -556,6 +651,7 @@ void MainComponent::showAddMenu (Lane lane)
     m.addSubMenu (pluginKind(), vst, effects > 0);
     m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
     m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
+   #endif
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lane == Lane::a ? addToA : lane == Lane::b ? addToB : addButton).withDeletionCheck (*this));
 }
 
@@ -585,13 +681,26 @@ void MainComponent::showAudioSettings()
         audioWindow->toFront (true);
         return;
     }
+    audioWindow = present (new AudioPanel (devices), audioTitle());
+}
+
+/** Takes ownership of content and shows it in a window, or over this screen on iOS. */
+juce::Component* MainComponent::present (juce::Component* content, const juce::String& title)
+{
+   #if JUCE_IOS
+    auto* sheet = new Sheet (content, title);
+    addAndMakeVisible (sheet);
+    sheet->setBounds (insets.subtractedFrom (getLocalBounds()));
+    return sheet;
+   #else
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new AudioPanel (devices));
-    o.dialogTitle = audioTitle();
+    o.content.setOwned (content);
+    o.dialogTitle = title;
     o.dialogBackgroundColour = panel;
     o.componentToCentreAround = this;
     o.resizable = true;
-    audioWindow = o.launchAsync();
+    return o.launchAsync();
+   #endif
 }
 
 void MainComponent::showMidiSettings()
@@ -601,13 +710,7 @@ void MainComponent::showMidiSettings()
         midiWindow->toFront (true);
         return;
     }
-    juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new MidiPanel (midi, session));
-    o.dialogTitle = tr (u8"MIDI 풋스위치", u8"MIDI footswitch");
-    o.dialogBackgroundColour = panel;
-    o.componentToCentreAround = this;
-    o.resizable = true;
-    midiWindow = o.launchAsync();
+    midiWindow = present (new MidiPanel (midi, session), tr (u8"MIDI 풋스위치", u8"MIDI footswitch"));
 }
 
 /** Puts every text in the language that is chosen now. */
@@ -648,6 +751,10 @@ void MainComponent::retranslate()
         midiWindow.deleteAndZero();
         showMidiSettings();
     }
+   #if JUCE_IOS
+    if (aboutWindow != nullptr)
+        aboutWindow->toFront (false); // the language was changed there: the sheets made again must not cover it
+   #endif
 }
 
 void MainComponent::showAbout()
@@ -657,7 +764,6 @@ void MainComponent::showAbout()
         aboutWindow->toFront (true);
         return;
     }
-    juce::DialogWindow::LaunchOptions o;
     auto panelToShow = std::make_unique<AboutPanel>();
     panelToShow->onLanguageChanged = [this]
     {
@@ -665,12 +771,7 @@ void MainComponent::showAbout()
         if (onLanguageChanged != nullptr)
             onLanguageChanged();
     };
-    o.content.setOwned (panelToShow.release());
-    o.dialogTitle = aboutTitle();
-    o.dialogBackgroundColour = panel;
-    o.componentToCentreAround = this;
-    o.resizable = true;
-    aboutWindow = o.launchAsync();
+    aboutWindow = present (panelToShow.release(), aboutTitle());
 }
 
 void MainComponent::stepPreset (int direction)
@@ -819,6 +920,13 @@ void MainComponent::timerCallback()
 {
     if (! closingEditors.empty() && ! PluginReaper::isPluginOnStack())
         std::exchange (closingEditors, {}).clear();
+   #if JUCE_IOS
+    if (safeInsets() != insets) // there is no callback when only the safe area changes
+    {
+        resized();
+        repaint();
+    }
+   #endif
 
     auto& e = session.engine;
     inputMeter.update (e.inputPeak.exchange (0));

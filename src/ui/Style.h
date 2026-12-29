@@ -122,6 +122,7 @@ public:
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 18);
         slider.setTitle (name);
         slider.onValueChange = [this] { if (onChange) onChange ((float) slider.getValue()); };
+        setViewportIgnoreDragFlag (true); // a finger turning the knob must not also scroll the chain
         addAndMakeVisible (slider);
     }
 

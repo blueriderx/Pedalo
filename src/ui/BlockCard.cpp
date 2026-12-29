@@ -368,14 +368,27 @@ void BlockCard::layoutMixer (juce::Rectangle<int> r)
 
 void BlockCard::mouseDown (const juce::MouseEvent& e)
 {
+    scrolling = false;
     if (e.mods.isPopupMenu())
         showMenu();
 }
 
+// Touch: a finger that moves at once scrolls the chain, one held for 350 ms first picks the card up,
+// and one held for 500 ms without moving opens the menu (there is no right click).
 void BlockCard::mouseDrag (const juce::MouseEvent& e)
 {
     if (block->type == BlockType::mix || ! e.mods.isLeftButtonDown() || (! dragging && e.getDistanceFromDragStart() < 6))
         return;
+    if (e.source.isTouch() && ! dragging)
+    {
+        // Decided before the viewport starts scrolling at 8 px
+        if (scrolling || e.getLengthOfMousePress() < 350)
+        {
+            scrolling = true;
+            return;
+        }
+        setViewportIgnoreDragFlag (true);
+    }
     dragging = true;
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     repaint();
@@ -384,6 +397,9 @@ void BlockCard::mouseDrag (const juce::MouseEvent& e)
 
 void BlockCard::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.source.isTouch() && ! e.source.hasMovedSignificantlySincePressed() && e.getLengthOfMousePress() >= 500) // mouseWasDraggedSinceMouseDown() is true for any press over 300 ms
+        showMenu();
+    setViewportIgnoreDragFlag (false);
     if (std::exchange (dragging, false))
     {
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -418,8 +434,10 @@ void BlockCard::showMenu()
             if (block->lane != lane)
                 m.addItem (label, [this, uid, lane] { session.move (uid, std::numeric_limits<int>::max(), lane); });
     m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
+   #if ! JUCE_IOS // revealToUser() does nothing there
     if (block->file.exists())
         m.addItem (tr (u8"파일 위치 열기", u8"Show file in folder"), [f = block->file] { f.revealToUser(); });
+   #endif
     m.addSeparator();
     m.addItem (tr (u8"삭제", u8"Remove"), [this, uid] { session.remove (uid); });
     m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));

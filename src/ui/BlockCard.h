@@ -48,5 +48,5 @@ private:
     juce::OwnedArray<juce::TextButton> toggles;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> curveArea, detailArea;
-    bool dragging = false, gateOpen = false;
+    bool dragging = false, scrolling = false, gateOpen = false; // scrolling: this touch was left to the viewport
 };

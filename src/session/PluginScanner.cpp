@@ -12,7 +12,10 @@
 static std::vector<std::unique_ptr<juce::AudioPluginFormat>> makeFormats()
 {
     std::vector<std::unique_ptr<juce::AudioPluginFormat>> formats;
+    // shortcut: no plug-ins on iOS (it has no VST3, and scanning needs a child process); host AUv3 in-process to add them.
+   #if ! JUCE_IOS
     formats.push_back (std::make_unique<juce::VST3PluginFormat>());
+   #endif
    #if JUCE_MAC && JUCE_PLUGINHOST_AU
     formats.push_back (std::make_unique<juce::AudioUnitPluginFormat>());
    #endif

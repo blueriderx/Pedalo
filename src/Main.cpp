@@ -47,6 +47,19 @@ public:
         quit();
     }
 
+    void suspended() override
+    {
+        // iOS ends background apps without asking: this is the last chance to save.
+        if (rig != nullptr)
+            rig->save();
+    }
+
+    void resumed() override
+    {
+        if (rig != nullptr)
+            rig->saved = false; // so that what changes from now on is saved at the next suspend
+    }
+
 private:
     struct Window : juce::DocumentWindow
     {
@@ -54,9 +67,13 @@ private:
         {
             setUsingNativeTitleBar (true);
             setContentNonOwned (&content, true);
+           #if JUCE_IOS
+            setFullScreen (true);
+           #else
             setResizable (true, true);
             setResizeLimits (820, 560, 4000, 2000);
             centreWithSize (getWidth(), getHeight());
+           #endif
             setVisible (true);
             content.grabKeyboardFocus();
         }
@@ -83,6 +100,12 @@ private:
         {
             juce::LookAndFeel::setDefaultLookAndFeel (&look);
             folders.presets().createDirectory();
+           #if JUCE_IOS
+            // The Files app hides an app's folder while it is empty, and that folder is how models and IRs get in.
+            if (const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory); docs.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+                for (auto name : { "NAM", "IR" })
+                    docs.getChildFile (name).createDirectory();
+           #endif
             if (const auto xml = juce::parseXML (folders.plugins()))
                 plugins.recreateFromXml (*xml);
 

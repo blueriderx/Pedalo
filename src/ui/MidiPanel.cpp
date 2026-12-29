@@ -31,7 +31,7 @@ struct MidiPanel::Row : juce::Component
         auto r = getLocalBounds().withTrimmedRight (136);
         g.setFont (font (15));
         g.setColour (listening ? accent : trigger ? text : dim);
-        g.drawFittedText (listening ? tr (u8"풋스위치를 밟으세요…", u8"Press the footswitch…") : trigger ? trigger.describe() : tr (u8"없음", u8"None"), r.removeFromRight (170), juce::Justification::centredLeft, 1);
+        g.drawFittedText (listening ? tr (u8"풋스위치를 밟으세요…", u8"Press the footswitch…") : trigger ? trigger.describe() : tr (u8"없음", u8"None"), r.removeFromRight (juce::jmin (170, r.getWidth() / 2)), juce::Justification::centredLeft, 1);
         g.setColour (text);
         g.drawFittedText (name, r, juce::Justification::centredLeft, 1);
     }

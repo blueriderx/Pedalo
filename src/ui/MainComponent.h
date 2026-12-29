@@ -87,6 +87,7 @@ private:
     };
     struct Spot { int index; Lane lane; };
     struct EditorWindow;
+    struct Sheet;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -103,6 +104,9 @@ private:
     void selectPreset (const juce::File&);
     void refreshInputChannels();
     void updateStatus();
+    juce::Component* present (juce::Component* content, const juce::String& title);
+    static juce::BorderSize<int> safeInsets();
+    bool isNarrow() const { return insets.subtractedFrom (getLocalBounds()).getWidth() < 700; }
 
     Session& session;
     juce::AudioDeviceManager& devices;
@@ -126,7 +130,8 @@ private:
     juce::Array<juce::File> presetFiles;
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
-    juce::Component::SafePointer<juce::DialogWindow> audioWindow, midiWindow, aboutWindow;
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on iOS
+    juce::BorderSize<int> insets; // what the notch and the home indicator cover
     juce::TooltipWindow tooltips { this };
 
     std::vector<float> tunerWindow;

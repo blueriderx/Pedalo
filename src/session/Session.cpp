@@ -515,6 +515,11 @@ bool Session::fromTree (const juce::ValueTree& tree)
             if (const auto path = t["file"].toString(); juce::File::isAbsolutePath (path))
             {
                 b->file = juce::File (path);
+               #if JUCE_IOS
+                // The app's container moves with every update: find files from Documents in today's one.
+                if (const auto i = path.indexOf ("/Documents/"); ! b->file.exists() && i >= 0)
+                    b->file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (path.substring (i + 11));
+               #endif
                 b->loading = true;
                 files.push_back (b->uid);
             }

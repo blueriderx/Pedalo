@@ -105,6 +105,10 @@ juce_add_gui_app(Pedalo PRODUCT_NAME "Pedalo" COMPANY_NAME "Pedalo" VERSION ${PR
   BUNDLE_ID io.github.blueriderx.pedalo
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "Pedalo plays your guitar through the audio input. Nothing is recorded."
+  # iOS only: the Documents folder shows up in the Files app, where NAM models and IRs are put
+  FILE_SHARING_ENABLED TRUE DOCUMENT_BROWSER_ENABLED TRUE
+  # iOS only: the phone layout is made for portrait; iPads keep every orientation
+  IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait
   ICON_BIG "${CMAKE_SOURCE_DIR}/assets/icon.png" ICON_SMALL "${CMAKE_SOURCE_DIR}/assets/icon-small.png")
 target_sources(Pedalo PRIVATE src/Main.cpp)
 target_link_libraries(Pedalo PRIVATE pedalo_core)
