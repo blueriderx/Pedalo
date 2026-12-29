@@ -18,6 +18,21 @@ inline juce::Colour colourFor (BlockType t)
         case BlockType::ir:     return juce::Colour (0xff56c2ae);
         case BlockType::plugin: return juce::Colour (0xff79a8ff);
         case BlockType::mix:    return juce::Colour (0xffe58fb1);
+        // dynamics and filter: olive
+        case BlockType::compressor: return juce::Colour (0xffa9c77a);
+        case BlockType::wah:        return juce::Colour (0xffcfc667);
+        // drives: warm
+        case BlockType::overdrive:  return juce::Colour (0xffe98d55);
+        case BlockType::distortion: return juce::Colour (0xffe8705c);
+        case BlockType::fuzz:       return juce::Colour (0xffdc6672);
+        case BlockType::sustainer:  return juce::Colour (0xffd4866c);
+        // modulation: indigo
+        case BlockType::chorus:     return juce::Colour (0xff8e9cf0);
+        case BlockType::phaser:     return juce::Colour (0xffa990ee);
+        case BlockType::tremolo:    return juce::Colour (0xff7d8ddc);
+        // time: sky
+        case BlockType::delay:      return juce::Colour (0xff62c6dc);
+        case BlockType::reverb:     return juce::Colour (0xff8ac4e6);
     }
     return accent;
 }
@@ -138,6 +153,19 @@ public:
     Knob (BlockParam& p, juce::Colour c) : Knob (p.name, p.min, p.max, p.defaultValue, p.get(), p.unit, c, p.skewMidPoint)
     {
         onChange = [&p] (float v) { p.set (v); };
+        if (p.choices.size() > 1) // clicks from one name to the next
+        {
+            slider.setRange (0, p.choices.size() - 1, 1);
+            slider.setTextValueSuffix ({});
+            slider.textFromValueFunction = [names = p.choices] (double v) { return names[juce::roundToInt (v)]; };
+            slider.valueFromTextFunction = [this, names = p.choices] (const juce::String& t)
+            {
+                const auto i = names.indexOf (t.trim(), true);
+                return i >= 0 ? (double) i : slider.getValue();
+            };
+            slider.setValue (p.get(), juce::dontSendNotification);
+            slider.updateText();
+        }
     }
 
     Knob (const juce::String& name, float lo, float hi, float def, float value, const juce::String& unit, juce::Colour c, float mid = 0)

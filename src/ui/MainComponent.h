@@ -82,9 +82,13 @@ private:
         juce::Rectangle<int> dropMark;
 
         // Where the path splits in two; nothing to draw if laneLeft is 0
-        int splitX = 0, laneLeft = 0, laneRight = 0, laneHeight = 0;
+        int splitX = 0, laneLeft = 0, laneRight = 0;
+        // Rows are as high as what is in them; markHeight is that of the shared path
+        int rowB = 0, markHeight = 0;
+        std::array<int, 2> laneHeights {};
         std::array<bool, 2> laneEmpty {};
-        int laneTop (Lane l) const { return l == Lane::b ? getHeight() - laneHeight : 0; }
+        int laneTop (Lane l) const { return l == Lane::b ? rowB : 0; }
+        int laneHeight (Lane l) const { return laneHeights[l == Lane::b ? 1 : 0]; }
     };
     struct Spot { int index; Lane lane; };
     struct EditorWindow;

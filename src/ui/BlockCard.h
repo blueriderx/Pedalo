@@ -17,6 +17,7 @@ public:
 
     juce::String details() const; // the lines under the title
     static int widthFor (const Block&);
+    static int heightFor (const Block&); // what its contents need; cards are never stretched beyond it
     void sync();    // after the block's state changed without the block being replaced
     void refresh(); // called a few times a second, for live indicators
 
@@ -34,7 +35,7 @@ private:
     juce::String title() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
     void layoutMixer (juce::Rectangle<int>);
-    bool isCompact() const { return block->lane != Lane::main; } // half as high: there are two rows
+    bool isCompact() const { return block->lane != Lane::main; } // lower: there are two rows
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
     bool hasCurve() const { return block->type == BlockType::eq || block->type == BlockType::ir; }
 
@@ -47,6 +48,7 @@ private:
     juce::OwnedArray<style::Knob> knobs;
     juce::OwnedArray<juce::TextButton> toggles;
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::String shownLive; // details() as last drawn, for the blocks whose text changes while playing
     juce::Rectangle<int> curveArea, detailArea;
     bool dragging = false, scrolling = false, gateOpen = false; // scrolling: this touch was left to the viewport
 };

@@ -50,6 +50,8 @@ void Engine::prepareAll (Chain& chain)
     {
         if (auto* p = dynamic_cast<PluginBlock*> (b.get()); p != nullptr && p->getInstance() != nullptr)
             p->getInstance()->setPlayHead (this);
+        if (b->tempo != &bpm)
+            b->tempo = &bpm;
         if (! b->isPrepared() || ! (b->spec() == spec))
             b->prepareBlock (spec);
     }

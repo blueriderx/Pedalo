@@ -2,7 +2,8 @@
 #include "Language.h"
 #include "engine/PluginReaper.h"
 
-static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix" };
+static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix",
+                                       "compressor", "wah", "fuzz", "overdrive", "distortion", "sustainer", "phaser", "chorus", "tremolo", "delay", "reverb" };
 static constexpr int numTypes = (int) std::size (typeIds);
 static const char* const laneIds[] { "", "a", "b" };
 
@@ -53,6 +54,17 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::ir:     return std::make_shared<IrBlock>();
         case BlockType::mix:    return std::make_shared<MixBlock>();
         case BlockType::plugin: break;
+        case BlockType::compressor: return std::make_shared<CompressorBlock>();
+        case BlockType::wah:        return std::make_shared<WahBlock>();
+        case BlockType::fuzz:       return std::make_shared<FuzzBlock>();
+        case BlockType::overdrive:  return std::make_shared<OverdriveBlock>();
+        case BlockType::distortion: return std::make_shared<DistortionBlock>();
+        case BlockType::sustainer:  return std::make_shared<SustainerBlock>();
+        case BlockType::phaser:     return std::make_shared<PhaserBlock>();
+        case BlockType::chorus:     return std::make_shared<ChorusBlock>();
+        case BlockType::tremolo:    return std::make_shared<TremoloBlock>();
+        case BlockType::delay:      return std::make_shared<DelayBlock>();
+        case BlockType::reverb:     return std::make_shared<ReverbBlock>();
     }
     jassertfalse;
     return std::make_shared<EqBlock>();
@@ -194,6 +206,24 @@ void Session::unsplit (Lane keep)
     chain.erase (std::remove_if (chain.begin(), chain.end(), dropped), chain.end());
     tidy();
     changed (true);
+}
+
+int Session::usualPlace (BlockType type, Lane lane) const
+{
+    switch (type)
+    {
+        case BlockType::gate:
+            return 0;
+        case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion: case BlockType::sustainer:
+            // In front of the amp. From the shared path, that is in front of an amp in a lane as well.
+            for (auto amp : { BlockType::nam, BlockType::ir })
+                for (size_t i = 0; i < chain.size(); ++i)
+                    if (chain[i]->type == amp && (lane == Lane::main || chain[i]->lane == lane))
+                        return (int) i;
+            return -1;
+        default:
+            return -1;
+    }
 }
 
 //==============================================================================

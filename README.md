@@ -10,14 +10,14 @@
 
 Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
 
-iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. 같은 릴리스에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 노이즈 게이트, EQ, A/B 두 갈래만 됩니다.
+iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. 같은 릴리스에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 내장 블록, A/B 두 갈래만 됩니다.
 
 ### 기능
 
 - **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
-- **내장 블록**: 노이즈 게이트, EQ
+- **내장 블록**: 노이즈 게이트, EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
@@ -42,6 +42,26 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 | `Ctrl+S` | 프리셋 저장 |
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
+
+#### 내장 이펙터
+
+`+ 블록 추가`에서 고릅니다. 컴프레서, 와우, 드라이브는 앰프 앞에, 나머지는 체인 끝에 들어갑니다.
+
+| 블록 | 바탕이 된 회로·자료 | 만든 방법 |
+|---|---|---|
+| 808 Overdrive | Ibanez Tube Screamer TS808 | 클리핑단과 톤단을 부품값대로 계산 |
+| Op-Amp Distortion | ProCo RAT | 부품값대로 계산, LM308의 느린 응답 포함 |
+| Sustain Fuzz | Electro-Harmonix Big Muff Pi | 트랜지스터단은 단순화, 톤단은 부품값대로 계산 |
+| Round Fuzz | Dallas Arbiter Fuzz Face (실리콘) | 트랜지스터 2개를 함께 계산 |
+| OTA Compressor | MXR Dyna Comp | 동작 방식과 회복 시간만 회로를 따름 |
+| Inductor Wah | Dunlop Cry Baby | 공개된 J. O. Smith의 모델. `Auto`는 연주 세기를 따라 움직임 |
+| Four-Stage Phaser | MXR Phase 90 | 올패스 4단. `Feedback`을 끄면 초기형 |
+| BBD Chorus | Boss CE-2 | 필터는 부품값대로, 흔들림 폭은 직접 정함 |
+| Analog Delay | Boss DM-2 계열 | 반복할수록 어두워짐. 최대 1초, `Note`로 템포에 맞춤 |
+| Plate Reverb | Dattorro, *Effect Design Part 1* (1997) | 논문의 구조와 상수 |
+| Tremolo | 특정 제품 없음 | 음량 변조 |
+
+실제 페달을 측정해 비교한 것은 아닙니다. 드라이브 4종은 모노이고, 지연이 몇 samples 늘어납니다. 제품 이름은 각 소유자의 상표이며, 바탕이 된 회로를 알리려고 적었을 뿐 Pedalo와는 관계가 없습니다. 자료 출처는 `src/engine/Pedals.cpp`와 `src/engine/Modulation.cpp`에 있습니다. 이 블록이 든 프리셋을 이전 버전에서 열면 해당 블록은 빠집니다.
 
 #### A/B 두 갈래
 
@@ -177,14 +197,14 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
 
-iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The same release has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the noise gate, the EQ and lanes A and B.
+iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The same release has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the built-in blocks and lanes A and B.
 
 ### Features
 
 - **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
-- **Built-in blocks**: noise gate, EQ
+- **Built-in blocks**: noise gate, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
@@ -209,6 +229,26 @@ iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **preview
 | `Ctrl+S` | Save preset |
 
 Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
+
+#### Built-in effects
+
+Choose them under `+ Add block`. The compressor, the wah and the drives go in front of the amp, the others to the end of the chain.
+
+| Block | Circuit or source | How it is made |
+|---|---|---|
+| 808 Overdrive | Ibanez Tube Screamer TS808 | clipping and tone stages computed from the part values |
+| Op-Amp Distortion | ProCo RAT | computed from the part values, including the slow LM308 |
+| Sustain Fuzz | Electro-Harmonix Big Muff Pi | simplified transistor stages, tone stage from the part values |
+| Round Fuzz | Dallas Arbiter Fuzz Face (silicon) | both transistors solved together |
+| OTA Compressor | MXR Dyna Comp | follows the circuit in its principle and recovery time only |
+| Inductor Wah | Dunlop Cry Baby | J. O. Smith's published model; `Auto` follows how hard you play |
+| Four-Stage Phaser | MXR Phase 90 | four all-pass stages; `Feedback` off is the early version |
+| BBD Chorus | Boss CE-2 | filters from the part values, the depth of the sweep is our choice |
+| Analog Delay | Boss DM-2 family | repeats get darker; up to 1 second, `Note` follows the tempo |
+| Plate Reverb | Dattorro, *Effect Design Part 1* (1997) | structure and constants of the paper |
+| Tremolo | no particular product | volume modulation |
+
+None of them has been compared with measurements of a real pedal. The four drives are mono and add a few samples of latency. Product names are trademarks of their owners, given only to say which circuit a block is based on; they have no connection with Pedalo. The sources are listed in `src/engine/Pedals.cpp` and `src/engine/Modulation.cpp`. Older versions leave these blocks out when they open a preset that has them.
 
 #### Lanes A and B
 

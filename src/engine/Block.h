@@ -6,7 +6,9 @@
 #include <vector>
 #include "MidiTrigger.h"
 
-enum class BlockType { gate, nam, eq, ir, plugin, mix };
+// Presets store these by name (typeIds in Session.cpp, same order).
+enum class BlockType { gate, nam, eq, ir, plugin, mix,
+                       compressor, wah, fuzz, overdrive, distortion, sustainer, phaser, chorus, tremolo, delay, reverb };
 
 /** Where a block sits: on the shared path, or on one of the two paths that a MixBlock joins again. */
 enum class Lane { main, a, b };
@@ -27,6 +29,7 @@ struct BlockParam
     const juce::String id, name, unit;
     const float min, max, defaultValue, skewMidPoint;
     const bool toggle;
+    juce::StringArray choices; // names of the values 0, 1, 2..., for a knob that clicks from one to the next
     std::atomic<float> value;
 
     float get() const noexcept { return value.load (std::memory_order_relaxed); }
@@ -74,6 +77,8 @@ public:
 
     virtual void saveExtra (juce::ValueTree&) {}
 
+    const std::atomic<float>* tempo = nullptr; // beats per minute; set by the engine before the block plays
+
     const AudioSpec& spec() const noexcept { return currentSpec; }
     bool isPrepared() const noexcept { return prepared; }
 
@@ -94,6 +99,8 @@ public:
         const auto target = bypassed.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
         if (faulted.load (std::memory_order_relaxed) || (wet == 0.0f && target == 0.0f))
             return;
+        if (wet == 0.0f)
+            wake();
 
         for (int ch = 0; ch < 2; ++ch)
             dry.copyFrom (ch, 0, buffer, ch, 0, n);
@@ -132,6 +139,7 @@ public:
 protected:
     virtual void prepare() = 0;
     virtual void process (juce::AudioBuffer<float>&) noexcept = 0;
+    virtual void wake() noexcept {} // audio thread: switched on again after a pause; drop echoes from before it
 
     BlockParam& add (const char* id, const char* name, float lo, float hi, float def, const char* unit, float mid = 0)
     {

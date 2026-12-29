@@ -2,6 +2,8 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "engine/Blocks.h"
+#include "engine/Pedals.h"
+#include "engine/Modulation.h"
 #include "engine/Engine.h"
 #include "engine/PluginBlock.h"
 
@@ -20,6 +22,8 @@ public:
 
     // The index is a position in blocks(). In a lane, it only decides the order within that lane.
     int add (BlockType, int index = -1, Lane = Lane::main);
+    /** Where players put a pedal of this kind: drives in front of the amp, delay and reverb at the end. An index for add(). */
+    int usualPlace (BlockType, Lane = Lane::main) const;
     int addPlugin (const juce::PluginDescription&, int index = -1, Lane = Lane::main);
     int addFile (const juce::File&, int index = -1, Lane = Lane::main); // .nam or IR; returns 0 if it's neither
     void remove (int uid);

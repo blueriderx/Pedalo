@@ -165,7 +165,7 @@ static juce::String pluginKind()
    #endif
 }
 
-static constexpr int gap = 12, gutter = 40, cableY = 24;
+static constexpr int gap = 12, gutter = 40, cableY = 24, emptyRow = 170;
 
 void MainComponent::ChainStrip::paint (juce::Graphics& g)
 {
@@ -183,7 +183,7 @@ void MainComponent::ChainStrip::paint (juce::Graphics& g)
         p.startNewSubPath (from, top);
         p.cubicTo (from + 24, top, to - 30, bottom, to, bottom);
         p.lineTo (back, bottom);
-        p.lineTo (joined, bottom); // into the side of the mixer, which is as high as both lanes
+        p.lineTo (joined, bottom); // into the side of the mixer, which is as high as both rows
         g.strokePath (p, juce::PathStrokeType (3.0f));
 
         for (auto lane : { Lane::a, Lane::b })
@@ -198,7 +198,7 @@ void MainComponent::ChainStrip::paint (juce::Graphics& g)
 
             if (laneEmpty[lane == Lane::a ? 0 : 1])
             {
-                const auto r = juce::Rectangle<int> (laneLeft, y, laneRight - laneLeft, laneHeight).toFloat().reduced (1);
+                const auto r = juce::Rectangle<int> (laneLeft, y, laneRight - laneLeft, laneHeight (lane)).toFloat().reduced (1);
                 g.setColour (background);
                 g.fillRoundedRectangle (r, 9);
                 juce::Path outlinePath, dashed;
@@ -508,13 +508,41 @@ void MainComponent::layoutCards()
     const auto width = juce::jmax (place(), viewport.getWidth());
     const auto scrolls = width > viewport.getWidth();
     strip.setSize (width, viewport.getHeight() - (scrolls ? viewport.getScrollBarThickness() + 4 : 0));
-    strip.laneHeight = (strip.getHeight() - gap) / 2;
+
+    // Each row is as high as its tallest card, and the two are at least as high as the mixer beside them.
+    std::array<int, 2> rows {};
+    int shared = 0, mixerHeight = 0;
+    for (auto* c : cards)
+    {
+        const auto& b = *c->block;
+        auto& tallest = b.type == BlockType::mix ? mixerHeight : b.lane == Lane::main ? shared : rows[b.lane == Lane::a ? 0 : 1];
+        tallest = juce::jmax (tallest, BlockCard::heightFor (b));
+    }
+    for (size_t lane = 0; lane < 2; ++lane)
+        if (strip.laneEmpty[lane])
+            rows[lane] = emptyRow;
+    const auto extra = juce::jmax (0, mixerHeight - (rows[0] + gap + rows[1]));
+    rows[0] += extra / 2;
+    rows[1] += extra - extra / 2;
+    if (const auto room = juce::jmax (0, strip.getHeight() - gap); rows[0] + rows[1] > room)
+    {
+        // A row that needs less than half keeps what it needs
+        const auto a = rows[0] <= room / 2 ? rows[0] : rows[1] <= room / 2 ? room - rows[1] : room / 2;
+        rows = { a, room - a };
+    }
+    strip.laneHeights = rows;
+    strip.rowB = rows[0] + gap;
+    const auto bothRows = strip.rowB + rows[1];
+    const auto markHeight = split ? juce::jmax (shared, bothRows) : shared;
+    strip.markHeight = juce::jmin (strip.getHeight(), markHeight > 0 ? markHeight : emptyRow);
 
     for (int i = 0; i < cards.size(); ++i)
     {
         const auto& b = *cards[i]->block;
         const auto inLane = b.lane != Lane::main;
-        cards[i]->setBounds (xs[(size_t) i], inLane ? strip.laneTop (b.lane) : 0, BlockCard::widthFor (b), inLane ? strip.laneHeight : strip.getHeight());
+        const auto height = b.type == BlockType::mix ? juce::jmin (bothRows, strip.getHeight())
+                                                     : juce::jmin (BlockCard::heightFor (b), inLane ? strip.laneHeight (b.lane) : strip.getHeight());
+        cards[i]->setBounds (xs[(size_t) i], inLane ? strip.laneTop (b.lane) : 0, BlockCard::widthFor (b), height);
     }
     addToA.setVisible (split);
     addToB.setVisible (split);
@@ -529,7 +557,7 @@ MainComponent::Spot MainComponent::spotAt (juce::Point<int> p, const BlockCard* 
 {
     const auto mixer = session.mixer();
     const auto afterSplit = mixer != nullptr && p.x >= strip.laneRight + gutter;
-    const auto lane = mixer == nullptr || afterSplit || p.x < strip.splitX + 12 ? Lane::main : p.y < strip.getHeight() / 2 ? Lane::a : Lane::b;
+    const auto lane = mixer == nullptr || afterSplit || p.x < strip.splitX + 12 ? Lane::main : p.y < strip.laneTop (Lane::b) ? Lane::a : Lane::b;
     int index = 0, i = 0;
     for (auto* c : cards)
     {
@@ -550,7 +578,7 @@ juce::Rectangle<int> MainComponent::markFor (Spot spot, const BlockCard* ignore)
         if (c != ignore && i++ < spot.index && c->block->lane == spot.lane)
             x = c->getRight() + gap / 2;
     const auto inLane = spot.lane != Lane::main;
-    return { juce::jmin (x, strip.getWidth() - 3) - 2, inLane ? strip.laneTop (spot.lane) : 0, 4, inLane ? strip.laneHeight : strip.getHeight() };
+    return { juce::jmin (x, strip.getWidth() - 3) - 2, inLane ? strip.laneTop (spot.lane) : 0, 4, inLane ? strip.laneHeight (spot.lane) : strip.markHeight };
 }
 
 void MainComponent::cardDragged (BlockCard& card, const juce::MouseEvent& e, bool finished)
@@ -632,6 +660,27 @@ void MainComponent::showAddMenu (Lane lane)
     m.addItem (u8"EQ", [this, lane] { session.add (BlockType::eq, -1, lane); });
     if (lane == Lane::main)
         m.addItem (tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), session.mixer() == nullptr, false, [this] { session.split(); });
+
+    // The built-in pedals go where players usually put them
+    m.addSeparator();
+    const auto pedals = [&] (const juce::String& name, std::initializer_list<std::pair<BlockType, juce::String>> entries)
+    {
+        juce::PopupMenu sub;
+        for (auto& [type, label] : entries)
+            sub.addItem (label, [this, type = type, lane] { session.add (type, session.usualPlace (type, lane), lane); });
+        m.addSubMenu (name, sub);
+    };
+    pedals (tr (u8"드라이브", u8"Drive"), { { BlockType::overdrive, tr (u8"오버드라이브 (808)", u8"Overdrive (808)") },
+                                           { BlockType::distortion, tr (u8"디스토션 (LM308)", u8"Distortion (LM308)") },
+                                           { BlockType::fuzz, tr (u8"퍼즈 (실리콘 2석)", u8"Fuzz (two silicon transistors)") },
+                                           { BlockType::sustainer, tr (u8"서스테이너 (4석)", u8"Sustainer (four transistors)") } });
+    pedals (tr (u8"다이내믹·필터", u8"Dynamics and filter"), { { BlockType::compressor, tr (u8"컴프레서 (OTA)", u8"Compressor (OTA)") },
+                                                           { BlockType::wah, tr (u8"와우 (인덕터)", u8"Wah (inductor)") } });
+    pedals (tr (u8"모듈레이션", u8"Modulation"), { { BlockType::chorus, tr (u8"코러스 (BBD)", u8"Chorus (BBD)") },
+                                                 { BlockType::phaser, tr (u8"페이저 (4단)", u8"Phaser (four stages)") },
+                                                 { BlockType::tremolo, tr (u8"트레몰로 (음량 변조)", u8"Tremolo (volume)") } });
+    pedals (tr (u8"딜레이·리버브", u8"Delay and reverb"), { { BlockType::delay, tr (u8"딜레이 (아날로그)", u8"Delay (analog)") },
+                                                         { BlockType::reverb, tr (u8"리버브 (플레이트)", u8"Reverb (plate)") } });
    #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
     m.addSeparator();
 

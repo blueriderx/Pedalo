@@ -4,6 +4,7 @@
 #include "engine/PluginReaper.h"
 #include "ui/MainComponent.h"
 
+#include "Harness.h"
 #include "Platform.h"
 #include <thread>
 #if JUCE_WINDOWS
@@ -14,8 +15,6 @@
 std::vector<float> renderNamReference (const std::filesystem::path&, std::vector<float>, int block);
 
 //============================================================================== allocation tracking
-static thread_local bool trackAllocations = false;
-static std::atomic<int> trackedAllocations { 0 };
 static void* allocate (std::size_t n)
 {
     if (trackAllocations)
@@ -32,19 +31,6 @@ void operator delete (void* p, std::size_t) noexcept { if (trackAllocations) ++t
 void operator delete[] (void* p, std::size_t) noexcept { if (trackAllocations) ++trackedAllocations; std::free (p); }
 
 //============================================================================== harness
-static int failures = 0, checks = 0;
-static void check (bool ok, const juce::String& what)
-{
-    ++checks;
-    if (! ok)
-        ++failures;
-    std::cout << (ok ? "  ok    " : "  FAIL  ") << what << std::endl;
-}
-static void checkNear (double value, double expected, double tolerance, const juce::String& what)
-{
-    check (std::abs (value - expected) <= tolerance, what + ": " + juce::String (value, 5) + " (expected " + juce::String (expected, 5) + " +/- " + juce::String (tolerance, 5) + ")");
-}
-
 static bool pumpUntil (std::function<bool()> done, int timeoutMs)
 {
     const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
@@ -69,50 +55,6 @@ struct TempFolder
     juce::File folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (juce::String (u8"Pedalo 테스트 ") + juce::Uuid().toString());
 };
 
-static std::vector<float> sine (double f, double sr, int n, float a = 0.3f)
-{
-    std::vector<float> v ((size_t) n);
-    for (int i = 0; i < n; ++i)
-        v[(size_t) i] = a * (float) std::sin (juce::MathConstants<double>::twoPi * f * i / sr);
-    return v;
-}
-static std::vector<float> noise (int n, float a, int seed = 1)
-{
-    juce::Random r (seed);
-    std::vector<float> v ((size_t) n);
-    for (auto& x : v)
-        x = a * (r.nextFloat() * 2 - 1);
-    return v;
-}
-/** Amplitude of one frequency, measured over the tail of a signal (Hann window). */
-static double amplitude (const std::vector<float>& x, double f, double sr, int tail)
-{
-    std::complex<double> sum = 0;
-    double weight = 0;
-    const auto start = x.size() - (size_t) tail;
-    for (int i = 0; i < tail; ++i)
-    {
-        const auto w = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / tail);
-        sum += w * (double) x[start + (size_t) i] * std::polar (1.0, -juce::MathConstants<double>::twoPi * f * i / sr);
-        weight += w;
-    }
-    return 2 * std::abs (sum) / weight;
-}
-static double dB (double g) { return 20 * std::log10 (juce::jmax (1e-12, g)); }
-
-static std::vector<float> run (Block& b, const std::vector<float>& in, int block, std::vector<float>* right = nullptr)
-{
-    std::vector<float> l = in, r = in;
-    for (size_t pos = 0; pos < in.size(); pos += (size_t) block)
-    {
-        float* ch[] { l.data() + pos, r.data() + pos };
-        juce::AudioBuffer<float> view (ch, 2, (int) juce::jmin ((size_t) block, in.size() - pos));
-        b.processBlock (view);
-    }
-    if (right != nullptr)
-        *right = r;
-    return l;
-}
 static std::vector<float> run (Engine& e, const std::vector<float>& in, int block)
 {
     std::vector<float> l (in.size()), r (in.size());
@@ -140,13 +82,6 @@ static bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, do
     auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (b.getNumChannels()).withBitsPerSample (32)
                                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
     return writer != nullptr && writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
-}
-static double maxDifference (const std::vector<float>& a, const std::vector<float>& b, size_t from = 0)
-{
-    double m = 0;
-    for (size_t i = from; i < juce::jmin (a.size(), b.size()); ++i)
-        m = juce::jmax (m, (double) std::abs (a[i] - b[i]));
-    return m;
 }
 static std::filesystem::path toPath (const juce::File& f) { return f.getFullPathName().toWideCharPointer(); }
 
@@ -1164,6 +1099,115 @@ static void testUi (const juce::File& snapshots)
             pumpUntil ([&] { return ! s.isLoading(); }, 10000);
             pump (60);
         }
+        {
+            // Every built-in pedal, on the shared path and in a lane: no card taller than its contents, no control outside its card
+            const auto before = s.toTree();
+            const std::vector<BlockType> pedals { BlockType::compressor, BlockType::wah, BlockType::fuzz, BlockType::overdrive, BlockType::distortion, BlockType::sustainer,
+                                                  BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb };
+            const auto cardsFit = [&]
+            {
+                bool fits = true;
+                std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+                {
+                    if (auto* card = dynamic_cast<BlockCard*> (&c))
+                    {
+                        if (card->block->type != BlockType::mix)
+                            fits = fits && card->getHeight() <= BlockCard::heightFor (*card->block);
+                        for (auto* child : card->getChildren())
+                            fits = fits && (! child->isVisible() || (card->getLocalBounds().contains (child->getBounds()) && ! child->getBounds().isEmpty()));
+                    }
+                    for (auto* child : c.getChildren())
+                        visit (*child);
+                };
+                visit (m);
+                return fits;
+            };
+            while (! s.blocks().empty())
+                s.remove (s.blocks()[0]->uid);
+            for (auto type : pedals)
+                s.add (type, -1, Lane::main);
+            m.setSize (2800, 640);
+            pump (60);
+            check (s.blocks().size() == pedals.size() && cardsFit(), "Pedal cards are as high as their contents, not as the window");
+            snap ("pedals");
+            m.setSize (820, 560);
+            pump (60);
+            check (cardsFit(), "Pedal cards fit a small window");
+            snap ("pedals-small");
+            {
+                // The add menu itself, by keyboard: down to the entry whose submenu is wanted, right, down to the pedal, return
+                const auto pick = [&] (int downs, int inside, const juce::String& picture)
+                {
+                    juce::TextButton* add = nullptr;
+                    std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+                    {
+                        if (auto* b = dynamic_cast<juce::TextButton*> (&c); b != nullptr && b->getButtonText().contains (juce::String (u8"블록 추가")))
+                            add = b;
+                        for (auto* child : c.getChildren())
+                            visit (*child);
+                    };
+                    visit (m);
+                    if (add == nullptr || add->onClick == nullptr)
+                        return false;
+                    auto& desktop = juce::Desktop::getInstance();
+                    const auto windows = desktop.getNumComponents();
+                    add->onClick();
+                    if (desktop.getNumComponents() <= windows)
+                        return false;
+                    const auto press = [&] (int key) // to the innermost menu; shadows are windows as well
+                    {
+                        for (int i = desktop.getNumComponents(); --i >= 0;)
+                            if (auto* c = desktop.getComponent (i); c->getName() == "menu")
+                            {
+                                c->keyPressed (juce::KeyPress (key));
+                                return;
+                            }
+                    };
+                    for (int i = 0; i < downs; ++i)
+                        press (juce::KeyPress::downKey);
+                    press (juce::KeyPress::rightKey);
+                    if (snapshots != juce::File())
+                        for (int i = windows; i < desktop.getNumComponents(); ++i)
+                        {
+                            const auto f = snapshots.getChildFile (picture + "-" + juce::String (i - windows) + ".png");
+                            f.deleteFile();
+                            juce::FileOutputStream stream (f);
+                            auto* c = desktop.getComponent (i);
+                            juce::PNGImageFormat().writeImageToStream (c->createComponentSnapshot (c->getLocalBounds()), stream);
+                        }
+                    for (int i = 0; i < inside; ++i)
+                        press (juce::KeyPress::downKey);
+                    press (juce::KeyPress::returnKey);
+                    pump (100);
+                    return true;
+                };
+                while (! s.blocks().empty())
+                    s.remove (s.blocks()[0]->uid);
+                s.add (BlockType::nam);
+                s.add (BlockType::ir);
+                const auto order = [&] { juce::StringArray t; for (auto& b : s.blocks()) t.add (b->displayName()); return t.joinIntoString (", "); };
+                const auto opened = pick (6, 0, "menu-drive") && pick (9, 1, "menu-time");
+                check (opened && s.blocks().size() == 4, "The add menu puts pedals into the chain: " + order());
+                snap ("added");
+            }
+            while (! s.blocks().empty())
+                s.remove (s.blocks()[0]->uid);
+            s.split();
+            for (size_t i = 0; i < pedals.size(); ++i)
+                s.add (pedals[i], -1, i % 2 == 0 ? Lane::a : Lane::b);
+            m.setSize (2200, 640);
+            language::choose (language::Choice::english);
+            m.retranslate();
+            pump (60);
+            check (cardsFit(), "Pedal cards fit in the lanes");
+            snap ("en-pedals-lanes");
+            language::choose (language::Choice::korean);
+            m.retranslate();
+            m.setSize (1240, 640);
+            s.fromTree (before);
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            pump (60);
+        }
         s.blocks()[1]->midi = { MidiTrigger::Kind::cc, 1, 80 };
         midi.setTrigger (MidiController::nextPreset, { MidiTrigger::Kind::cc, 1, 81 });
         pump (60);
@@ -1908,6 +1952,7 @@ int main (int argc, char* argv[])
         }
     };
     group ("dsp", testDsp);
+    group ("effects", testEffects);
     group ("nam", testNam);
     group ("ir", testIr);
     group ("engine", testEngine);

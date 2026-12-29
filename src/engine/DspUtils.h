@@ -86,6 +86,50 @@ private:
     }
 };
 
+/** A filter up to third order, given as the transfer function of a circuit: H(s) = (b0 + b1 s + ...) / (a0 + a1 s + ...).
+    Bilinear transform, without prewarping. Coefficients can be changed on the audio thread. */
+struct AnalogFilter
+{
+    using Polynomial = std::array<double, 4>;
+
+    void design (double sr, const Polynomial& b, const Polynomial& a) noexcept
+    {
+        const auto n = discretise (sr, b), d = discretise (sr, a);
+        for (size_t i = 0; i < 4; ++i)
+        {
+            num[i] = n[i] / d[0];
+            den[i] = d[i] / d[0];
+        }
+    }
+    void reset() noexcept { z = {}; }
+
+    double process (double x) noexcept
+    {
+        const auto y = num[0] * x + z[0];
+        z[0] = num[1] * x - den[1] * y + z[1];
+        z[1] = num[2] * x - den[2] * y + z[2];
+        z[2] = num[3] * x - den[3] * y;
+        return y;
+    }
+
+    double magnitude (double freq, double sr) const noexcept
+    {
+        const auto w = std::polar (1.0, -juce::MathConstants<double>::twoPi * freq / sr);
+        return std::abs ((num[0] + w * (num[1] + w * (num[2] + w * num[3]))) / (den[0] + w * (den[1] + w * (den[2] + w * den[3]))));
+    }
+
+private:
+    // s = k (1 - z) / (1 + z), everything multiplied by (1 + z)^3
+    static Polynomial discretise (double sr, const Polynomial& p) noexcept
+    {
+        const auto k = 2 * sr;
+        const auto p1 = p[1] * k, p2 = p[2] * k * k, p3 = p[3] * k * k * k;
+        return { p[0] + p1 + p2 + p3, 3 * p[0] + p1 - p2 - 3 * p3, 3 * p[0] - p1 - p2 + 3 * p3, p[0] - p1 + p2 - p3 };
+    }
+    Polynomial num { 1, 0, 0, 0 }, den { 1, 0, 0, 0 };
+    std::array<double, 3> z {};
+};
+
 /** Offline Kaiser-windowed-sinc resampling for impulse responses.
 
     The result is scaled so that convolving at the new rate has the same frequency

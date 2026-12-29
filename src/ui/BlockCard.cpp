@@ -2,6 +2,51 @@
 
 using namespace style;
 
+namespace
+{
+constexpr int knobRow = 100, smallestKnobRow = 64;
+
+/** The fixed heights a card is made of. heightFor() adds them up, resized() hands them out. */
+struct Parts
+{
+    int file = 0, detail = 0, curve = 0, columns = 0, rows = 0, toggles = 0;
+};
+
+Parts partsOf (const Block& b)
+{
+    const auto compact = b.lane != Lane::main;
+    int knobs = 0, toggles = 0;
+    for (auto& p : b.params)
+        ++(p->toggle ? toggles : knobs);
+
+    Parts s;
+    switch (b.type)
+    {
+        case BlockType::gate:   s.detail = 36; break; // lamp and label
+        case BlockType::nam:    s.file = 40; s.detail = compact ? 48 : 80; break;
+        case BlockType::eq:     s.curve = compact ? 90 : 110; break;
+        case BlockType::ir:     s.file = 40; s.detail = compact ? 0 : 32; s.curve = compact ? 64 : 110; break; // in a lane the text is beside the curve
+        case BlockType::plugin: s.file = 40; s.detail = 48; break; // the "file row" is the editor button
+        case BlockType::mix:    s.detail = 32; break;
+        case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion:
+        case BlockType::sustainer: case BlockType::phaser: case BlockType::chorus: case BlockType::tremolo: case BlockType::delay:
+        case BlockType::reverb: s.detail = 48; break;
+    }
+    if (compact) // everything in one row, a toggle takes a column
+    {
+        s.columns = knobs + (toggles > 0 ? 1 : 0);
+        s.rows = s.columns > 0 ? 1 : 0;
+    }
+    else
+    {
+        s.columns = b.type == BlockType::gate ? 1 : knobs == 4 ? 2 : juce::jmin (3, knobs);
+        s.rows = s.columns > 0 ? (knobs + s.columns - 1) / s.columns : 0;
+        s.toggles = toggles > 0 ? 36 : 0;
+    }
+    return s;
+}
+} // namespace
+
 BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
     : block (std::move (b)), session (s), listener (l), colour (colourFor (block->type)), power (colour)
 {
@@ -76,25 +121,60 @@ void BlockCard::sync()
     repaint();
 }
 
+int BlockCard::heightFor (const Block& b)
+{
+    // Margins, header and the gap below it; the footswitch label goes underneath
+    const auto frame = 56 + (b.midi ? 16 : 0);
+    if (b.type == BlockType::mix)
+        return frame + 32 + 3 * knobRow + 36;
+    const auto s = partsOf (b);
+    if (b.lane != Lane::main)
+        return frame + s.file + juce::jmax (s.detail, s.curve) + (s.rows > 0 ? 6 + knobRow : 0);
+    return frame + s.file + s.detail + s.curve + (s.detail > 0 && s.curve > 0 ? 6 : 0) + (s.rows > 0 ? 8 + s.rows * knobRow : 0) + s.toggles;
+}
+
 int BlockCard::widthFor (const Block& b)
 {
-    if (b.lane != Lane::main) // everything in one row
+    if (b.lane != Lane::main) // everything in one row, at least 74 px for each knob
         switch (b.type)
         {
-            case BlockType::gate: return 184;
-            case BlockType::nam:  return 252;
-            case BlockType::eq:   return 452;
-            case BlockType::ir:   return 300;
-            default:              break;
+            case BlockType::gate:       return 184;
+            case BlockType::nam:        return 252;
+            case BlockType::eq:         return 452;
+            case BlockType::ir:         return 300;
+            case BlockType::plugin:     return 200;
+            case BlockType::mix:        return 196;
+            case BlockType::compressor: return 210;
+            case BlockType::wah:        return 250;
+            case BlockType::fuzz:       return 200;
+            case BlockType::overdrive:  return 250;
+            case BlockType::distortion: return 250;
+            case BlockType::sustainer:  return 250;
+            case BlockType::phaser:     return 250;
+            case BlockType::chorus:     return 250;
+            case BlockType::tremolo:    return 320;
+            case BlockType::delay:      return 320;
+            case BlockType::reverb:     return 320;
         }
     switch (b.type)
     {
-        case BlockType::gate:   return 152;
-        case BlockType::nam:    return 250;
-        case BlockType::eq:     return 268;
-        case BlockType::ir:     return 268;
-        case BlockType::plugin: return 200;
-        case BlockType::mix:    return 196;
+        case BlockType::gate:       return 152;
+        case BlockType::nam:        return 250;
+        case BlockType::eq:         return 268;
+        case BlockType::ir:         return 268;
+        case BlockType::plugin:     return 200;
+        case BlockType::mix:        return 196;
+        case BlockType::compressor: return 210;
+        case BlockType::wah:        return 250;
+        case BlockType::fuzz:       return 200;
+        case BlockType::overdrive:  return 250;
+        case BlockType::distortion: return 250;
+        case BlockType::sustainer:  return 250;
+        case BlockType::phaser:     return 230;
+        case BlockType::chorus:     return 250;
+        case BlockType::tremolo:    return 250;
+        case BlockType::delay:      return 200; // two knobs by two
+        case BlockType::reverb:     return 200;
     }
     return 200;
 }
@@ -149,6 +229,33 @@ juce::String BlockCard::details() const
             if (m->delayOf (lane) > 0)
                 lines.add (tr (u8"%1을 %2 samples 늦춰 맞춤", u8"%1 held back %2 samples to line up").replace ("%1", lane == 0 ? "A" : "B").replace ("%2", juce::String (m->delayOf (lane))));
     }
+    else if (auto* c = dynamic_cast<CompressorBlock*> (block.get()))
+    {
+        // Nothing is processed while it is off, so the last reading would be stale
+        const auto gain = c->bypassed ? 0 : juce::roundToInt (c->gainDb.load());
+        lines.add (tr (u8"OTA 피드백 컴프레서", u8"OTA feedback compressor"));
+        lines.add (tr (u8"게인 ", u8"Gain ") + (gain > 0 ? "+" : "") + juce::String (gain) + " dB");
+    }
+    else if (auto* d = dynamic_cast<DelayBlock*> (block.get()))
+    {
+        lines.add (tr (u8"아날로그 방식 에코", u8"Analog-style echo"));
+        lines.add (juce::String (juce::roundToInt (d->currentMs())) + " ms");
+    }
+    else
+        switch (block->type)
+        {
+            case BlockType::wah:        lines.add (tr (u8"인덕터 밴드패스", u8"Inductor band-pass")); lines.add (tr (u8"Auto는 치는 세기를 따라감", u8"Auto follows how hard you play")); break;
+            case BlockType::fuzz:       lines.add (tr (u8"실리콘 트랜지스터 2개", u8"Two silicon transistors")); break;
+            case BlockType::overdrive:  lines.add (tr (u8"OP앰프 피드백의 다이오드", u8"Diodes in the op-amp's feedback")); lines.add (tr (u8"소프트 클리핑", u8"Soft clipping")); break;
+            case BlockType::distortion: lines.add (tr (u8"LM308 OP앰프, 접지 다이오드", u8"LM308 op-amp, diodes to ground")); lines.add (tr (u8"하드 클리핑", u8"Hard clipping")); break;
+            case BlockType::sustainer:  lines.add (tr (u8"트랜지스터 4개", u8"Four transistors")); lines.add (tr (u8"클리핑 2단", u8"Two clipping stages")); break;
+            case BlockType::phaser:     lines.add (tr (u8"올패스 4단", u8"Four all-pass stages")); break;
+            case BlockType::chorus:     lines.add (tr (u8"1024단 BBD", u8"1024-stage bucket brigade")); break;
+            case BlockType::tremolo:    lines.add (tr (u8"음량 변조", u8"Volume modulation")); break;
+            case BlockType::reverb:     lines.add (tr (u8"플레이트 (Dattorro 알고리즘)", u8"Plate, Dattorro algorithm")); break;
+            case BlockType::gate: case BlockType::nam: case BlockType::eq: case BlockType::ir: case BlockType::plugin: case BlockType::mix:
+            case BlockType::compressor: case BlockType::delay: break; // above
+        }
     return lines.joinIntoString ("\n");
 }
 
@@ -158,6 +265,12 @@ void BlockCard::refresh()
         if (const auto now = gate->open.load(); now != gateOpen)
         {
             gateOpen = now;
+            repaint (detailArea);
+        }
+    if (block->type == BlockType::compressor || block->type == BlockType::delay) // gain reduction; time, which follows the tempo
+        if (auto now = details(); now != shownLive)
+        {
+            shownLive = std::move (now);
             repaint (detailArea);
         }
 }
@@ -286,64 +399,71 @@ void BlockCard::resized()
         layoutMixer (r);
         return;
     }
+    // From the top, at fixed sizes. In a window too low for that, the knob rows give way first, then the text and the curve.
+    const auto s = partsOf (*block);
     if (isCompact())
     {
-        const auto columns = knobs.size() + (toggles.isEmpty() ? 0 : 1);
-        if (columns > 0)
+        const auto need = juce::jmax (s.detail, s.curve);
+        const auto knobHeight = s.rows > 0 ? juce::jlimit (juce::jmin (smallestKnobRow, r.getHeight()), knobRow, r.getHeight() - 6 - need) : 0;
+        auto content = r.removeFromTop (juce::jlimit (0, need, r.getHeight() - (s.rows > 0 ? knobHeight + 6 : 0)));
+        if (s.rows > 0)
         {
-            auto row = r.removeFromBottom (juce::jlimit (70, 104, r.getHeight() - 34));
-            const auto width = row.getWidth() / columns;
+            r.removeFromTop (6);
+            auto row = r.removeFromTop (knobHeight);
+            const auto width = row.getWidth() / s.columns;
             for (auto* k : knobs)
                 k->setBounds (row.removeFromLeft (width));
             for (auto* t : toggles)
                 t->setBounds (row.withSizeKeepingCentre (juce::jmin (82, row.getWidth() - 2), 28));
-            r.removeFromBottom (6);
         }
-        curveArea = block->type == BlockType::eq ? r : block->type == BlockType::ir ? r.removeFromRight (r.getWidth() * 3 / 5) : juce::Rectangle<int>();
-        detailArea = block->type == BlockType::eq ? juce::Rectangle<int>() : r.withTrimmedRight (block->type == BlockType::ir ? 6 : 0);
+        curveArea = block->type == BlockType::eq ? content : block->type == BlockType::ir ? content.removeFromRight (content.getWidth() * 3 / 5) : juce::Rectangle<int>();
+        detailArea = block->type == BlockType::eq ? juce::Rectangle<int>() : content.withTrimmedRight (block->type == BlockType::ir ? 6 : 0);
         return;
     }
 
-    // Controls sit at the bottom so that they line up across cards.
-    if (! toggles.isEmpty())
+    const auto need = s.detail + s.curve + (s.detail > 0 && s.curve > 0 ? 6 : 0);
+    int knobHeight = 0;
+    if (s.rows > 0)
     {
-        auto row = r.removeFromBottom (28);
-        for (auto* t : toggles)
-            t->setBounds (row.removeFromLeft (104).withTrimmedRight (6));
-        r.removeFromBottom (8);
+        const auto room = r.getHeight() - s.toggles - 8;
+        knobHeight = juce::jlimit (juce::jlimit (0, smallestKnobRow, room / s.rows), knobRow, (room - need) / s.rows);
     }
-    if (! knobs.isEmpty())
-    {
-        const auto columns = block->type == BlockType::gate ? 1 : juce::jmin (3, knobs.size());
-        const auto rows = (knobs.size() + columns - 1) / columns;
-        const auto height = juce::jmin (112, (int) (r.getHeight() * 0.78f) / rows);
-        auto area = r.removeFromBottom (rows * height);
-        for (int i = 0; i < knobs.size(); ++i)
-            knobs[i]->setBounds (area.getX() + (i % columns) * area.getWidth() / columns, area.getY() + (i / columns) * height, area.getWidth() / columns, height - 4);
-        r.removeFromBottom (8);
-    }
+    auto content = r.removeFromTop (juce::jlimit (0, need, r.getHeight() - s.toggles - (s.rows > 0 ? 8 + s.rows * knobHeight : 0)));
     if (block->type == BlockType::ir)
     {
-        curveArea = r.removeFromBottom (juce::jmax (0, r.getHeight() - 38));
-        r.removeFromBottom (6);
+        curveArea = content.removeFromBottom (juce::jmax (0, content.getHeight() - 38));
+        content.removeFromBottom (6);
     }
     else if (block->type == BlockType::eq)
     {
-        curveArea = r;
-        r = {};
+        curveArea = content;
+        content = {};
     }
-    detailArea = r;
+    detailArea = content;
+
+    if (s.rows > 0)
+    {
+        r.removeFromTop (8);
+        const auto area = r.removeFromTop (s.rows * knobHeight);
+        for (int i = 0; i < knobs.size(); ++i)
+            knobs[i]->setBounds (area.getX() + (i % s.columns) * area.getWidth() / s.columns, area.getY() + (i / s.columns) * knobHeight, area.getWidth() / s.columns, knobHeight - 4);
+    }
+    if (! toggles.isEmpty())
+    {
+        r.removeFromTop (8);
+        auto row = r.removeFromTop (28);
+        for (auto* t : toggles)
+            t->setBounds (row.removeFromLeft (104).withTrimmedRight (6));
+    }
 }
 
 void BlockCard::layoutMixer (juce::Rectangle<int> r)
 {
     // Balance on top, then what belongs to A on the left and what belongs to B on the right
-    auto row = r.removeFromBottom (28);
-    const auto half = row.getWidth() / 2;
-    toggles[0]->setBounds (row.removeFromLeft (half).reduced (3, 0));
-    toggles[1]->setBounds (row.reduced (3, 0));
-    r.removeFromBottom (8);
-    const auto height = juce::jmin (112, (r.getHeight() - 38) / 3);
+    const auto height = juce::jlimit (0, knobRow, (r.getHeight() - 36 - 32) / 3);
+    detailArea = r.removeFromTop (juce::jlimit (0, 32, r.getHeight() - 36 - 3 * height));
+    curveArea = {};
+    const auto half = r.getWidth() / 2;
     const auto knob = [this] (const char* id)
     {
         int i = 0;
@@ -355,15 +475,17 @@ void BlockCard::layoutMixer (juce::Rectangle<int> r)
         }
         return knobs[i];
     };
-    for (auto [a, b] : { std::pair { "panA", "panB" }, { "levelA", "levelB" } })
+    knob ("balance")->setBounds (r.removeFromTop (height).withTrimmedBottom (4).withSizeKeepingCentre (half + 20, height - 4));
+    for (auto [a, b] : { std::pair { "levelA", "levelB" }, { "panA", "panB" } })
     {
-        row = r.removeFromBottom (height).withTrimmedBottom (4);
+        auto row = r.removeFromTop (height).withTrimmedBottom (4);
         knob (a)->setBounds (row.removeFromLeft (half));
         knob (b)->setBounds (row);
     }
-    knob ("balance")->setBounds (r.removeFromBottom (height).withTrimmedBottom (4).withSizeKeepingCentre (half + 20, height - 4));
-    curveArea = {};
-    detailArea = r;
+    r.removeFromTop (8);
+    auto row = r.removeFromTop (28);
+    toggles[0]->setBounds (row.removeFromLeft (half).reduced (3, 0));
+    toggles[1]->setBounds (row.reduced (3, 0));
 }
 
 void BlockCard::mouseDown (const juce::MouseEvent& e)
