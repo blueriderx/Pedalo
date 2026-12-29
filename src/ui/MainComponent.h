@@ -67,6 +67,12 @@ public:
     void setMuted (bool);
     void openEditor (int uid) override;
     void closeEditors();
+    /** The size of the chain, 1 being the usual one. What is at the anchor (in this component) stays there; without one, the left edge does. */
+    void setZoom (float, std::optional<juce::Point<int>> anchor = {});
+    float getZoom() const { return zoom; }
+    void zoomToFit(); // the whole chain in view
+    static constexpr float minZoom = 0.5f, maxZoom = 2.0f;
+
     void notify (const juce::String& message); // shown in the status bar for a while
 
     void paint (juce::Graphics&) override;
@@ -74,6 +80,8 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float factor) override;
 
 private:
     struct ChainStrip : juce::Component
@@ -103,6 +111,8 @@ private:
     Spot spotAt (juce::Point<int> inStrip, const BlockCard* ignore) const;
     juce::Rectangle<int> markFor (Spot, const BlockCard* ignore) const;
     void showAddMenu (Lane = Lane::main);
+    void stepZoom (int direction, std::optional<juce::Point<int>> anchor = {});
+    void showZoomMenu();
     void scanPlugins (bool all);
     void refreshPresets();
     void savePresetAs();
@@ -126,7 +136,10 @@ private:
     LevelMeter inputMeter, outputMeter;
     TunerPanel tuner;
     juce::Viewport viewport;
+    juce::Component canvas; // what the viewport scrolls: as large as the strip looks at the present zoom
     ChainStrip strip;
+    float zoom = 1;
+    juce::TextButton zoomOut { juce::String (u8"−") }, zoomIn { "+" }, zoomButton;
     juce::TextButton addToA { "+" }, addToB { "+" };
     juce::OwnedArray<BlockCard> cards;
     std::map<int, std::unique_ptr<EditorWindow>> editors;

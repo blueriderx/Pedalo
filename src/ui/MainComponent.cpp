@@ -254,8 +254,16 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
         b->onClick = [this, b] { showAddMenu (b == &addToA ? Lane::a : Lane::b); };
         strip.addChildComponent (b);
     }
-    viewport.setViewedComponent (&strip, false);
+    canvas.addAndMakeVisible (strip);
+    canvas.setInterceptsMouseClicks (false, true);
+    viewport.setViewedComponent (&canvas, false);
     viewport.setScrollBarsShown (false, true);
+    zoomOut.onClick = [this] { stepZoom (-1); };
+    zoomIn.onClick = [this] { stepZoom (1); };
+    zoomButton.onClick = [this] { showZoomMenu(); };
+    zoomButton.setButtonText ("100%");
+    for (auto* b : { &zoomOut, &zoomIn, &zoomButton })
+        addAndMakeVisible (b);
     setWantsKeyboardFocus (true);
 
     session.addChangeListener (this);
@@ -355,7 +363,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setFont (font (13));
     const auto showingMessage = juce::Time::getMillisecondCounter() < messageUntil;
     g.setColour (showingMessage ? accent : dim);
-    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedRight (narrow ? 80 : 64), juce::Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedRight (narrow ? 148 : 190), juce::Justification::centredLeft, 1, 0.75f);
 }
 
 void MainComponent::resized()
@@ -387,7 +395,11 @@ void MainComponent::resized()
         row.removeFromRight (6);
         addButton.setBounds (row);
 
-        aboutButton.setBounds (r.removeFromBottom (bottomHeight (true)).removeFromRight (88).reduced (8, 4));
+        auto bottom = r.removeFromBottom (bottomHeight (true));
+        aboutButton.setBounds (bottom.removeFromRight (88).reduced (8, 4));
+        zoomButton.setBounds (bottom.removeFromRight (64).reduced (0, 4)); // its menu has everything
+        zoomOut.setVisible (false);
+        zoomIn.setVisible (false);
         auto controls = r.removeFromBottom (124).reduced (12, 8);
         inputMeter.setBounds (controls.removeFromLeft (16));
         controls.removeFromLeft (8);
@@ -405,7 +417,15 @@ void MainComponent::resized()
     }
 
     auto top = r.removeFromTop (56).reduced (14, 12);
-    aboutButton.setBounds (r.removeFromBottom (28).removeFromRight (72).reduced (8, 3));
+    auto bottom = r.removeFromBottom (28);
+    aboutButton.setBounds (bottom.removeFromRight (72).reduced (8, 3));
+    bottom.reduce (0, 3);
+    bottom.removeFromRight (6);
+    zoomIn.setBounds (bottom.removeFromRight (28));
+    zoomButton.setBounds (bottom.removeFromRight (54).reduced (2, 0));
+    zoomOut.setBounds (bottom.removeFromRight (28));
+    zoomOut.setVisible (true);
+    zoomIn.setVisible (true);
     top.removeFromLeft (112);
     presetBox.setBounds (top.removeFromLeft (juce::jmin (230, top.getWidth() - 440)));
     top.removeFromLeft (6);
@@ -505,9 +525,12 @@ void MainComponent::layoutCards()
         return x - gap;
     };
     strip.splitX = strip.laneLeft = strip.laneRight = 0;
-    const auto width = juce::jmax (place(), viewport.getWidth());
-    const auto scrolls = width > viewport.getWidth();
-    strip.setSize (width, viewport.getHeight() - (scrolls ? viewport.getScrollBarThickness() + 4 : 0));
+    // Smaller cards get the room that this frees; larger ones keep the layout of 100 % and scroll upwards as well
+    const auto bar = viewport.getScrollBarThickness();
+    const auto widthInView = juce::roundToInt ((float) (viewport.getWidth() - (zoom > 1 ? bar : 0)) / zoom);
+    const auto width = juce::jmax (place(), widthInView);
+    const auto heightInView = viewport.getHeight() - (width > widthInView ? bar + 4 : 0);
+    strip.setSize (width, juce::roundToInt ((float) heightInView / juce::jmin (1.0f, zoom)));
 
     // Each row is as high as its tallest card, and the two are at least as high as the mixer beside them.
     std::array<int, 2> rows {};
@@ -544,12 +567,88 @@ void MainComponent::layoutCards()
                                                      : juce::jmin (BlockCard::heightFor (b), inLane ? strip.laneHeight (b.lane) : strip.getHeight());
         cards[i]->setBounds (xs[(size_t) i], inLane ? strip.laneTop (b.lane) : 0, BlockCard::widthFor (b), height);
     }
+    if (zoom > 1)
+    {
+        int bottom = strip.markHeight;
+        for (auto* c : cards)
+            bottom = juce::jmax (bottom, c->getBottom());
+        strip.setSize (width, juce::jmax (bottom, (int) ((float) heightInView / zoom)));
+    }
+    strip.setTransform (juce::AffineTransform::scale (zoom));
+    viewport.setScrollBarsShown (zoom > 1, true);
+    canvas.setSize (juce::jmax (viewport.getWidth() - (zoom > 1 ? bar : 0), (int) ((float) width * zoom)), juce::jmax (1, (int) ((float) strip.getHeight() * zoom)));
     addToA.setVisible (split);
     addToB.setVisible (split);
     addToA.setBounds (strip.laneRight + 7, strip.laneTop (Lane::a) + cableY - 11, 26, 26);
     addToB.setBounds (strip.laneRight + 7, strip.laneTop (Lane::b) + cableY - 11, 26, 26);
     viewport.setViewPosition (position);
     strip.repaint();
+}
+
+void MainComponent::setZoom (float z, std::optional<juce::Point<int>> anchor)
+{
+    z = juce::jlimit (minZoom, maxZoom, z);
+    if (std::abs (z - 1) < 0.01f)
+        z = 1; // text is sharpest there
+    if (juce::approximatelyEqual (z, zoom))
+        return;
+    const auto at = anchor ? viewport.getLocalPoint (this, *anchor) : juce::Point<int>();
+    const auto held = (viewport.getViewPosition() + at).toFloat() / zoom;
+    zoom = z;
+    zoomButton.setButtonText (juce::String (juce::roundToInt (zoom * 100)) + "%");
+    zoomOut.setEnabled (zoom > minZoom);
+    zoomIn.setEnabled (zoom < maxZoom);
+    layoutCards();
+    viewport.setViewPosition ((held * zoom).roundToInt() - at);
+}
+
+void MainComponent::stepZoom (int direction, std::optional<juce::Point<int>> anchor)
+{
+    // To the next full 10 %
+    const auto tenths = zoom * 10;
+    setZoom ((direction > 0 ? std::floor (tenths + 1.01f) : std::ceil (tenths - 1.01f)) / 10, anchor);
+}
+
+void MainComponent::zoomToFit()
+{
+    int right = 1, bottom = 1;
+    setZoom (1); // where every card has the height it needs, or the window's
+    for (auto* c : cards)
+    {
+        right = juce::jmax (right, c->getRight());
+        bottom = juce::jmax (bottom, c->block->lane == Lane::b ? c->getY() + BlockCard::heightFor (*c->block) : BlockCard::heightFor (*c->block));
+    }
+    // Rounded down, so that nothing sticks out
+    setZoom (std::floor (100 * juce::jmin (1.0f, (float) viewport.getWidth() / (float) right, (float) viewport.getHeight() / (float) bottom)) / 100);
+    viewport.setViewPosition (0, 0);
+}
+
+void MainComponent::showZoomMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (tr (u8"전체 보기", u8"Fit the whole chain"), [this] { zoomToFit(); });
+    m.addSeparator();
+    for (auto percent : { 50, 75, 100, 125, 150, 200 })
+        m.addItem (juce::String (percent) + "%", true, juce::roundToInt (zoom * 100) == percent, [this, percent] { setZoom ((float) percent / 100); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (zoomButton).withDeletionCheck (*this));
+}
+
+void MainComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto at = e.getEventRelativeTo (this).getPosition();
+    if (! (e.mods.isCommandDown() || e.mods.isCtrlDown()) || ! viewport.isVisible() || ! viewport.getBounds().contains (at))
+        return;
+    const auto delta = w.isReversed ? -w.deltaY : w.deltaY;
+    if (w.isSmooth || std::abs (delta) < 0.1f) // a touchpad
+        setZoom (zoom * std::exp (delta), at);
+    else
+        stepZoom (delta > 0 ? 1 : -1, at);
+}
+
+void MainComponent::mouseMagnify (const juce::MouseEvent& e, float factor)
+{
+    if (const auto at = e.getEventRelativeTo (this).getPosition(); viewport.isVisible() && viewport.getBounds().contains (at))
+        setZoom (zoom * factor, at);
 }
 
 /** Where something dropped at p goes, as a position among the cards other than `ignore`. */
@@ -650,6 +749,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('t')) { setTunerVisible (! tuner.isVisible()); return true; }
     if (k == juce::KeyPress ('m')) { setMuted (! session.engine.muted); return true; }
     if (k == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0)) { savePresetAs(); return true; }
+    if (k.getModifiers().isCommandDown())
+    {
+        const auto code = k.getKeyCode();
+        if (code == '+' || code == '=' || code == juce::KeyPress::numberPadAdd)      { stepZoom (1); return true; }
+        if (code == '-' || code == '_' || code == juce::KeyPress::numberPadSubtract) { stepZoom (-1); return true; }
+        if (code == '0' || code == juce::KeyPress::numberPad0)                       { setZoom (1); return true; }
+    }
     if (k == juce::KeyPress::pageDownKey || k == juce::KeyPress::pageUpKey)
     {
         stepPreset (k == juce::KeyPress::pageDownKey ? 1 : -1);
@@ -806,6 +912,11 @@ void MainComponent::retranslate()
     aboutButton.setButtonText (tr (u8"정보", u8"About"));
     aboutButton.setTooltip (tr (u8"언어, 버전, 개인정보 처리방침, 라이선스", u8"Language, version, privacy policy, licences"));
     for (auto [b, title] : { std::pair { &addToA, tr (u8"A 갈래에 블록 추가", u8"Add a block to lane A") }, { &addToB, tr (u8"B 갈래에 블록 추가", u8"Add a block to lane B") } })
+    {
+        b->setTitle (title);
+        b->setTooltip (title);
+    }
+    for (auto [b, title] : { std::pair { &zoomOut, tr (u8"블록 작게", u8"Smaller blocks") }, { &zoomIn, tr (u8"블록 크게", u8"Larger blocks") }, { &zoomButton, tr (u8"블록 크기", u8"Size of the blocks") } })
     {
         b->setTitle (title);
         b->setTooltip (title);

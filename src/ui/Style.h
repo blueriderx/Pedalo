@@ -121,7 +121,7 @@ public:
         // Bipolar controls fill from their centre, so "no change" looks like no change.
         const auto from = s.getMinimum() < 0 && s.getMaximum() > 0 ? start + (float) s.valueToProportionOfLength (0.0) * (end - start) : start;
 
-        if (s.getProperties().contains ("knob")) // on a built-in block: marks printed on the case, those up to the value in full
+        if (s.getProperties().contains ("knob")) // on a block: marks printed on the case, those up to the value in full
         {
             const auto ink = s.findColour (juce::Slider::textBoxTextColourId);
             if (radius > 12)
@@ -224,8 +224,19 @@ public:
         repaint();
     }
 
+    struct Dial : juce::Slider
+    {
+        using Slider::Slider;
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (e.mods.isCommandDown() || e.mods.isCtrlDown()) // zooms the chain
+                Component::mouseWheelMove (e, w);
+            else
+                Slider::mouseWheelMove (e, w);
+        }
+    };
     std::function<void (float)> onChange;
-    juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    Dial slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
 
 private:
     juce::String caption;
@@ -235,20 +246,10 @@ private:
 class PowerButton : public juce::Button
 {
 public:
-    explicit PowerButton (juce::Colour c) : Button ("Power"), colour (c) { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
+    PowerButton() : Button ("Power") { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
-        if (lamp != LampStyle::flat)
-        {
-            paintLamp (g, getLocalBounds().toFloat(), lamp, colour, getToggleState(), over);
-            return;
-        }
-        const auto r = getLocalBounds().toFloat().reduced (5.0f);
-        g.setColour (getToggleState() ? colour : over ? dim : outline.brighter (0.2f));
-        juce::Path p;
-        p.addCentredArc (r.getCentreX(), r.getCentreY(), r.getWidth() / 2, r.getHeight() / 2, 0, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
-        g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.drawLine (r.getCentreX(), r.getY() - 1, r.getCentreX(), r.getCentreY(), 2.2f);
+        paintLamp (g, getLocalBounds().toFloat(), lamp, colour, getToggleState(), over);
     }
 
     void setSkin (const Skin& s)
@@ -260,6 +261,6 @@ public:
 
 private:
     juce::Colour colour;
-    LampStyle lamp = LampStyle::flat;
+    LampStyle lamp = LampStyle::stomp;
 };
 } // namespace style

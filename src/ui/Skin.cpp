@@ -22,6 +22,12 @@ Skin pedal (M material, D motif, juce::uint32 body, juce::uint32 ink, juce::uint
     return s;
 }
 
+Skin withScreen (Skin s, juce::uint32 colour)
+{
+    s.screen = juce::Colour (colour);
+    return s;
+}
+
 Skin amp (M material, juce::uint32 body, juce::uint32 ink, juce::uint32 panel, juce::uint32 panelInk, juce::uint32 knob, juce::uint32 mark, juce::uint32 lamp, KnobStyle style)
 {
     auto s = pedal (material, D::none, body, ink, knob, mark, lamp, style);
@@ -194,6 +200,7 @@ void drawMotif (juce::Graphics& g, D motif, juce::Rectangle<float> r, juce::Colo
                 g.fillRoundedRectangle (r.getX() + r.getWidth() * (float) i / 7, mid - h / 2, r.getWidth() * 0.07f, h, 2);
             }
             break;
+        case D::lanes: break; // paintFace()
         case D::plate: // a sheet hung in a frame
         {
             const auto frame = juce::Rectangle<float> (juce::jmin (78.0f, r.getWidth() - 4), r.getHeight() - 4).withRightX (right - 2).withY (r.getY() + 2);
@@ -250,6 +257,17 @@ void drawGrille (juce::Graphics& g, const Skin& s, juce::Rectangle<float> r)
     g.drawRoundedRectangle (r, 5, 3);
 }
 
+/** A small display, set into the case around the text. */
+void drawScreen (juce::Graphics& g, juce::Colour colour, juce::Rectangle<float> r)
+{
+    g.setColour (juce::Colours::white.withAlpha (0.16f));
+    g.fillRoundedRectangle (r.translated (0, 1), 5);
+    g.setGradientFill ({ juce::Colour (0xff0b0d0e), 0, r.getY(), juce::Colour (0xff0b0d0e).interpolatedWith (colour, 0.10f), 0, r.getBottom(), false });
+    g.fillRoundedRectangle (r, 5);
+    g.setColour (juce::Colours::black.withAlpha (0.8f));
+    g.drawRoundedRectangle (r, 5, 1.2f);
+}
+
 void corner (juce::Graphics& g, juce::Rectangle<float> r, bool left, bool top)
 {
     // A metal protector around the corner of the case
@@ -271,7 +289,7 @@ void corner (juce::Graphics& g, juce::Rectangle<float> r, bool left, bool top)
 }
 
 //==============================================================================
-const Skin* skinFor (const Block& b)
+const Skin& skinFor (const Block& b)
 {
     static const auto gate       = pedal (M::enamel,  D::none,    0xff39444e, 0xfff1f4f6, 0xff17191b, 0xffffffff, 0xff6fe39a);
     static const auto eq         = pedal (M::brushed, D::none,    0xff373350, 0xfff1eff8, 0xffd9dbe2, 0xff1b1b22, 0xffc9a4f2, KnobStyle::capped);
@@ -286,6 +304,12 @@ const Skin* skinFor (const Block& b)
     static const auto tremolo    = pedal (M::enamel,  D::pulse,   0xffe3d5b0, 0xff271e10, 0xff4a2a1b, 0xfffff3d6, 0xffff5b3a, KnobStyle::pointer);
     static const auto delay      = pedal (M::enamel,  D::echoes,  0xff722956, 0xfffdf3f9, 0xff17171a, 0xffffffff, 0xff7fe3ff);
     static const auto reverb     = pedal (M::brushed, D::plate,   0xff1d5356, 0xfff0fafa, 0xffd4d9db, 0xff14282a, 0xffa9f0ff, KnobStyle::capped);
+
+    // What plays files and plug-ins: rack units with a display
+    static const auto nam    = withScreen (pedal (M::brushed, D::none, 0xff363a40, 0xfff3f1ec, 0xff141517, 0xffffb454, 0xffffa733), 0xffffc774);
+    static const auto plugin = withScreen (pedal (M::brushed, D::none, 0xff2b3a55, 0xfff0f4fb, 0xffd5d9e0, 0xff1a2130, 0xff79a8ff, KnobStyle::capped), 0xffa9c8ff);
+    static const auto ir     = cabinet (M::tolex, 0xff2a3034, 0xffeff3f4, 0xff9fb4b0, 1, 1, 1);
+    static const auto mix    = pedal (M::enamel, D::lanes, 0xff4b2f3f, 0xfffdf2f7, 0xff17171a, 0xffffffff, 0xffff9cc4);
 
     // In the order of AmpBlock's and CabinetBlock's models
     static const std::vector<Skin> amps {
@@ -304,31 +328,34 @@ const Skin* skinFor (const Block& b)
         cabinet (M::tolex, 0xff22303a, 0xfff0f5f8, 0xffc4c9cc, 2, 2, 1),
         cabinet (M::tolex, 0xff1a1a1c, 0xfff1f1f1, 0xff8f969d, 2, 2, 1),
     };
-    const auto ofModel = [&b] (const std::vector<Skin>& skins) { return &skins[(size_t) juce::jlimit (0, (int) skins.size() - 1, juce::roundToInt (b.param ("model")->get()))]; };
+    const auto ofModel = [&b] (const std::vector<Skin>& skins) -> const Skin& { return skins[(size_t) juce::jlimit (0, (int) skins.size() - 1, juce::roundToInt (b.param ("model")->get()))]; };
 
     switch (b.type)
     {
-        case BlockType::gate:       return &gate;
-        case BlockType::eq:         return &eq;
-        case BlockType::compressor: return &compressor;
-        case BlockType::wah:        return &wah;
-        case BlockType::fuzz:       return &fuzz;
-        case BlockType::overdrive:  return &overdrive;
-        case BlockType::distortion: return &distortion;
-        case BlockType::sustainer:  return &sustainer;
-        case BlockType::phaser:     return &phaser;
-        case BlockType::chorus:     return &chorus;
-        case BlockType::tremolo:    return &tremolo;
-        case BlockType::delay:      return &delay;
-        case BlockType::reverb:     return &reverb;
+        case BlockType::gate:       return gate;
+        case BlockType::eq:         return eq;
+        case BlockType::compressor: return compressor;
+        case BlockType::wah:        return wah;
+        case BlockType::fuzz:       return fuzz;
+        case BlockType::overdrive:  return overdrive;
+        case BlockType::distortion: return distortion;
+        case BlockType::sustainer:  return sustainer;
+        case BlockType::phaser:     return phaser;
+        case BlockType::chorus:     return chorus;
+        case BlockType::tremolo:    return tremolo;
+        case BlockType::delay:      return delay;
+        case BlockType::reverb:     return reverb;
         case BlockType::amp:        return ofModel (amps);
         case BlockType::cabinet:    return ofModel (cabinets);
-        case BlockType::nam: case BlockType::ir: case BlockType::plugin: case BlockType::mix: break;
+        case BlockType::nam:        return nam;
+        case BlockType::ir:         return ir;
+        case BlockType::plugin:     return plugin;
+        case BlockType::mix:        break;
     }
-    return nullptr;
+    return mix;
 }
 
-juce::Image paintFace (const Skin& s, juce::Rectangle<int> card, juce::Rectangle<int> motifArea, juce::Rectangle<int> panelArea, juce::Rectangle<int> grilleArea, float scale)
+juce::Image paintFace (const Skin& s, juce::Rectangle<int> card, juce::Rectangle<int> detailArea, juce::Rectangle<int> panelArea, juce::Rectangle<int> grilleArea, float scale)
 {
     // A software image: the grain is written straight into its pixels
     juce::Image image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) card.getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) card.getHeight() * scale)), true, juce::SoftwareImageType());
@@ -357,8 +384,25 @@ juce::Image paintFace (const Skin& s, juce::Rectangle<int> card, juce::Rectangle
 
     juce::Graphics g (image);
     g.addTransform (juce::AffineTransform::scale (scale));
-    if (! motifArea.isEmpty())
-        drawMotif (g, s.motif, motifArea.toFloat(), s.ink);
+    if (! detailArea.isEmpty())
+    {
+        if (s.hasScreen())
+            drawScreen (g, s.screen, detailArea.expanded (4, 3).toFloat());
+        else
+            drawMotif (g, s.motif, detailArea.toFloat(), s.ink);
+    }
+    if (s.motif == D::lanes && ! panelArea.isEmpty())
+    {
+        // What belongs to A on the left, what belongs to B on the right, down to the buttons
+        const auto both = panelArea.withTrimmedTop ((panelArea.getHeight() - 36) / 3).toFloat();
+        for (auto strip : { both.withWidth (both.getWidth() / 2 - 2), both.withLeft (both.getCentreX() + 2) })
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.22f));
+            g.fillRoundedRectangle (strip, 6);
+            g.setColour (s.ink.withAlpha (0.16f));
+            g.drawRoundedRectangle (strip.reduced (0.5f), 6, 1);
+        }
+    }
     if (s.speakerRows > 0 && ! grilleArea.isEmpty())
         drawGrille (g, s, grilleArea.toFloat());
 
@@ -406,7 +450,6 @@ void paintKnob (juce::Graphics& g, juce::Point<float> c, float radius, float ang
 
     switch (style)
     {
-        case KnobStyle::flat:
         case KnobStyle::fluted:
             light (face, radius);
             fluted (radius);

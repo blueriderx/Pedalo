@@ -21,11 +21,11 @@ public:
     void sync();    // after the block's state changed without the block being replaced
     void refresh(); // called a few times a second, for live indicators
 
-    /** The painted case of a built-in block, and where on it is written in which colour. */
+    /** The painted case, and where on it is written in which colour. */
     juce::Image face (float scale) const;
-    const style::Skin* skin() const { return style::skinFor (*block); }
+    const style::Skin& skin() const { return style::skinFor (*block); }
     juce::Rectangle<int> textArea() const { return detailArea; }
-    juce::Rectangle<int> panelArea() const; // around the knobs
+    juce::Rectangle<int> panelArea() const; // around the knobs and buttons
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;

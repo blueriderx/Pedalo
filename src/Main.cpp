@@ -160,6 +160,7 @@ private:
                 midi.fromXml (*xml);
             main = std::make_unique<MainComponent> (session, devices, plugins, scanner, midi, folders);
             main->setMuted (engine.muted);
+            main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
             main->onLanguageChanged = [this] { saveSettings(); };
             window = std::make_unique<Window> (*main);
 
@@ -219,6 +220,7 @@ private:
             juce::XmlElement settings ("SETTINGS");
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
+            settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
             settings.setAttribute ("language", language::toString (language::choice()));
             settings.writeTo (folders.settings());
         }

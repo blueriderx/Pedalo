@@ -51,7 +51,7 @@ Parts partsOf (const Block& b)
 } // namespace
 
 BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
-    : block (std::move (b)), session (s), listener (l), colour (colourFor (block->type)), power (colour)
+    : block (std::move (b)), session (s), listener (l), colour (colourFor (block->type))
 {
     const auto uid = block->uid;
 
@@ -140,18 +140,16 @@ void BlockCard::sync()
     }
     else if (isModelBlock())
         main.setButtonText (block->param ("model")->choices[juce::roundToInt (block->param ("model")->get())]);
-    if (auto* s = skin())
+    const auto& s = skin();
+    power.setSkin (s);
+    for (auto* k : knobs)
+        k->setSkin (s);
+    for (auto* t : toggles)
     {
-        power.setSkin (*s);
-        for (auto* k : knobs)
-            k->setSkin (*s);
-        for (auto* t : toggles)
-        {
-            t->setColour (juce::TextButton::buttonOnColourId, s->panelInk);
-            t->setColour (juce::TextButton::textColourOnId, s->panel);
-        }
-        removeButton.setColour (juce::TextButton::textColourOffId, s->ink);
+        t->setColour (juce::TextButton::buttonOnColourId, s.panelInk);
+        t->setColour (juce::TextButton::textColourOnId, s.panel);
     }
+    removeButton.setColour (juce::TextButton::textColourOffId, s.ink);
     resized();
     repaint();
 }
@@ -161,13 +159,16 @@ juce::Rectangle<int> BlockCard::panelArea() const
     juce::Rectangle<int> area;
     for (auto* k : knobs)
         area = area.getUnion (k->getBounds());
+    if (! area.isEmpty())
+        for (auto* t : toggles)
+            area = area.getUnion (t->getBounds().expanded (3));
     return area.isEmpty() ? area : area.expanded (3, 2).getIntersection (getLocalBounds().reduced (4));
 }
 
 juce::Image BlockCard::face (float scale) const
 {
-    const auto grille = block->type == BlockType::cabinet ? curveArea : juce::Rectangle<int>();
-    return paintFace (*skin(), getLocalBounds(), detailArea, panelArea(), grille, scale);
+    const auto grille = isCabinet (block->type) ? curveArea : juce::Rectangle<int>();
+    return paintFace (skin(), getLocalBounds(), detailArea, panelArea(), grille, scale);
 }
 
 int BlockCard::heightFor (const Block& b)
@@ -341,39 +342,25 @@ void BlockCard::refresh()
 
 void BlockCard::paint (juce::Graphics& g)
 {
-    const auto r = getLocalBounds().toFloat().reduced (1.0f);
     const auto active = ! block->bypassed && ! block->faulted;
-    const auto* s = skin();
-    if (s != nullptr)
+    const auto& s = skin();
+    // Kept as a picture: lamps and readings repaint a few times a second, and knobs whenever they turn
+    if (const auto scale = juce::jlimit (0.5f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        faceImage.isNull() || faceSkin != &s || std::abs (faceScale - scale) > 0.001f)
     {
-        // Kept as a picture: lamps and readings repaint a few times a second, and knobs whenever they turn
-        const auto scale = juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-        if (faceImage.isNull() || faceSkin != s || std::abs (faceScale - scale) > 0.01f)
-        {
-            faceImage = face (scale);
-            faceSkin = s;
-            faceScale = scale;
-        }
-        g.drawImage (faceImage, getLocalBounds().toFloat());
+        faceImage = face (scale);
+        faceSkin = &s;
+        faceScale = scale;
     }
-    else
-    {
-        g.setColour (panel);
-        g.fillRoundedRectangle (r, 9.0f);
-        g.setColour (outline);
-        g.drawRoundedRectangle (r, 9.0f, 1.0f);
-        g.setColour (active ? colour : outline);
-        g.fillRoundedRectangle (r.getX() + 12, r.getY(), r.getWidth() - 24, 3.0f, 1.5f);
-    }
-    const auto print = s != nullptr ? s->ink : text, smallPrint = s != nullptr ? s->faint() : dim;
+    g.drawImage (faceImage, getLocalBounds().toFloat());
 
-    g.setColour (active || s != nullptr ? print : dim);
+    g.setColour (s.ink);
     g.setFont (font (16.0f, true));
     g.drawFittedText (title(), 42, 10, getWidth() - 76, 28, juce::Justification::centredLeft, 1, 0.8f);
 
     if (block->midi)
     {
-        g.setColour (smallPrint);
+        g.setColour (s.faint());
         g.setFont (font (12.5f));
         g.drawText (block->midi.describe(), getLocalBounds().reduced (10, 6).removeFromBottom (18), juce::Justification::centred);
     }
@@ -384,7 +371,7 @@ void BlockCard::paint (juce::Graphics& g)
         const auto lamp = area.removeFromTop (18).withSizeKeepingCentre (10, 10);
         g.setColour (gateOpen && active ? good : background);
         g.fillEllipse (lamp);
-        g.setColour (smallPrint);
+        g.setColour (s.faint());
         g.setFont (font (12.5f));
         g.drawText (gateOpen ? "OPEN" : "CLOSED", area.removeFromTop (18), juce::Justification::centred);
         return;
@@ -393,7 +380,7 @@ void BlockCard::paint (juce::Graphics& g)
     if (hasCurve())
         paintCurve (g, curveArea.toFloat());
 
-    g.setColour (block->error.isNotEmpty() ? danger : smallPrint);
+    g.setColour (block->error.isNotEmpty() ? s.hasScreen() ? danger : s.ink : s.detailInk());
     g.setFont (font (13.0f));
     const auto maxLines = juce::jmax (1, detailArea.getHeight() / 16);
     auto lines = juce::StringArray::fromLines (details());
@@ -404,10 +391,8 @@ void BlockCard::paint (juce::Graphics& g)
 
 void BlockCard::paintOverChildren (juce::Graphics& g)
 {
-    if (skin() == nullptr && ! dragging)
-        return;
     const auto r = getLocalBounds().toFloat().reduced (1.0f);
-    if (skin() != nullptr && (block->bypassed || block->faulted)) // switched off: in the shade
+    if (block->bypassed || block->faulted) // switched off: in the shade
     {
         g.setColour (background.withAlpha (0.45f));
         g.fillRoundedRectangle (r, 9.0f);
@@ -422,7 +407,7 @@ void BlockCard::paintOverChildren (juce::Graphics& g)
 void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
 {
     // A cabinet has its grille there, darkened a little for the curve
-    g.setColour (block->type == BlockType::cabinet ? background.withAlpha (0.35f) : background);
+    g.setColour (isCabinet (block->type) ? background.withAlpha (0.35f) : background);
     g.fillRoundedRectangle (r, 5.0f);
     r.reduce (4, 4);
 
@@ -430,9 +415,9 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
     g.setFont (font (10.5f));
     for (auto [freq, label] : { std::pair { 100.0, "100" }, { 1000.0, "1k" }, { 10000.0, "10k" } })
     {
-        g.setColour (block->type == BlockType::cabinet ? text.withAlpha (0.18f) : raised);
+        g.setColour (isCabinet (block->type) ? text.withAlpha (0.18f) : raised);
         g.drawVerticalLine ((int) xFor (freq), r.getY(), r.getBottom());
-        g.setColour (block->type == BlockType::cabinet ? text : dim);
+        g.setColour (isCabinet (block->type) ? text : dim);
         g.drawText (label, (int) xFor (freq) + 3, (int) r.getBottom() - 13, 30, 13, juce::Justification::left);
     }
 

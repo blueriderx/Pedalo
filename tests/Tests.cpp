@@ -1141,13 +1141,55 @@ static void testUi (const juce::File& snapshots)
                 float worst = 100;
                 juce::String where;
                 double slowest = 0;
-                juce::Image sheet (juce::Image::ARGB, 1960, 1980, true, juce::SoftwareImageType());
+                juce::Image sheet (juce::Image::ARGB, 1960, 2400, true, juce::SoftwareImageType());
                 juce::Graphics sheetGraphics (sheet);
                 sheetGraphics.fillAll (style::background);
                 int x = 10, y = 10;
                 auto types = pedals;
                 types.push_back (BlockType::gate);
                 types.push_back (BlockType::eq);
+                types.push_back (BlockType::nam);
+                types.push_back (BlockType::ir);
+                const auto inspect = [&] (const BlockPtr& block, int m2)
+                {
+                    BlockCard card (s, block, host);
+                    card.setSize (BlockCard::widthFor (*block), BlockCard::heightFor (*block));
+                    const auto start = juce::Time::getMillisecondCounterHiRes();
+                    const auto face = card.face (1);
+                    slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - start);
+                    const auto measure = [&] (juce::Rectangle<int> area, juce::Colour ink, const char* part)
+                    {
+                        std::vector<float> ratios;
+                        area = area.getIntersection (face.getBounds());
+                        for (int py = area.getY(); py < area.getBottom(); ++py)
+                            for (int px = area.getX(); px < area.getRight(); ++px)
+                            {
+                                const auto under = luminance (face.getPixelAt (px, py)), over = luminance (ink);
+                                ratios.push_back ((juce::jmax (under, over) + 0.05f) / (juce::jmin (under, over) + 0.05f));
+                            }
+                        if (ratios.empty())
+                            return;
+                        std::sort (ratios.begin(), ratios.end());
+                        if (const auto low = ratios[ratios.size() / 20]; low < worst)
+                        {
+                            worst = low;
+                            where = block->displayName() + " " + juce::String (m2) + " " + part;
+                        }
+                    };
+                    const auto& skin = card.skin();
+                    measure ({ 42, 10, card.getWidth() - 76, 28 }, skin.ink, "title");
+                    measure (card.textArea(), skin.hasScreen() ? skin.screen : skin.faint(), "text");
+                    measure (card.panelArea().reduced (4), skin.panelInk, "knobs");
+                    if (x + card.getWidth() > sheet.getWidth())
+                    {
+                        x = 10;
+                        y += 400;
+                    }
+                    juce::Graphics::ScopedSaveState state (sheetGraphics);
+                    sheetGraphics.setOrigin (x, y);
+                    card.paintEntireComponent (sheetGraphics, true);
+                    x += card.getWidth() + 10;
+                };
                 for (auto type : types)
                 {
                     const auto block = s.find (s.add (type, -1, Lane::main));
@@ -1157,50 +1199,23 @@ static void testUi (const juce::File& snapshots)
                     {
                         if (model != nullptr)
                             model->set ((float) m2);
-                        BlockCard card (s, *shared, host);
-                        card.setSize (BlockCard::widthFor (*block), BlockCard::heightFor (*block));
-                        const auto start = juce::Time::getMillisecondCounterHiRes();
-                        const auto face = card.face (1);
-                        slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - start);
-                        const auto measure = [&] (juce::Rectangle<int> area, juce::Colour ink, const char* part)
-                        {
-                            std::vector<float> ratios;
-                            area = area.getIntersection (face.getBounds());
-                            for (int py = area.getY(); py < area.getBottom(); ++py)
-                                for (int px = area.getX(); px < area.getRight(); ++px)
-                                {
-                                    const auto under = luminance (face.getPixelAt (px, py)), over = luminance (ink);
-                                    ratios.push_back ((juce::jmax (under, over) + 0.05f) / (juce::jmin (under, over) + 0.05f));
-                                }
-                            if (ratios.empty())
-                                return;
-                            std::sort (ratios.begin(), ratios.end());
-                            if (const auto low = ratios[ratios.size() / 20]; low < worst)
-                            {
-                                worst = low;
-                                where = block->displayName() + " " + juce::String (m2) + " " + part;
-                            }
-                        };
-                        const auto& skin = *card.skin();
-                        measure ({ 42, 10, card.getWidth() - 76, 28 }, skin.ink, "title");
-                        measure (card.textArea(), skin.faint(), "text");
-                        measure (card.panelArea().reduced (4), skin.panelInk, "knobs");
-                        if (x + card.getWidth() > sheet.getWidth())
-                        {
-                            x = 10;
-                            y += 400;
-                        }
-                        juce::Graphics::ScopedSaveState state (sheetGraphics);
-                        sheetGraphics.setOrigin (x, y);
-                        card.paintEntireComponent (sheetGraphics, true);
-                        x += card.getWidth() + 10;
+                        inspect (*shared, m2);
                     }
                     s.remove (block->uid);
                 }
                 check (worst >= 4.5f, "Everything written on the built-in blocks has a contrast of at least " + juce::String (worst, 1) + " (" + where + ")");
                 check (slowest < 60, "Painting a case takes at most " + juce::String (slowest, 1) + " ms, and is done once");
+                {
+                    juce::PluginDescription description;
+                    description.name = "Some Plug-in";
+                    description.manufacturerName = "Its maker";
+                    description.pluginFormatName = "VST3";
+                    description.version = "1.0";
+                    inspect (std::make_shared<PluginBlock> (description, juce::MemoryBlock()), 0);
+                    inspect (std::make_shared<MixBlock>(), 0);
+                }
                 x = 10;
-                y = 1590;
+                y = 2000;
                 for (auto type : { BlockType::overdrive, BlockType::phaser, BlockType::amp, BlockType::cabinet }) // switched off
                 {
                     const auto uid = s.add (type, -1, Lane::main);
@@ -1227,6 +1242,92 @@ static void testUi (const juce::File& snapshots)
             pump (60);
             check (cardsFit(), "Pedal cards fit a small window");
             snap ("pedals-small");
+            {
+                // Zoom: by wheel, keys and menu; what is under the pointer stays there, everything stays reachable
+                juce::Viewport* view = nullptr;
+                std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* v = dynamic_cast<juce::Viewport*> (&c); v != nullptr && view == nullptr) view = v; for (auto* child : c.getChildren()) look (*child); };
+                look (m);
+                const auto cardOf = [&] (size_t index)
+                {
+                    BlockCard* found = nullptr;
+                    std::function<void (juce::Component&)> visit = [&] (juce::Component& c) { if (auto* b = dynamic_cast<BlockCard*> (&c); b != nullptr && b->block == s.blocks()[index]) found = b; for (auto* child : c.getChildren()) visit (*child); };
+                    visit (m);
+                    return found;
+                };
+                const auto shown = [&] (size_t index) { auto* c = cardOf (index); return m.getLocalArea (c, c->getLocalBounds()); };
+                const auto wheel = [&] (juce::Component& over, float delta, juce::ModifierKeys mods, bool reversed = false)
+                {
+                    const auto now = juce::Time::getCurrentTime() + juce::RelativeTime::milliseconds (juce::Random::getSystemRandom().nextInt (100000));
+                    const juce::Point<float> at (20, 40);
+                    const juce::MouseEvent e2 (juce::Desktop::getInstance().getMainMouseSource(), at, mods, 0, 0, 0, 0, 0, &over, &over, now, at, now, 0, false);
+                    over.mouseWheelMove (e2, { 0, delta, reversed, false, false });
+                };
+                const auto height = shown (0).getHeight();
+                auto* second = cardOf (1);
+                const auto before2 = m.getLocalPoint (second, juce::Point<float> (20, 40));
+                wheel (*second, 0.47f, juce::ModifierKeys::ctrlModifier);
+                wheel (*second, 0.47f, juce::ModifierKeys::ctrlModifier);
+                // The second event is at the same place in the card, which has moved by a pixel at most
+                const auto after = m.getLocalPoint (second, juce::Point<float> (20, 40));
+                check (std::abs (m.getZoom() - 1.2f) < 0.001f && std::abs (shown (0).getHeight() - 1.2 * height) < 3 && std::abs (before2.x - after.x) < 3, // upwards there is nothing to scroll
+                       "Ctrl and the wheel enlarge the cards around the pointer (" + juce::String (m.getZoom(), 2) + ", moved " + juce::String (std::abs (before2.x - after.x), 1) + " px sideways)");
+                {
+                    juce::Slider* slider = nullptr;
+                    std::function<void (juce::Component&)> visit = [&] (juce::Component& c) { if (auto* x = dynamic_cast<juce::Slider*> (&c); x != nullptr && slider == nullptr) slider = x; for (auto* child : c.getChildren()) visit (*child); };
+                    visit (*second);
+                    const auto value = slider->getValue();
+                    wheel (*slider, -0.47f, juce::ModifierKeys::ctrlModifier);
+                    const auto kept = juce::exactlyEqual (slider->getValue(), value) && std::abs (m.getZoom() - 1.1f) < 0.001f;
+                    wheel (*slider, 0.47f, {});
+                    check (kept && slider->getValue() > value && std::abs (m.getZoom() - 1.1f) < 0.001f, "... also over a knob, which turns only without Ctrl");
+                }
+                m.keyPressed (juce::KeyPress ('0', juce::ModifierKeys::commandModifier, 0));
+                const auto usual = juce::exactlyEqual (m.getZoom(), 1.0f) && shown (0).getHeight() == height;
+                m.keyPressed (juce::KeyPress ('=', juce::ModifierKeys::commandModifier, 0));
+                m.keyPressed (juce::KeyPress ('+', juce::ModifierKeys::commandModifier, 0));
+                m.keyPressed (juce::KeyPress ('-', juce::ModifierKeys::commandModifier, 0));
+                check (usual && std::abs (m.getZoom() - 1.1f) < 0.001f, "Ctrl with +, - and 0 zoom as well");
+
+                m.setZoom (9);
+                view->setViewPosition (100000, 100000);
+                const auto last = shown (s.blocks().size() - 1), room = m.getLocalArea (view, view->getLocalBounds());
+                check (juce::exactlyEqual (m.getZoom(), 2.0f) && cardsFit() && room.expanded (1).contains (last.getBottomRight()), "At 200 % the end of the last card can be reached by scrolling");
+                snap ("zoom-200");
+                m.setZoom (0);
+                check (juce::exactlyEqual (m.getZoom(), 0.5f) && cardsFit(), "The smallest size is 50 %");
+                snap ("zoom-50");
+
+                while (! s.blocks().empty())
+                    s.remove (s.blocks()[0]->uid);
+                loadFileChain (s);
+                s.split();
+                pump (60);
+                for (auto type : { BlockType::fuzz, BlockType::cabinet })
+                    s.add (type, -1, Lane::b);
+                m.setSize (1240, 640);
+                pump (60);
+                m.zoomToFit();
+                auto inView = true, whole = true;
+                for (size_t i = 0; i < s.blocks().size(); ++i)
+                {
+                    inView = inView && m.getLocalArea (view, view->getLocalBounds()).expanded (1).contains (shown (i));
+                    whole = whole && (s.blocks()[i]->type == BlockType::mix || cardOf (i)->getHeight() == BlockCard::heightFor (*s.blocks()[i]));
+                }
+                check (inView && whole, "Fitting shows the whole chain, with cards of their full height, at " + juce::String (juce::roundToInt (m.getZoom() * 100)) + " %");
+                snap ("zoom-fit");
+                m.setSize (375, 740);
+                snap ("zoom-phone");
+                m.setZoom (1);
+                while (! s.blocks().empty())
+                    s.remove (s.blocks()[0]->uid);
+                s.unsplit (Lane::main);
+                while (! s.blocks().empty())
+                    s.remove (s.blocks()[0]->uid);
+                for (auto type : pedals)
+                    s.add (type, -1, Lane::main);
+                m.setSize (820, 560);
+                pump (60);
+            }
             {
                 // The add menu itself, by keyboard: down to the entry whose submenu is wanted, right, down to the pedal, return
                 const auto pick = [&] (int downs, int inside, const juce::String& picture)
