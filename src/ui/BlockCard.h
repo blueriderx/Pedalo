@@ -21,7 +21,14 @@ public:
     void sync();    // after the block's state changed without the block being replaced
     void refresh(); // called a few times a second, for live indicators
 
+    /** The painted case of a built-in block, and where on it is written in which colour. */
+    juce::Image face (float scale) const;
+    const style::Skin* skin() const { return style::skinFor (*block); }
+    juce::Rectangle<int> textArea() const { return detailArea; }
+    juce::Rectangle<int> panelArea() const; // around the knobs
+
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -53,5 +60,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String shownLive; // details() as last drawn, for the blocks whose text changes while playing
     juce::Rectangle<int> curveArea, detailArea;
+    juce::Image faceImage; // face() as last drawn
+    float faceScale = 0;
+    const style::Skin* faceSkin = nullptr;
     bool dragging = false, scrolling = false, gateOpen = false; // scrolling: this touch was left to the viewport
 };

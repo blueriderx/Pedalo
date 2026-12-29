@@ -92,6 +92,7 @@ add_library(pedalo_core STATIC
   src/session/Session.h       src/session/Session.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/MidiController.h src/session/MidiController.cpp
+  src/ui/Skin.h src/ui/Skin.cpp
   src/ui/Style.h
   src/Language.h
   src/ui/AboutPanel.h    src/ui/AboutPanel.cpp

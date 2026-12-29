@@ -18,6 +18,7 @@ iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입�
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
 - **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 3종과 캐비닛 9종](#기본-앰프와-캐비닛)
+- **장비처럼 생긴 카드**: 내장 페달, 앰프, 캐비닛마다 다른 디자인. 앰프와 캐비닛은 모델을 바꾸면 겉모습도 바뀜
 - **내장 블록**: 노이즈 게이트, EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
@@ -225,6 +226,7 @@ iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **preview
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
 - **Built-in amps and cabinets**: [three amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
+- **Cards that look like gear**: every built-in pedal, amp and cabinet has its own design, and amps and cabinets change theirs with the model
 - **Built-in blocks**: noise gate, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)

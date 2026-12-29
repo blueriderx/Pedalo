@@ -1130,6 +1130,99 @@ static void testUi (const juce::File& snapshots)
             pump (60);
             check (s.blocks().size() == pedals.size() && cardsFit(), "Pedal cards are as high as their contents, not as the window");
             snap ("pedals");
+            {
+                // What is written on the cases can be read (WCAG: 4.5), measured on the painted picture; and painting is quick
+                struct Host : BlockCard::Listener { void cardDragged (BlockCard&, const juce::MouseEvent&, bool) override {} void openEditor (int) override {} } host;
+                const auto luminance = [] (juce::Colour c)
+                {
+                    const auto part = [] (float v) { return v <= 0.04045f ? v / 12.92f : std::pow ((v + 0.055f) / 1.055f, 2.4f); };
+                    return 0.2126f * part (c.getFloatRed()) + 0.7152f * part (c.getFloatGreen()) + 0.0722f * part (c.getFloatBlue());
+                };
+                float worst = 100;
+                juce::String where;
+                double slowest = 0;
+                juce::Image sheet (juce::Image::ARGB, 1960, 1980, true, juce::SoftwareImageType());
+                juce::Graphics sheetGraphics (sheet);
+                sheetGraphics.fillAll (style::background);
+                int x = 10, y = 10;
+                auto types = pedals;
+                types.push_back (BlockType::gate);
+                types.push_back (BlockType::eq);
+                for (auto type : types)
+                {
+                    const auto block = s.find (s.add (type, -1, Lane::main));
+                    const auto shared = std::find_if (s.blocks().begin(), s.blocks().end(), [&] (auto& b) { return b.get() == block.get(); });
+                    auto* model = block->param ("model");
+                    for (int m2 = 0; m2 < (model != nullptr ? model->choices.size() : 1); ++m2)
+                    {
+                        if (model != nullptr)
+                            model->set ((float) m2);
+                        BlockCard card (s, *shared, host);
+                        card.setSize (BlockCard::widthFor (*block), BlockCard::heightFor (*block));
+                        const auto start = juce::Time::getMillisecondCounterHiRes();
+                        const auto face = card.face (1);
+                        slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - start);
+                        const auto measure = [&] (juce::Rectangle<int> area, juce::Colour ink, const char* part)
+                        {
+                            std::vector<float> ratios;
+                            area = area.getIntersection (face.getBounds());
+                            for (int py = area.getY(); py < area.getBottom(); ++py)
+                                for (int px = area.getX(); px < area.getRight(); ++px)
+                                {
+                                    const auto under = luminance (face.getPixelAt (px, py)), over = luminance (ink);
+                                    ratios.push_back ((juce::jmax (under, over) + 0.05f) / (juce::jmin (under, over) + 0.05f));
+                                }
+                            if (ratios.empty())
+                                return;
+                            std::sort (ratios.begin(), ratios.end());
+                            if (const auto low = ratios[ratios.size() / 20]; low < worst)
+                            {
+                                worst = low;
+                                where = block->displayName() + " " + juce::String (m2) + " " + part;
+                            }
+                        };
+                        const auto& skin = *card.skin();
+                        measure ({ 42, 10, card.getWidth() - 76, 28 }, skin.ink, "title");
+                        measure (card.textArea(), skin.faint(), "text");
+                        measure (card.panelArea().reduced (4), skin.panelInk, "knobs");
+                        if (x + card.getWidth() > sheet.getWidth())
+                        {
+                            x = 10;
+                            y += 400;
+                        }
+                        juce::Graphics::ScopedSaveState state (sheetGraphics);
+                        sheetGraphics.setOrigin (x, y);
+                        card.paintEntireComponent (sheetGraphics, true);
+                        x += card.getWidth() + 10;
+                    }
+                    s.remove (block->uid);
+                }
+                check (worst >= 4.5f, "Everything written on the built-in blocks has a contrast of at least " + juce::String (worst, 1) + " (" + where + ")");
+                check (slowest < 60, "Painting a case takes at most " + juce::String (slowest, 1) + " ms, and is done once");
+                x = 10;
+                y = 1590;
+                for (auto type : { BlockType::overdrive, BlockType::phaser, BlockType::amp, BlockType::cabinet }) // switched off
+                {
+                    const auto uid = s.add (type, -1, Lane::main);
+                    s.setBypassed (uid, true);
+                    const auto shared = std::find_if (s.blocks().begin(), s.blocks().end(), [&] (auto& b) { return b->uid == uid; });
+                    BlockCard card (s, *shared, host);
+                    card.setSize (BlockCard::widthFor (**shared), BlockCard::heightFor (**shared));
+                    juce::Graphics::ScopedSaveState state (sheetGraphics);
+                    sheetGraphics.setOrigin (x, y);
+                    card.paintEntireComponent (sheetGraphics, true);
+                    x += card.getWidth() + 10;
+                    s.remove (uid);
+                }
+                if (snapshots != juce::File())
+                {
+                    const auto f = snapshots.getChildFile ("skins.png");
+                    f.deleteFile();
+                    juce::FileOutputStream stream (f);
+                    juce::PNGImageFormat().writeImageToStream (sheet, stream);
+                }
+                pump (60);
+            }
             m.setSize (820, 560);
             pump (60);
             check (cardsFit(), "Pedal cards fit a small window");

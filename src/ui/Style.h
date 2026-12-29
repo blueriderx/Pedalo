@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Language.h"
+#include "Skin.h"
 #include "engine/Block.h"
 
 namespace style
@@ -119,6 +120,23 @@ public:
 
         // Bipolar controls fill from their centre, so "no change" looks like no change.
         const auto from = s.getMinimum() < 0 && s.getMaximum() > 0 ? start + (float) s.valueToProportionOfLength (0.0) * (end - start) : start;
+
+        if (s.getProperties().contains ("knob")) // on a built-in block: marks printed on the case, those up to the value in full
+        {
+            const auto ink = s.findColour (juce::Slider::textBoxTextColourId);
+            if (radius > 12)
+                for (int i = 0; i <= 10; ++i)
+                {
+                    const auto a = start + (float) i * (end - start) / 10;
+                    const auto lit = a >= juce::jmin (from, angle) - 0.01f && a <= juce::jmax (from, angle) + 0.01f;
+                    g.setColour (ink.withAlpha (lit ? 1.0f : 0.35f));
+                    g.drawLine ({ c.getPointOnCircumference (radius - 2.5f, a), c.getPointOnCircumference (radius + 2.0f, a) }, lit ? 2.2f : 1.4f);
+                }
+            paintKnob (g, c, juce::jmax (4.0f, radius - 5.5f), angle, (KnobStyle) (int) s.getProperties()["knob"],
+                       s.findColour (juce::Slider::thumbColourId), s.findColour (juce::Slider::trackColourId), s.isMouseOverOrDragging());
+            return;
+        }
+
         juce::Path track, value;
         track.addCentredArc (c.x, c.y, radius, radius, 0, start, end, true);
         value.addCentredArc (c.x, c.y, radius, radius, 0, juce::jmin (from, angle), juce::jmax (from, angle), true);
@@ -191,9 +209,19 @@ public:
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (18)); }
     void paint (juce::Graphics& g) override
     {
-        g.setColour (dim);
+        g.setColour (captionColour);
         g.setFont (font (13.0f));
         g.drawText (caption, getLocalBounds().removeFromTop (18), juce::Justification::centred);
+    }
+
+    void setSkin (const Skin& s)
+    {
+        captionColour = s.panelInk;
+        slider.getProperties().set ("knob", (int) s.knobStyle);
+        slider.setColour (juce::Slider::textBoxTextColourId, s.panelInk);
+        slider.setColour (juce::Slider::thumbColourId, s.knob);
+        slider.setColour (juce::Slider::trackColourId, s.mark);
+        repaint();
     }
 
     std::function<void (float)> onChange;
@@ -201,6 +229,7 @@ public:
 
 private:
     juce::String caption;
+    juce::Colour captionColour = dim;
 };
 
 class PowerButton : public juce::Button
@@ -209,6 +238,11 @@ public:
     explicit PowerButton (juce::Colour c) : Button ("Power"), colour (c) { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
+        if (lamp != LampStyle::flat)
+        {
+            paintLamp (g, getLocalBounds().toFloat(), lamp, colour, getToggleState(), over);
+            return;
+        }
         const auto r = getLocalBounds().toFloat().reduced (5.0f);
         g.setColour (getToggleState() ? colour : over ? dim : outline.brighter (0.2f));
         juce::Path p;
@@ -217,7 +251,15 @@ public:
         g.drawLine (r.getCentreX(), r.getY() - 1, r.getCentreX(), r.getCentreY(), 2.2f);
     }
 
+    void setSkin (const Skin& s)
+    {
+        colour = s.lamp;
+        lamp = s.lampStyle;
+        repaint();
+    }
+
 private:
     juce::Colour colour;
+    LampStyle lamp = LampStyle::flat;
 };
 } // namespace style
