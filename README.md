@@ -8,8 +8,7 @@
 
 ### 다운로드
 
-- Windows 10 1809 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
-- macOS 12 이상: [0.1.1 설치 파일](https://github.com/blueriderx/Pedalo/releases/tag/v0.1.1) (0.2.0은 아직 없음. 소스에서 빌드할 수 있음)
+Windows 10 1809 이상, macOS 12 이상: [설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
 
 ### 기능
 
@@ -149,8 +148,7 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 ### Download
 
-- Windows 10 1809 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
-- macOS 12 or later: [version 0.1.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.1.1) (0.2.0 is not available yet, but can be built from source)
+Windows 10 1809 or later, macOS 12 or later: [installer](https://github.com/blueriderx/Pedalo/releases/latest)
 
 ### Features
 
