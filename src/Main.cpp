@@ -27,6 +27,11 @@ public:
             return;
         }
        #endif
+       #if JUCE_ANDROID
+        // Like the iPhone: phones stay upright, tablets (shorter side 600 dp or more) turn freely.
+        if (const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay(); d != nullptr && juce::jmin (d->totalArea.getWidth(), d->totalArea.getHeight()) < 600)
+            juce::Desktop::getInstance().setOrientationsEnabled (juce::Desktop::upright);
+       #endif
         rig = std::make_unique<Rig>();
     }
 

@@ -59,9 +59,20 @@ public:
         setColour (juce::TextButton::textColourOnId, background);
        #if JUCE_ANDROID
         // JUCE 9.0.7 copies the whole 32 MB CJK font for each Hangul fallback there, until the app runs out of memory: use that font for all text.
-        // shortcut: fixed system path and no bold; drop when JUCE's cloneWithVariableSettings (juce_Fonts_android.cpp) stops copying.
+        // shortcut: fixed system path; drop when JUCE's cloneWithVariableSettings (juce_Fonts_android.cpp) stops copying.
         if (juce::MemoryBlock data; juce::File ("/system/fonts/NotoSansCJK-Regular.ttc").loadFileAsData (data))
-            setDefaultSansSerifTypeface (juce::Typeface::createSystemTypefaceFor (data.getData(), data.getSize()));
+        {
+            const auto regular = juce::Typeface::createSystemTypefaceFor (data.getData(), data.getSize());
+            setDefaultSansSerifTypeface (regular);
+            // The font is variable: bold is the same data at weight 700, made once here (each clone copies the 32 MB).
+            const auto weight = juce::FontFeatureTag::fromString ("wght");
+            if (const auto axes = regular != nullptr ? regular->getSupportedVariables() : juce::Span<const juce::FontFeatureTag>();
+                std::find (axes.begin(), axes.end(), weight) != axes.end())
+            {
+                const juce::FontVariableSetting boldWeight[] { { weight, 700.0f } };
+                bold = regular->cloneWithVariableSettings (boldWeight);
+            }
+        }
        #else
         setDefaultSansSerifTypefaceName (fontName);
        #endif
@@ -106,6 +117,18 @@ public:
         g.setColour (text);
         g.drawLine ({ c.getPointOnCircumference (knob * 0.45f, angle), c.getPointOnCircumference (knob * 0.88f, angle) }, 2.5f);
     }
+
+#if JUCE_ANDROID
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
+    {
+        if (bold != nullptr && f.isBold() && f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName())
+            return bold;
+        return LookAndFeel_V4::getTypefaceForFont (f);
+    }
+
+private:
+    juce::Typeface::Ptr bold;
+#endif
 };
 
 /** Rotary control with a caption, bound to a BlockParam or to an atomic. */
