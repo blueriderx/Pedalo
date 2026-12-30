@@ -2,12 +2,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Language.h"
 #include "Skin.h"
+#include "Gear.h"
 #include "engine/Block.h"
 
 namespace style
 {
-inline const juce::Colour background { 0xff15171a }, panel { 0xff202429 }, raised { 0xff2b3037 }, outline { 0xff3a4149 },
-                          text { 0xffe9ecef }, dim { 0xff9aa4ae }, accent { 0xfff2a33c }, danger { 0xffff6b5e }, good { 0xff5fd08a };
+inline const juce::Colour background { 0xff0b1114 }, panel { 0xff111a1f }, raised { 0xff1b262c }, outline { 0xff31404a },
+                          text { 0xffe9ecef }, dim { 0xff9aa4ae }, accent { 0xfff2a33c }, active { 0xff3d9eea }, danger { 0xffff6b5e }, good { 0xff5fd08a };
 
 inline juce::Colour colourFor (BlockType t)
 {
@@ -52,6 +53,77 @@ inline const juce::String fontName { "Malgun Gothic" };
 inline juce::Font font (float height, bool bold = false)
 {
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
+}
+
+enum class Icon { none, tuner, midi, audio, save, add, mute };
+
+/** Line drawings for the buttons around the chain. */
+inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
+{
+    juce::Path p;
+    const auto at = [r] (float x, float y) { return r.getRelativePoint (x, y); };
+    switch (icon)
+    {
+        case Icon::none: return;
+        case Icon::tuner: // a fork
+            p.startNewSubPath (at (0.24f, 0.04f));
+            p.lineTo (at (0.24f, 0.36f));
+            p.quadraticTo (at (0.26f, 0.60f), at (0.50f, 0.60f));
+            p.quadraticTo (at (0.74f, 0.60f), at (0.76f, 0.36f));
+            p.lineTo (at (0.76f, 0.04f));
+            p.startNewSubPath (at (0.50f, 0.60f));
+            p.lineTo (at (0.50f, 0.96f));
+            break;
+        case Icon::midi: // the socket
+            p.addEllipse (r.reduced (r.getWidth() * 0.05f));
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto c = r.getCentre().getPointOnCircumference (r.getWidth() * 0.25f, juce::MathConstants<float>::pi * (float) (i - 2) / 4);
+                p.addEllipse (juce::Rectangle<float> (1.2f, 1.2f).withCentre (c.translated (0, r.getHeight() * 0.06f)));
+            }
+            break;
+        case Icon::save: // a disk
+            p.startNewSubPath (at (0.06f, 0.06f));
+            for (auto [x, y] : { std::pair { 0.72f, 0.06f }, { 0.94f, 0.28f }, { 0.94f, 0.94f }, { 0.06f, 0.94f } })
+                p.lineTo (at (x, y));
+            p.closeSubPath();
+            p.startNewSubPath (at (0.28f, 0.08f));
+            p.lineTo (at (0.28f, 0.34f));
+            p.lineTo (at (0.64f, 0.34f));
+            p.lineTo (at (0.64f, 0.08f));
+            p.startNewSubPath (at (0.26f, 0.92f));
+            p.lineTo (at (0.26f, 0.58f));
+            p.lineTo (at (0.74f, 0.58f));
+            p.lineTo (at (0.74f, 0.92f));
+            break;
+        case Icon::add:
+            p.startNewSubPath (at (0.50f, 0.10f));
+            p.lineTo (at (0.50f, 0.90f));
+            p.startNewSubPath (at (0.10f, 0.50f));
+            p.lineTo (at (0.90f, 0.50f));
+            break;
+        case Icon::mute: // a speaker and a cross
+            p.startNewSubPath (at (0.04f, 0.34f));
+            for (auto [x, y] : { std::pair { 0.22f, 0.34f }, { 0.50f, 0.10f }, { 0.50f, 0.90f }, { 0.22f, 0.66f }, { 0.04f, 0.66f } })
+                p.lineTo (at (x, y));
+            p.closeSubPath();
+            p.startNewSubPath (at (0.68f, 0.35f));
+            p.lineTo (at (0.98f, 0.65f));
+            p.startNewSubPath (at (0.98f, 0.35f));
+            p.lineTo (at (0.68f, 0.65f));
+            break;
+        case Icon::audio: // three faders
+            for (auto [x, y] : { std::pair { 0.16f, 0.66f }, { 0.50f, 0.30f }, { 0.84f, 0.56f } })
+            {
+                p.startNewSubPath (at (x, 0.04f));
+                p.lineTo (at (x, 0.96f));
+                p.startNewSubPath (at (x - 0.13f, y));
+                p.lineTo (at (x + 0.13f, y));
+            }
+            break;
+    }
+    g.setColour (colour);
+    g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 class LookAndFeel : public juce::LookAndFeel_V4
@@ -103,6 +175,42 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
         const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+        if (b.getProperties().contains ("toggle")) // on a picture
+        {
+            paintGearToggle (g, r.getCentre(), (float) b.getProperties()["toggle"], b.getToggleState(), over);
+            if (b.hasKeyboardFocus (true))
+            {
+                g.setColour (accent);
+                g.drawRoundedRectangle (r, 5.0f, 1.0f);
+            }
+            return;
+        }
+        if (b.getProperties().contains ("ghost")) // on a picture: over the plate with the name, or beside it
+        {
+            const auto arrow = isArrow (b);
+            g.setColour (arrow ? juce::Colours::black.withAlpha (down ? 0.75f : over ? 0.6f : 0.42f) : juce::Colours::white.withAlpha (down ? 0.25f : over ? 0.14f : 0.0f));
+            g.fillRoundedRectangle (r, 5.0f);
+            if (b.hasKeyboardFocus (true))
+            {
+                g.setColour (accent);
+                g.drawRoundedRectangle (r, 5.0f, 1.0f);
+            }
+            return;
+        }
+        if (b.getProperties().contains ("bar") && ! (b.getToggleState() && b.isColourSpecified (juce::TextButton::buttonOnColourId))) // what is on has a line under it, or its own colour
+        {
+            const auto on = b.getToggleState();
+            g.setColour (down ? raised.brighter (0.15f) : over || on ? raised : panel);
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (b.hasKeyboardFocus (true) ? accent : on ? text.withAlpha (0.55f) : outline);
+            g.drawRoundedRectangle (r, 6.0f, 1.0f);
+            if (on)
+            {
+                g.setColour (active);
+                g.fillRoundedRectangle (r.withSizeKeepingCentre (r.getWidth() * 0.5f, 3).withBottomY (r.getBottom() + 0.5f), 1.5f);
+            }
+            return;
+        }
         auto c = b.findColour (b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);
         g.setColour (down ? c.brighter (0.2f) : over ? c.brighter (0.1f) : c);
         g.fillRoundedRectangle (r, 5.0f);
@@ -112,8 +220,34 @@ public:
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
     {
+        if (b.getProperties().contains ("toggle")) // it is in the picture
+            return;
+        if (b.getProperties().contains ("ghost") && ! isArrow (b))
+        {
+            if (const auto label = juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["label"]); ! label.isTransparent()) // else the name is in the picture
+            {
+                g.setColour (label.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.45f));
+                g.setFont (font (14.0f, true));
+                g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 0), juce::Justification::centred, 1, 0.7f);
+            }
+            return;
+        }
+        if (const auto icon = (Icon) (int) b.getProperties()["icon"]; icon != Icon::none)
+        {
+            const auto colour = b.getToggleState() || over ? text : text.withAlpha (0.82f);
+            if (b.getWidth() <= b.getHeight() + 8) // a square: the words are in its tooltip
+                return paintIcon (g, icon, b.getLocalBounds().toFloat().withSizeKeepingCentre (17, 17), colour);
+            g.setFont (getTextButtonFont (b, b.getHeight()));
+            const auto wanted = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), b.getButtonText());
+            auto r = b.getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin ((float) b.getWidth() - 10, wanted + 22), (float) b.getHeight());
+            paintIcon (g, icon, r.removeFromLeft (15).withSizeKeepingCentre (icon == Icon::add ? 12.0f : 15.0f, icon == Icon::add ? 12.0f : 15.0f), icon == Icon::add ? accent : colour);
+            r.removeFromLeft (7);
+            g.setColour (colour);
+            g.drawFittedText (b.getButtonText(), r.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+            return;
+        }
         const auto back = b.getButtonText() == juce::String (u8"◀");
-        if (! back && b.getButtonText() != juce::String (u8"▶"))
+        if (! isArrow (b))
             return juce::LookAndFeel_V4::drawButtonText (g, b, over, down);
 
         // Drawn, not written: in the iOS font these are too wide for the button and turn into "...".
@@ -125,6 +259,8 @@ public:
         g.fillPath (p);
     }
 
+    static bool isArrow (const juce::Button& b) { return b.getButtonText() == juce::String (u8"◀") || b.getButtonText() == juce::String (u8"▶"); }
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s) override
     {
         const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
@@ -135,6 +271,9 @@ public:
 
         // Bipolar controls fill from their centre, so "no change" looks like no change.
         const auto from = s.getMinimum() < 0 && s.getMaximum() > 0 ? start + (float) s.valueToProportionOfLength (0.0) * (end - start) : start;
+
+        if (const auto kind = s.getProperties()["gear"].toString(); kind.isNotEmpty())
+            return paintGearKnob (g, kind, c, juce::jmax (3.0f, radius - 2.0f), angle, s.isMouseOverOrDragging());
 
         if (s.getProperties().contains ("knob")) // on a block: marks printed on the case, those up to the value in full
         {
@@ -221,12 +360,24 @@ public:
         addAndMakeVisible (slider);
     }
 
-    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (18)); }
+    /** With the name and the value to the right of the knob, for a low bar. */
+    void setBeside (bool shouldBeBeside)
+    {
+        beside = shouldBeBeside;
+        slider.setTextBoxStyle (beside ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow, false, 74, 18);
+        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        resized();
+        repaint();
+    }
+
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (gear == nullptr && ! beside ? 18 : 0)); }
     void paint (juce::Graphics& g) override
     {
+        if (gear != nullptr) // the caption is in the picture
+            return;
         g.setColour (captionColour);
-        g.setFont (font (13.0f));
-        g.drawText (caption, getLocalBounds().removeFromTop (18), juce::Justification::centred);
+        g.setFont (font (beside ? 12.0f : 13.0f));
+        g.drawText (caption, beside ? getLocalBounds().removeFromRight (74).withHeight (getHeight() / 2 - 8) : getLocalBounds().removeFromTop (18), juce::Justification::centred);
     }
 
     void setSkin (const Skin& s)
@@ -236,6 +387,17 @@ public:
         slider.setColour (juce::Slider::textBoxTextColourId, s.panelInk);
         slider.setColour (juce::Slider::thumbColourId, s.knob);
         slider.setColour (juce::Slider::trackColourId, s.mark);
+        repaint();
+    }
+
+    /** On a picture (or not, with nullptr): only the knob and its value. Comes after setSkin(). */
+    void setGear (const Gear* newGear)
+    {
+        gear = newGear;
+        slider.getProperties().set ("gear", gear != nullptr ? gear->knob : juce::String());
+        if (gear != nullptr)
+            slider.setColour (juce::Slider::textBoxTextColourId, gear->ink);
+        resized();
         repaint();
     }
 
@@ -256,14 +418,33 @@ public:
 private:
     juce::String caption;
     juce::Colour captionColour = dim;
+    bool beside = false;
+    const Gear* gear = nullptr;
 };
 
 class PowerButton : public juce::Button
 {
 public:
     PowerButton() : Button ("Power") { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
-    void paintButton (juce::Graphics& g, bool over, bool) override
+    void paintButton (juce::Graphics& g, bool over, bool down) override
     {
+        if (gear != nullptr) // the lamp is elsewhere on the picture
+        {
+            const auto r = getLocalBounds().toFloat();
+            if (! gear->isPedal)
+                paintGearToggle (g, r.getCentre(), radius, getToggleState(), over);
+            else if (over || down)
+            {
+                g.setColour (down ? juce::Colours::black.withAlpha (0.28f) : juce::Colours::white.withAlpha (0.10f));
+                g.fillRoundedRectangle (r, juce::jmin (radius, 30.0f) * (radius > 30 ? 0.35f : 1.0f));
+            }
+            if (hasKeyboardFocus (true))
+            {
+                g.setColour (accent);
+                g.drawRoundedRectangle (r.reduced (0.5f), 6, 1);
+            }
+            return;
+        }
         paintLamp (g, getLocalBounds().toFloat(), lamp, colour, getToggleState(), over);
     }
 
@@ -274,7 +455,16 @@ public:
         repaint();
     }
 
+    void setGear (const Gear* newGear, float newRadius = 0)
+    {
+        gear = newGear;
+        radius = newRadius;
+        repaint();
+    }
+
 private:
+    const Gear* gear = nullptr;
+    float radius = 0;
     juce::Colour colour;
     LampStyle lamp = LampStyle::stomp;
 };

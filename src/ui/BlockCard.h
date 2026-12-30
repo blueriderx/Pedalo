@@ -3,7 +3,8 @@
 #include "Style.h"
 
 /** One block of the chain, drawn as a pedal-like card. */
-class BlockCard : public juce::Component
+class BlockCard : public juce::Component,
+                  public juce::TooltipClient
 {
 public:
     struct Listener
@@ -25,8 +26,10 @@ public:
     juce::Image face (float scale) const;
     const style::Skin& skin() const { return style::skinFor (*block); }
     juce::Rectangle<int> textArea() const { return detailArea; }
+    const style::Gear* picture() const { return gear; } // nullptr when the card is painted
     juce::Rectangle<int> panelArea() const; // around the knobs and buttons
 
+    juce::String getTooltip() override { return gear != nullptr || detailArea.getHeight() < 16 ? details() : juce::String(); } // otherwise it is on the case
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
@@ -44,6 +47,13 @@ private:
     void chooseModel (int index);
     void showModels();
     void layoutMixer (juce::Rectangle<int>);
+    void layoutGear();
+    void showGear();
+    void paintGear (juce::Graphics&);
+    juce::String gearText() const;
+    void showRemoveButton();
+    juce::Point<float> onCard (juce::Point<float> p) const { return p * gearScale + gearOrigin; } // from places on the picture
+    juce::Rectangle<int> onCard (juce::Rectangle<float> r) const { return (r * gearScale + gearOrigin).toNearestInt(); }
     bool isCompact() const { return block->lane != Lane::main; } // lower: there are two rows
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
     bool isModelBlock() const { return block->type == BlockType::amp || block->type == BlockType::cabinet; } // the same row, for what is built in
@@ -58,8 +68,15 @@ private:
     juce::OwnedArray<style::Knob> knobs;
     juce::OwnedArray<juce::TextButton> toggles;
     std::unique_ptr<juce::FileChooser> chooser;
+    void refreshLearning (GateBlock&);
+    int learningProgress = 0;                  // the gate's, as last seen
+    juce::uint32 learningSince = 0;            // when that, or the state, last changed
+    GateBlock::Learning learningShown = GateBlock::Learning::idle;
     juce::String shownLive; // details() as last drawn, for the blocks whose text changes while playing
     juce::Rectangle<int> curveArea, detailArea;
+    const style::Gear* gear = nullptr; // the picture it is shown as
+    float gearScale = 1;               // smaller than 1 only in a window too low for it
+    juce::Point<float> gearOrigin;
     juce::Image faceImage; // face() as last drawn
     float faceScale = 0;
     const style::Skin* faceSkin = nullptr;

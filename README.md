@@ -24,10 +24,10 @@
 - **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
-- **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 3종과 캐비닛 9종](#기본-앰프와-캐비닛)
-- **장비처럼 생긴 카드**: 페달, 앰프, 캐비닛마다 다른 디자인. 앰프와 캐비닛은 모델을 바꾸면 겉모습도 바뀜
+- **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 7종과 캐비닛 9종](#기본-앰프와-캐비닛)
+- **실물 같은 장비 그림**: 페달 11종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
-- **내장 블록**: 노이즈 게이트, EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
+- **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
@@ -39,9 +39,11 @@
 
 ### 사용법
 
+위쪽 버튼은 왼쪽부터 저장, `+ 블록`(블록 추가), 튜너, MIDI, 오디오 설정입니다. 마우스를 올리면 이름이 나오고, 켜진 것은 밑줄로 표시됩니다. 입력, 템포, 출력, 음소거는 아래쪽 바에 있습니다.
+
 1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
-3. `+ 블록 추가` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
+3. `+ 블록` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
 4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
 
 | 키 | 동작 |
@@ -55,6 +57,10 @@
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
 
+#### 노이즈 게이트 학습
+
+노이즈 게이트의 `학습`을 누르고 줄을 막은 채 4초 기다리면, 그때 들린 잡음에 맞춰 `Threshold`가 정해집니다. 첫 1초는 손을 옮길 시간이라 재지 않습니다. 도중에 줄이 울리거나 입력 신호가 없으면 값을 바꾸지 않고 이유를 알려 줍니다. 기타, 픽업, 입력 게인을 바꿨다면 다시 학습하세요. 정해진 값은 `Threshold` 노브로 고칠 수 있고, `저장`을 눌러야 프리셋에 남습니다.
+
 #### 기본 앰프와 캐비닛
 
 처음 실행하면 노이즈 게이트, 앰프, 캐비닛이 놓여 있습니다. 카드의 ◀ ▶나 이름을 눌러 모델을 바꿉니다. `.nam`이나 IR 파일을 이 카드에 끌어다 놓으면 그 자리에 파일이 들어갑니다.
@@ -64,8 +70,12 @@
 | US Clean | Fender Twin Reverb (AB763), 노멀 채널 |
 | Tweed Crunch | Fender Bassman 5F6-A, Marshall 1959 |
 | British Lead | Marshall JCM800 2203, 미국 판매용 6550 출력관 |
+| US Deluxe | Fender Deluxe Reverb (AB763), 리버브와 비브라토 제외 |
+| British Plexi | Marshall 1959 Super Lead, 리드 채널, EL34 |
+| British Chime | Vox AC30 톱 부스트. 원래 미드 노브가 없고, `Mid` 5가 원래 회로에 해당 |
+| Modern Lead | Soldano SLO-100 오버드라이브 채널, 이펙트 루프 제외 |
 
-진공관은 Koren의 식, 톤단은 회로의 부품값으로 계산합니다. 자료에 없는 값은 흔히 쓰는 값으로 채웠고, 위상 반전단과 스피커 부하는 단순화했습니다. 마스터가 원래 없는 앞의 두 앰프에도 `Master`를 넣었습니다. 모노입니다.
+진공관은 Koren의 식, 톤단은 회로의 부품값으로 계산합니다. 자료에 없는 값은 흔히 쓰는 값으로 채웠고, 위상 반전단과 스피커 부하는 단순화했습니다. `British Lead`와 `Modern Lead`를 뺀 앰프에는 원래 마스터가 없지만 `Master`를 넣었습니다. 실제 앰프를 측정해 비교한 것은 아닙니다. 모노입니다.
 
 캐비닛은 두 종류입니다.
 
@@ -75,7 +85,7 @@
 
 #### 내장 이펙터
 
-`+ 블록 추가`에서 고릅니다. 컴프레서, 와우, 드라이브는 앰프 앞에, 나머지는 체인 끝에 들어갑니다.
+`+ 블록`에서 고릅니다. 컴프레서, 와우, 드라이브는 앰프 앞에, 나머지는 체인 끝에 들어갑니다.
 
 | 블록 | 바탕이 된 회로·자료 | 만든 방법 |
 |---|---|---|
@@ -95,7 +105,7 @@
 
 #### A/B 두 갈래
 
-1. `+ 블록 추가` → `A/B 두 갈래로 나누기`를 누르면 마지막 NAM부터 캐비닛 IR까지 A 갈래로 들어가고, 빈 B 갈래와 `A/B Mix` 카드가 생깁니다.
+1. `+ 블록` → `A/B 두 갈래로 나누기`를 누르면 마지막 NAM부터 캐비닛 IR까지 A 갈래로 들어가고, 빈 B 갈래와 `A/B Mix` 카드가 생깁니다.
 2. 갈래 끝의 `+`를 누르거나, 카드나 파일을 원하는 줄로 끌어다 놓습니다. 비워 둔 갈래는 나누기 전 소리를 그대로 섞습니다.
 3. `A/B Mix`에서 비율(`A - B`), 볼륨, 팬을 맞춥니다. 섞었을 때 저음이 빠지면 `Invert B`를 눌러 보세요. 전원 버튼을 끄면 A만 들리며, 풋스위치로도 지정할 수 있습니다.
 4. IR 두 개를 섞으려면 갈래마다 IR을 하나씩 넣습니다. 앰프 하나에 IR 두 개를 쓰려면 앰프를 나누는 곳 앞으로 옮깁니다.
@@ -134,7 +144,7 @@ cmake --build build --config Release --parallel
 cmake --build build --config Release --target installer
 ```
 
-기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다.
+기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다. 장비 그림은 Blender와 Pillow가 있으면 `python assets\gear\make_gear.py "<blender.exe 경로>" [이름…]`으로 다시 만듭니다. 만들어진 그림이 저장소에 있으므로 빌드에는 필요 없습니다.
 
 #### macOS
 
@@ -242,10 +252,10 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
-- **Built-in amps and cabinets**: [three amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
-- **Cards that look like gear**: every pedal, amp and cabinet has its own design, and amps and cabinets change theirs with the model
+- **Built-in amps and cabinets**: [seven amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
+- **Gear that looks real**: 11 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
-- **Built-in blocks**: noise gate, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
+- **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
@@ -257,9 +267,11 @@ The previews have only been checked in the simulator and the emulator, not on re
 
 ### How to use
 
+The buttons at the top are, from the left: save, `+ Block` (adds a block), tuner, MIDI and audio settings. Point at one to see its name; a line under it means it is on. Input, tempo, output and mute are in the bar at the bottom.
+
 1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn `Mute` off.
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
-3. Run `+ Add block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
+3. Run `+ Block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
 4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
 
 | Key | Action |
@@ -273,6 +285,10 @@ The previews have only been checked in the simulator and the emulator, not on re
 
 Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
 
+#### Noise gate learning
+
+Press `Learn` on the noise gate and keep the strings damped for 4 seconds: `Threshold` is set to the noise that was heard. The first second doesn't count, so there is time to move your hand. If a string rings meanwhile, or there is no input signal, nothing changes and the card says why. Learn again after changing the guitar, the pickup or the input gain. The result can be adjusted with the `Threshold` knob, and stays in the preset once you press `Save`.
+
 #### Built-in amps and cabinets
 
 The first start has a noise gate, an amp and a cabinet in the chain. Change the model with ◀ ▶ on the card, or by clicking its name. Drop a `.nam` or IR file on such a card and the file takes its place.
@@ -282,8 +298,12 @@ The first start has a noise gate, an amp and a cabinet in the chain. Change the 
 | US Clean | Fender Twin Reverb (AB763), normal channel |
 | Tweed Crunch | Fender Bassman 5F6-A, Marshall 1959 |
 | British Lead | Marshall JCM800 2203, with the 6550s of the amps sold in the USA |
+| US Deluxe | Fender Deluxe Reverb (AB763), without reverb and vibrato |
+| British Plexi | Marshall 1959 Super Lead, lead channel, EL34 |
+| British Chime | Vox AC30 with top boost. The original has no middle control; `Mid` at 5 is the original circuit |
+| Modern Lead | Soldano SLO-100, overdrive channel, without the effects loop |
 
-The valves are computed with Koren's equations and the tone stacks from their part values. Values that the sources don't give are usual ones; the phase inverter and the speaker's load are simplified. The first two amps have a `Master` too, although the originals don't. They are mono.
+The valves are computed with Koren's equations and the tone stacks from their part values. Values that the sources don't give are usual ones; the phase inverter and the speaker's load are simplified. All but `British Lead` and `Modern Lead` have a `Master` that the originals don't. None has been compared with measurements of a real amp. They are mono.
 
 There are two kinds of cabinets.
 
@@ -293,7 +313,7 @@ There are two kinds of cabinets.
 
 #### Built-in effects
 
-Choose them under `+ Add block`. The compressor, the wah and the drives go in front of the amp, the others to the end of the chain.
+Choose them under `+ Block`. The compressor, the wah and the drives go in front of the amp, the others to the end of the chain.
 
 | Block | Circuit or source | How it is made |
 |---|---|---|
@@ -313,7 +333,7 @@ None of them has been compared with measurements of a real pedal. The four drive
 
 #### Lanes A and B
 
-1. `+ Add block` → `Split into lanes A and B` moves everything from the last NAM to the cabinet IR into lane A, and adds an empty lane B and an `A/B Mix` card.
+1. `+ Block` → `Split into lanes A and B` moves everything from the last NAM to the cabinet IR into lane A, and adds an empty lane B and an `A/B Mix` card.
 2. Press the `+` at the end of a lane, or drag a card or file to the row you want. A lane left empty mixes in the sound from before the split.
 3. Set the balance (`A - B`), levels and pan on `A/B Mix`. If the low end disappears when mixing, try `Invert B`. Its power button leaves only A, and can be assigned to a footswitch.
 4. To blend two IRs, put one in each lane. To use both with a single amp, move the amp in front of the split.
@@ -343,7 +363,7 @@ cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
 ```
 
-The result is `build\Pedalo_artefacts\Release\Pedalo.exe`. With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, this makes `build\installer\Pedalo-<version>-Setup.exe`:
+The result is `build\Pedalo_artefacts\Release\Pedalo.exe`. With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, this makes `build\installer\Pedalo-<version>-Setup.exe` with the command below. The gear pictures are in the repository; with Blender and Pillow, `python assets\gear\make_gear.py "<path to blender.exe>" [names…]` renders them again.
 
 ```powershell
 cmake --build build --config Release --target installer

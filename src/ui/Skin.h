@@ -2,8 +2,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Block.h"
 
-// What the blocks look like: painted pedals, amps, cabinets and rack units. Everything is drawn here; there are no pictures
-// and no maker's names or marks.
+// What the blocks look like when they are painted: files, plug-ins and tools, and everything that is in a lane. The built-in
+// pedals, amps and cabinets on the shared path are pictures instead (Gear.h). There are no maker's names or marks.
 
 namespace style
 {

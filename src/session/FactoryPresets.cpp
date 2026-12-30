@@ -15,7 +15,7 @@ struct Preset
     std::vector<Part> chain;
 };
 
-// Amp models: 0 US Clean, 1 Tweed Crunch, 2 British Lead.
+// Amp models: 0 US Clean, 1 Tweed Crunch, 2 British Lead, 3 US Deluxe, 4 British Plexi, 5 British Chime, 6 Modern Lead.
 // Cabinet models: 0 2x12 Open US, 1 2x12 Open UK, 2 4x12 Closed Vintage, 3 4x12 Closed Modern.
 // The cabinet's level makes all presets equally loud; the test "amps" measures that.
 const std::vector<Preset>& presets()

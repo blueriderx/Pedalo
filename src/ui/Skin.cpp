@@ -316,6 +316,10 @@ const Skin& skinFor (const Block& b)
         amp (M::tolex, 0xff1d1f21, 0xffeef1f3, 0xff2b3640, 0xffeef3f6, 0xff131415, 0xffffffff, 0xffff4433, KnobStyle::skirted),
         amp (M::tweed, 0xffcba45e, 0xff241505, 0xffced2d5, 0xff17181a, 0xff161616, 0xfff7f3e6, 0xffff5a30, KnobStyle::pointer),
         amp (M::tolex, 0xff191a1b, 0xfff1efe8, 0xffcda650, 0xff1b1405, 0xff151515, 0xff1b1405, 0xffff3b2f, KnobStyle::capped),
+        amp (M::tolex, 0xffd6c8a6, 0xff241505, 0xff4a2a22, 0xfff6ede0, 0xfff0ead8, 0xff231b0f, 0xffff5a30, KnobStyle::skirted),
+        amp (M::tolex, 0xff5a1c20, 0xfff8ece4, 0xffcda650, 0xff1b1405, 0xff151515, 0xff1b1405, 0xffff3b2f, KnobStyle::capped),
+        amp (M::tolex, 0xff1b1c1e, 0xfff1efe8, 0xff7d3a26, 0xfffbeee6, 0xff161616, 0xfff7f3e6, 0xffff4433, KnobStyle::pointer),
+        amp (M::tolex, 0xff3c2554, 0xfff4eefb, 0xff1c1c20, 0xffeef0f4, 0xffc9ccd2, 0xff17181a, 0xffb48cff, KnobStyle::capped),
     };
     static const std::vector<Skin> cabinets {
         cabinet (M::tolex, 0xff1d1f21, 0xffeef1f3, 0xffb9c3cb, 1, 2, 1),

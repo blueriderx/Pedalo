@@ -21,6 +21,11 @@ void LevelMeter::update (float peak)
 void LevelMeter::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
+    if (r.getWidth() > r.getHeight()) // lying: the same, turned to the right
+    {
+        g.addTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::halfPi).translated (r.getWidth(), 0));
+        r = { r.getHeight(), r.getWidth() };
+    }
     const auto lamp = r.removeFromTop (8).reduced (0, 1);
     g.setColour (clipped ? danger : raised);
     g.fillRoundedRectangle (lamp, 2);
@@ -170,14 +175,24 @@ static constexpr int gap = 12, gutter = 40, cableY = 24, emptyRow = 170;
 
 void MainComponent::ChainStrip::paint (juce::Graphics& g)
 {
-    // The cable between the pedals
-    g.setColour (outline);
+    // The cable between the pedals: a black one, with a little light on it
+    const auto cable = [&g] (const juce::Path& p)
+    {
+        for (auto [colour, width, up] : { std::tuple { juce::Colour (0xff04080a), 6.0f, 0.0f }, { juce::Colour (0xff33424b), 3.6f, -0.4f }, { juce::Colour (0xff5d6f79), 1.0f, -1.2f } })
+        {
+            g.setColour (colour);
+            g.strokePath (p, juce::PathStrokeType (width), juce::AffineTransform::translation (0, up));
+        }
+    };
+    juce::Path straight;
+    straight.startNewSubPath (0, (float) cableY + 1.5f);
+    straight.lineTo ((float) getWidth(), (float) cableY + 1.5f);
     if (laneLeft == 0)
-        g.fillRect (0, cableY, getWidth(), 3);
+        cable (straight);
     else
     {
         const auto end = laneRight + gutter;
-        g.fillRect (0, cableY, getWidth(), 3);
+        cable (straight);
         const auto top = (float) cableY + 1.5f, bottom = (float) (laneTop (Lane::b) + cableY) + 1.5f;
         const auto from = (float) splitX, to = (float) laneLeft, back = (float) laneRight, joined = (float) end;
         juce::Path p;
@@ -185,7 +200,7 @@ void MainComponent::ChainStrip::paint (juce::Graphics& g)
         p.cubicTo (from + 24, top, to - 30, bottom, to, bottom);
         p.lineTo (back, bottom);
         p.lineTo (joined, bottom); // into the side of the mixer, which is as high as both rows
-        g.strokePath (p, juce::PathStrokeType (3.0f));
+        cable (p);
 
         for (auto lane : { Lane::a, Lane::b })
         {
@@ -233,9 +248,11 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     outputKnob.onChange = [&e] (float v) { e.outputGainDb = v; };
     bpmKnob.onChange = [&e] (float v) { e.bpm = v; };
 
-    addButton.setColour (juce::TextButton::buttonColourId, accent);
-    addButton.setColour (juce::TextButton::textColourOffId, background);
     muteButton.setColour (juce::TextButton::buttonOnColourId, danger);
+    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton })
+        b->getProperties().set ("bar", true);
+    previousPreset.onClick = [this] { stepPreset (-1); };
+    nextPreset.onClick = [this] { stepPreset (1); };
     addButton.onClick = [this] { showAddMenu(); };
     tunerButton.onClick = [this] { setTunerVisible (! tuner.isVisible()); };
     audioButton.onClick = [this] { showAudioSettings(); };
@@ -246,7 +263,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     presetBox.onChange = [this] { if (const auto i = presetBox.getSelectedId() - 1; juce::isPositiveAndBelow (i, presetFiles.size())) selectPreset (presetFiles[i]); };
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &muteButton, &presetBox, &inputBox,
+    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &presetBox, &inputBox,
                                                             &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
     addChildComponent (tuner);
@@ -347,28 +364,80 @@ juce::BorderSize<int> MainComponent::safeInsets()
 }
 
 // On a phone held upright the bars get taller, so that everything fits and fingers can hit it.
-static int topHeight (bool narrow) { return narrow ? 148 : 56; }
+static int topHeight (bool narrow) { return narrow ? 148 : 50; }
 static int bottomHeight (bool narrow) { return narrow ? 44 : 28; }
 
 void MainComponent::paint (juce::Graphics& g)
 {
     const auto narrow = isNarrow();
     auto r = insets.subtractedFrom (getLocalBounds());
-    g.fillAll (background);
+    g.drawImage (stage, getLocalBounds().toFloat());
+    const auto topBar = getLocalBounds().withBottom (r.getY() + topHeight (narrow)), bottomBar = getLocalBounds().withTop (r.getBottom() - bottomHeight (narrow));
     g.setColour (panel);
-    g.fillRect (getLocalBounds().withBottom (r.getY() + topHeight (narrow)));
-    g.fillRect (getLocalBounds().withTop (r.getBottom() - bottomHeight (narrow)));
+    g.fillRect (topBar);
+    g.fillRect (bottomBar);
+    g.setColour (outline.withAlpha (0.7f));
+    g.fillRect (topBar.withTop (topBar.getBottom() - 1));
+    g.fillRect (bottomBar.withHeight (1));
+    if (! dock.isEmpty()) // what belongs to the whole rig, on a plate of its own
+    {
+        g.setColour (panel.withAlpha (0.88f));
+        g.fillRoundedRectangle (dock.toFloat(), 8);
+        g.setColour (outline.withAlpha (0.7f));
+        g.drawRoundedRectangle (dock.toFloat().reduced (0.5f), 8, 1);
+    }
+
+    // The mark, a knob, and the name
+    const auto mark = juce::Rectangle<float> (20, 20).withCentre ({ (float) r.getX() + 24, (float) r.getY() + (narrow ? 24.0f : 25.0f) });
+    g.setColour (accent);
+    g.drawEllipse (mark.reduced (1), 2);
+    g.drawLine ({ mark.getCentre().getPointOnCircumference (2, 0.7f), mark.getCentre().getPointOnCircumference (8, 0.7f) }, 2.4f);
     g.setColour (text);
-    g.setFont (font (20, true));
-    g.drawText ("Pedalo", r.getX() + 18, r.getY(), 110, narrow ? 48 : 56, juce::Justification::centredLeft);
+    g.setFont (font (narrow ? 14.0f : 17.0f, true).withExtraKerningFactor (narrow ? 0.08f : 0.16f));
+    g.drawText ("PEDALO", r.getX() + 41, r.getY(), 96, narrow ? 48 : 50, juce::Justification::centredLeft);
+
+    const auto playing = devices.getCurrentAudioDevice() != nullptr && devices.getCurrentAudioDevice()->isPlaying();
+    g.setColour (playing ? good : danger);
+    g.fillEllipse (juce::Rectangle<float> (7, 7).withCentre ({ (float) r.getX() + 16, (float) r.getBottom() - (float) bottomHeight (narrow) / 2 }));
     g.setFont (font (13));
     const auto showingMessage = juce::Time::getMillisecondCounter() < messageUntil;
     g.setColour (showingMessage ? accent : dim);
-    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedRight (narrow ? 148 : 190), juce::Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedLeft (11).withTrimmedRight (narrow ? 148 : 190), juce::Justification::centredLeft, 1, 0.75f);
+}
+
+/** The dark room behind the gear: cold light from above, a warm lamp to either side, and the floor. */
+static juce::Image paintStage (int width, int height)
+{
+    // Small and stretched: there is nothing sharp in it. The noise keeps the slow gradients from showing steps.
+    const auto w = juce::jmax (1, width / 2), h = juce::jmax (1, height / 2);
+    juce::Image image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+    juce::Image::BitmapData data (image, juce::Image::BitmapData::writeOnly);
+    juce::Random random (1);
+    const auto lamp = [] (float x, float y, float cx, float cy, float rx, float ry) { const auto d = (x - cx) * (x - cx) / (rx * rx) + (y - cy) * (y - cy) / (ry * ry); return std::exp (-2 * d); };
+    for (int py = 0; py < h; ++py)
+        for (int px = 0; px < w; ++px)
+        {
+            const auto x = (float) px / (float) w, y = (float) py / (float) h;
+            const auto cold = 0.9f * lamp (x, y, 0.5f, -0.05f, 0.42f, 0.95f) + 0.5f * (lamp (x, y, 0.22f, 0.0f, 0.10f, 0.8f) + lamp (x, y, 0.78f, 0.0f, 0.10f, 0.8f));
+            const auto warm = 0.55f * (lamp (x, y, 0.0f, 0.92f, 0.34f, 0.30f) + lamp (x, y, 1.0f, 0.92f, 0.34f, 0.30f));
+            const auto floor = y > 0.84f ? 0.35f * (y - 0.84f) / 0.16f : 0.0f;
+            const auto grain = random.nextFloat() - 0.5f;
+            const auto channel = [grain] (float v) { return (juce::uint8) juce::jlimit (0, 255, juce::roundToInt (v + grain)); };
+            data.setPixelColour (px, py, juce::Colour (channel (9 + 14 * cold + 38 * warm + 6 * floor), channel (14 + 34 * cold + 19 * warm + 9 * floor), channel (17 + 44 * cold + 9 * warm + 11 * floor)));
+        }
+    return image;
 }
 
 void MainComponent::resized()
 {
+    if (stage.getWidth() != juce::jmax (1, getWidth() / 2) || stage.getHeight() != juce::jmax (1, getHeight() / 2))
+        stage = paintStage (getWidth(), getHeight());
+    dock = {};
+    const auto narrow = isNarrow();
+    for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
+        k->setBeside (! narrow);
+    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute } })
+        b->getProperties().set ("icon", (int) (narrow && b == &saveButton ? Icon::none : icon));
     insets = safeInsets();
     auto r = insets.subtractedFrom (getLocalBounds());
     for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent() })
@@ -379,13 +448,17 @@ void MainComponent::resized()
     {
         auto top = r.removeFromTop (topHeight (true)).reduced (12, 0);
         auto row = top.removeFromTop (48).reduced (0, 4);
-        row.removeFromLeft (100); // the title
+        row.removeFromLeft (112); // the title
         muteButton.setBounds (row.removeFromRight (84));
         row.removeFromRight (8);
         inputBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
         saveButton.setBounds (row.removeFromRight (72));
         row.removeFromRight (6);
+        previousPreset.setBounds (row.removeFromLeft (36));
+        row.removeFromLeft (4);
+        nextPreset.setBounds (row.removeFromRight (36));
+        row.removeFromRight (4);
         presetBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
         audioButton.setBounds (row.removeFromRight (112));
@@ -417,7 +490,7 @@ void MainComponent::resized()
         return;
     }
 
-    auto top = r.removeFromTop (56).reduced (14, 12);
+    auto top = r.removeFromTop (topHeight (false)).reduced (14, 8);
     auto bottom = r.removeFromBottom (28);
     aboutButton.setBounds (bottom.removeFromRight (72).reduced (8, 3));
     bottom.reduce (0, 3);
@@ -427,28 +500,43 @@ void MainComponent::resized()
     zoomOut.setBounds (bottom.removeFromRight (28));
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
-    top.removeFromLeft (112);
-    presetBox.setBounds (top.removeFromLeft (juce::jmin (230, top.getWidth() - 440)));
-    top.removeFromLeft (6);
-    saveButton.setBounds (top.removeFromLeft (60));
-    audioButton.setBounds (top.removeFromRight (104));
-    top.removeFromRight (6);
-    midiButton.setBounds (top.removeFromRight (56));
-    top.removeFromRight (6);
-    tunerButton.setBounds (top.removeFromRight (56));
-    top.removeFromRight (18);
-    addButton.setBounds (top.removeFromRight (116));
+    top.removeFromLeft (124);
+    for (auto* b : { &audioButton, &midiButton, &tunerButton })
+    {
+        b->setBounds (top.removeFromRight (34));
+        top.removeFromRight (6);
+    }
+    addButton.setBounds (top.removeFromRight (74)); // a little wider than its icon and word
+    top.removeFromRight (12);
+    // The preset in the middle of the window, or as near to it as there is room
+    const auto presetWidth = juce::jmin (430, top.getWidth());
+    auto preset = top.withWidth (presetWidth).withX (juce::jlimit (top.getX(), top.getRight() - presetWidth, getWidth() / 2 - presetWidth / 2));
+    previousPreset.setBounds (preset.removeFromLeft (34));
+    preset.removeFromLeft (4);
+    saveButton.setBounds (preset.removeFromRight (34));
+    preset.removeFromRight (6);
+    nextPreset.setBounds (preset.removeFromRight (34));
+    preset.removeFromRight (4);
+    presetBox.setBounds (preset);
 
-    r.reduce (14, 14);
-    auto left = r.removeFromLeft (92), right = r.removeFromRight (92);
-    inputBox.setBounds (left.removeFromTop (28));
-    muteButton.setBounds (right.removeFromTop (28));
-    inputKnob.setBounds (left.removeFromBottom (108));
-    outputKnob.setBounds (right.removeFromBottom (108));
-    bpmKnob.setBounds (left.removeFromBottom (108));
-    inputMeter.setBounds (left.reduced (0, 12).withSizeKeepingCentre (16, left.getHeight() - 24));
-    outputMeter.setBounds (right.reduced (0, 12).withSizeKeepingCentre (16, right.getHeight() - 24));
-    r.reduce (12, 0);
+    // One low bar, so that the gear has the whole width: signal in, the knobs, signal out
+    r.reduce (14, 0);
+    r.removeFromBottom (6);
+    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (684, r.getWidth()), 58);
+    auto controls = dock.reduced (10, 6);
+    const auto end = [] (juce::Rectangle<int> part, juce::Component& control, juce::Component& meter)
+    {
+        control.setBounds (part.removeFromTop (30).reduced (0, 1));
+        meter.setBounds (part.removeFromBottom (12));
+    };
+    end (controls.removeFromLeft (150), inputBox, inputMeter);
+    end (controls.removeFromRight (92), muteButton, outputMeter);
+    controls.reduce (10, 0);
+    const auto each = controls.getWidth() / 3;
+    for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
+        k->setBounds (controls.removeFromLeft (each).withSizeKeepingCentre (124, controls.getHeight()));
+    r.removeFromTop (12);
+    r.removeFromBottom (6);
     viewport.setBounds (r);
     tuner.setBounds (r);
     layoutCards();
@@ -906,7 +994,9 @@ void MainComponent::showMidiSettings()
 /** Puts every text in the language that is chosen now. */
 void MainComponent::retranslate()
 {
-    addButton.setButtonText (tr (u8"+ 블록 추가", u8"+ Add block"));
+    addButton.setButtonText (tr (u8"블록", u8"Block"));
+    addButton.setTitle (tr (u8"블록 추가", u8"Add block"));
+    addButton.setTooltip (addButton.getTitle());
     tunerButton.setButtonText (tr (u8"튜너", u8"Tuner"));
     audioButton.setButtonText (tr (u8"오디오 설정", u8"Audio settings"));
     midiButton.setButtonText ("MIDI");
@@ -922,8 +1012,15 @@ void MainComponent::retranslate()
         b->setTitle (title);
         b->setTooltip (title);
     }
-    saveButton.setButtonText (tr (u8"저장", u8"Save"));
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
+    saveButton.setButtonText (tr (u8"저장", u8"Save"));
+    for (auto [b, key] : { std::pair { &tunerButton, " (T)" }, { &midiButton, "" }, { &audioButton, "" }, { &saveButton, juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? " (Cmd+S)" : " (Ctrl+S)" }, { &muteButton, " (M)" } })
+        b->setTooltip ((b == &saveButton ? tr (u8"프리셋 저장", u8"Save preset") : b == &midiButton ? tr (u8"MIDI 풋스위치", u8"MIDI footswitch") : b->getButtonText()) + key);
+    for (auto [b, title] : { std::pair { &previousPreset, tr (u8"이전 프리셋", u8"Previous preset") }, { &nextPreset, tr (u8"다음 프리셋", u8"Next preset") } })
+    {
+        b->setTitle (title);
+        b->setTooltip (title);
+    }
     presetBox.setTextWhenNothingSelected (tr (u8"프리셋 선택", u8"Choose a preset"));
     presetBox.setTitle (tr (u8"프리셋", u8"Preset"));
     refreshPresets(); // its headings
@@ -1139,6 +1236,8 @@ void MainComponent::timerCallback()
     auto& e = session.engine;
     inputMeter.update (e.inputPeak.exchange (0));
     outputMeter.update (e.outputPeak.exchange (0));
+    audioButton.setToggleState (audioWindow != nullptr, juce::dontSendNotification);
+    midiButton.setToggleState (midiWindow != nullptr, juce::dontSendNotification);
     for (auto* c : cards)
         c->refresh();
 

@@ -4,9 +4,16 @@
 //  Tone stacks: D. T. Yeh, J. O. Smith, "Discretization of the '59 Fender Bassman Tone Stack", DAFx-06; part values from the
 //    Guitarix project's list in the Faust libraries (tonestacks.lib).
 //  Fender AB763 (Twin Reverb) and Marshall 2203/JCM800, 1959: R. Robinette's circuit descriptions (robrobinette.com).
+//  1959 (lead channel), Deluxe Reverb AB763, Soldano SLO-100: the same descriptions; tone stacks from the Faust list again.
+//  Vox AC30: ampbooks.com, "Vox AC30"; its tone stack from the Faust list, which notes that the circuit differs a little.
+//  6V6, EL34, EL84: Koren's equation, fitted to current and transconductance in the data sheets (6V6: 250 V, -12.5 V, 49.5 mA,
+//    mu 9.8; EL34: 250 V, screen 265 V, -13.5 V, 100 mA, 11 mA/V; EL84: 250 V, -7.3 V, 48 mA, 11.3 mA/V, mu 19). Knees are usual.
 //  Speakers: resonances from the Celestion and Jensen data sheets. The rest of the drawn cabinets' curves is ours.
 //  The other cabinets are impulse responses from Guitarix: see CabinetData.cpp.
 // Where those don't give a value, a usual one is taken; these are marked "usual".
+//  In the last four amps that goes for: supplies and idle currents (but the Deluxe's and the AC30's supply), sag, resonances, how much
+//  feedback there is; the Deluxe's first stage and load; the 1959's load and the capacitor across its volume control, which is
+//  left out; the AC30's second cathode and the capacitor in front of its volume control.
 #include "Amps.h"
 #include <cmath>
 
@@ -79,7 +86,8 @@ double triodeCurrent (double grid, double plate) // 12AX7
 }
 
 struct Pentode { double mu, ex, kg1, kp, kvb; };
-constexpr Pentode type6L6 { 8.7, 1.35, 1460, 48, 12 }, type6550 { 7.9, 1.35, 890, 60, 24 };
+constexpr Pentode type6L6 { 8.7, 1.35, 1460, 48, 12 }, type6550 { 7.9, 1.35, 890, 60, 24 }, type6V6 { 9.8, 1.35, 2049, 48, 12 },
+                  typeEL34 { 10.85, 1.35, 777, 60, 24 }, typeEL84 { 19, 1.35, 676, 150, 24 };
 
 double pentodeCurrent (const Pentode& p, double grid, double screen, double plate)
 {
@@ -87,7 +95,7 @@ double pentodeCurrent (const Pentode& p, double grid, double screen, double plat
     return 2 * std::pow (e, p.ex) / p.kg1 * std::atan (juce::jmax (0.0, plate) / p.kvb);
 }
 
-constexpr double gridResistance = 2000, plateLoad = 100e3; // plate loads are usual ones
+constexpr double gridResistance = 2000;
 constexpr double gridWidth = 0.08;
 
 /** A 12AX7 with its plate and cathode resistors, as the current for a voltage on the way to its grid. */
@@ -95,18 +103,19 @@ struct Stage
 {
     double supply, cathodeR, cathodeC; // cathodeC 0: no capacitor there
     double sourceR, couplingC, leakR;
+    double plateLoad, plateC;           // 100 k is the usual load; plateC: a capacitor across it, or 0
 
     double restCathode = 0, restCurrent = 0;
     Curve current;
 
-    Stage (double supplyV, double rk, double ck, double rs, double cc, double rg)
-        : supply (supplyV), cathodeR (rk), cathodeC (ck), sourceR (rs), couplingC (cc), leakR (rg),
+    Stage (double supplyV, double rk, double ck, double rs, double cc, double rg, double load = 100e3, double cp = 0)
+        : supply (supplyV), cathodeR (rk), cathodeC (ck), sourceR (rs), couplingC (cc), leakR (rg), plateLoad (load), plateC (cp),
           current (-14, 10, [=] (double open)
           {
               // Above the cathode the grid draws current, which the source resistance turns into a loss.
               const auto grid = [=] (double cathode) { return open - cathode - softPlus (open - cathode, gridWidth) * rs / (rs + gridResistance); };
-              const auto after = [=] (double i) { return triodeCurrent (grid (ck > 0 ? 0 : i * rk), supplyV - i * (plateLoad + rk)); };
-              return solve (0, supplyV / plateLoad, [&] (double i) { return i - after (i); });
+              const auto after = [=] (double i) { return triodeCurrent (grid (ck > 0 ? 0 : i * rk), supplyV - i * (load + rk)); };
+              return solve (0, supplyV / load, [&] (double i) { return i - after (i); });
           })
     {
         restCathode = ck > 0 ? solve (0, 10, [this] (double v) { return v / cathodeR - current.at (-v); }) : 0;
@@ -148,6 +157,7 @@ Curve makePower (const Pentode& p, int pairs, double supply, double load, double
 }
 
 struct ToneStack { double r1, r2, r3, r4, c1, c2, c3; };
+struct Loss { int after; double top, bottom, cap; }; // two resistors behind a valve, and the capacitor across the upper one
 }
 
 struct AmpBlock::Model
@@ -157,7 +167,8 @@ struct AmpBlock::Model
     ToneStack stack;
     int stackAfter;              // which valve feeds the tone stack
     double brightCap;            // across the volume control behind the first valve
-    int dividerAfter;            // which valve feeds a pair of 470 k with 470 pF, or -1
+    double volumeR;              // that control
+    std::vector<Loss> losses;    // two at most
     double mixing;               // loss on the way to the phase inverter
     Curve power;
     double sagDepth;
@@ -171,16 +182,33 @@ struct AmpBlock::Model
         static const std::array<Model, numModels> models { {
             { "US Clean", // Twin Reverb, normal channel
               { { 270, 1.5 * k, 25 * u, 34 * k, 100 * n, 1 * M }, { 270, 1.64 * k, 25 * u, 100 * k, 100 * n, 1 * M } }, // 820 ohms shared by two valves
-              { 250 * k, 250 * k, 10 * k, 100 * k, 120 * p, 100 * n, 47 * n }, 0, 47 * p, -1, 0.5,
+              { 250 * k, 250 * k, 10 * k, 100 * k, 120 * p, 100 * n, 47 * n }, 0, 47 * p, 1 * M, {}, 0.5,
               makePower (type6L6, 2, 460, 2000, 0.035, 0.0097), 0.05, 110, 2.5, 3, 7, 1, 0.66 },
             { "Tweed Crunch", // Bassman 5F6-A, and the 1959 that Marshall made of it
               { { 300, 820, 330 * u, 34 * k, 22 * n, 1 * M }, { 300, 820, 0, 220 * k, 22 * n, 1 * M } },
-              { 250 * k, 1 * M, 25 * k, 56 * k, 250 * p, 20 * n, 20 * n }, 1, 100 * p, 0, 1,
+              { 250 * k, 1 * M, 25 * k, 56 * k, 250 * p, 20 * n, 20 * n }, 1, 100 * p, 1 * M, { { 0, 470 * k, 470 * k, 470 * p } }, 1,
               makePower (type6L6, 1, 430, 4000, 0.035, 0.005), 0.14, 90, 3, 3, 7, 1, 0.22 },
             { "British Lead", // JCM800 2203, high input, with the 6550 of the amps sold in the USA
               { { 300, 2.7 * k, 0.68 * u, 68 * k, 22 * n, 1 * M }, { 300, 10 * k, 0, 220 * k, 22 * n, 1 * M }, { 300, 820, 0, 220 * k, 22 * n, 1 * M } },
-              { 220 * k, 1 * M, 22 * k, 33 * k, 470 * p, 22 * n, 22 * n }, 2, 1 * n, 1, 1,
+              { 220 * k, 1 * M, 22 * k, 33 * k, 470 * p, 22 * n, 22 * n }, 2, 1 * n, 1 * M, { { 1, 470 * k, 470 * k, 470 * p } }, 1,
               makePower (type6550, 2, 470, 1700, 0.035, 0.0036), 0.08, 95, 3.5, 3, 8, 0, 0.12 },
+            { "US Deluxe", // Deluxe Reverb AB763. Its middle resistor is fixed at 6.8 k, which is where the knob stands at 5
+              { { 270, 1.5 * k, 25 * u, 34 * k, 100 * n, 1 * M }, { 270, 1.64 * k, 25 * u, 100 * k, 20 * n, 1 * M } },
+              { 250 * k, 250 * k, 13.6 * k, 100 * k, 250 * p, 100 * n, 47 * n }, 0, 47 * p, 1 * M, {}, 0.5,
+              makePower (type6V6, 1, 415, 6600, 0.022, 0.0075), 0.13, 100, 3, 3, 7, 0.2, 0.31 },
+            { "British Plexi", // Marshall 1959, lead channel, EL34
+              { { 300, 2.7 * k, 0.68 * u, 34 * k, 22 * n, 1 * M }, { 300, 820, 0.68 * u, 220 * k, 2.2 * n, 1 * M } },
+              { 250 * k, 1 * M, 25 * k, 33 * k, 500 * p, 22 * n, 22 * n }, 1, 0, 1 * M, { { 0, 470 * k, 470 * k, 470 * p } }, 1,
+              makePower (typeEL34, 2, 460, 1700, 0.035, 0.0036), 0.09, 95, 3.5, 3, 8, 1, 0.25 },
+            { "British Chime", // Vox AC30 with top boost: no feedback, valves biased by their cathodes. The middle is fixed at 10 k, the knob's 5
+              { { 275, 1.5 * k, 25 * u, 34 * k, 22 * n, 1 * M, 220 * k }, { 275, 1.5 * k, 0, 150 * k, 500 * p, 500 * k } },
+              { 1 * M, 1 * M, 20 * k, 100 * k, 50 * p, 22 * n, 22 * n }, 1, 100 * p, 500 * k, {}, 1,
+              makePower (typeEL84, 2, 335, 4000, 0.045, 0), 0.16, 85, 4.5, 4, 5, 2.4, 0.16 },
+            { "Modern Lead", // Soldano SLO-100, overdrive channel, without its effects loop
+              { { 300, 1.8 * k, 1 * u, 68 * k, 22 * n, 1 * M, 220 * k }, { 300, 1.8 * k, 0, 240 * k, 20 * n, 1 * M },
+                { 300, 39 * k, 0, 320 * k, 20 * n, 1 * M, 100 * k, 1 * n }, { 300, 1.8 * k, 1 * u, 320 * k, 20 * n, 1 * M, 220 * k } },
+              { 250 * k, 1 * M, 25 * k, 47 * k, 470 * p, 20 * n, 20 * n }, 3, 1 * n, 500 * k, { { 0, 470 * k, 500 * k, 2 * n }, { 1, 470 * k, 1 * M, 0 } }, 1,
+              makePower (type6L6, 2, 470, 2200, 0.035, 0.0094), 0.06, 95, 3.5, 3, 8, 0, 0.138 },
         } };
         return models;
     }
@@ -229,9 +257,9 @@ void AmpBlock::reset() noexcept
     for (size_t i = 0; i < triodes.size(); ++i)
     {
         const auto rest = i < m.stages.size() ? m.stages[i].restCathode : 0.0;
-        triodes[i] = { 0, 0, rest, -rest };
+        triodes[i] = { 0, 0, rest, -rest, 0 };
     }
-    volume.z = divider.z = 0;
+    volume.z = 0;
     toneStack.reset();
     inverterCap = lastPower = sag = 0;
     for (auto* f : { &speakerLow, &speakerHigh, &presenceShelf })
@@ -239,7 +267,11 @@ void AmpBlock::reset() noexcept
     now = wanted();
     turn();
     const auto sr = currentSpec.sampleRate;
-    divider.design (470e3, 470e3, 470e-12, step);
+    for (size_t i = 0; i < m.losses.size(); ++i)
+    {
+        dividers[i].z = 0;
+        dividers[i].design (m.losses[i].top, m.losses[i].bottom, m.losses[i].cap, step);
+    }
     speakerLow.peak (sr, m.resonance, 1.2, m.resonanceDb);
     speakerHigh.shelf (sr, 1800, m.trebleDb, true);
 }
@@ -272,7 +304,7 @@ void AmpBlock::turn() noexcept
     const auto& m = Model::all()[(size_t) current];
     designed = now;
     const auto top = juce::jmax (1e-4, audioTaper (now[gain]));
-    volume.design (1e6 * (1 - top) + 1, 1e6 * top, m.brightCap, step);
+    volume.design (m.volumeR * (1 - top) + 1, m.volumeR * top, m.brightCap, step);
     masterGain = m.masterCurve > 0 ? std::pow (now[master], m.masterCurve) : audioTaper (now[master]);
     presenceShelf.shelf (currentSpec.sampleRate, 2200, m.presenceDb * now[presence], true);
 
@@ -304,13 +336,15 @@ double AmpBlock::amplify (const Model& m, int index, double in) noexcept
     // The capacitance between plate and grid counts as many times as the stage amplifies: about 170 pF
     t.miller += (open - t.miller) * step / (step + s.sourceR * 170e-12);
     const auto grid = t.miller - t.cathode;
-    t.coupling += step * (open / s.leakR + s.gridCurrent (grid)) / s.couplingC;
-
     const auto current = s.current.mean (t.last, grid);
+    // Without a capacitor the cathode follows the current, and the grid conducts only above that
+    t.coupling += step * (open / s.leakR + s.gridCurrent (s.cathodeC > 0 ? grid : grid - current * s.cathodeR)) / s.couplingC;
     t.last = grid;
     if (s.cathodeC > 0)
         t.cathode += step * (current - t.cathode / s.cathodeR) / s.cathodeC;
-    return (s.restCurrent - current) * plateLoad;
+    const auto out = (s.restCurrent - current) * s.plateLoad;
+    t.plate += (out - t.plate) * step / (step + s.plateLoad * s.plateC);
+    return t.plate;
 }
 
 void AmpBlock::drive (const Model& m, float* x, int n) noexcept
@@ -326,8 +360,9 @@ void AmpBlock::drive (const Model& m, float* x, int n) noexcept
                 v = toneStack.process (v);
             if (stage == 0)
                 v = volume.process (v);
-            if (stage == m.dividerAfter)
-                v = divider.process (v);
+            for (size_t i = 0; i < m.losses.size(); ++i)
+                if (stage == m.losses[i].after)
+                    v = dividers[i].process (v);
         }
         v = v * m.mixing * masterGain;
         inverterCap += (v - inverterCap) * inverterStep;

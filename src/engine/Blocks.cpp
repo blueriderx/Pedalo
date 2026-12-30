@@ -25,6 +25,45 @@ void GateBlock::prepare()
     envelope = gain = 0;
     hold = 0;
     isOpen = false;
+    if (isLearning()) // the device has changed, and its noise with it
+        learning = Learning::requested;
+}
+
+/** Audio thread: what the noise that was heard says about the threshold. */
+GateBlock::Learning GateBlock::conclude() noexcept
+{
+    std::sort (windowPeaks.begin(), windowPeaks.end());
+    const auto loudest = Decibels::gainToDecibels (windowPeaks.back(), -200.0f);
+    const auto usual = Decibels::gainToDecibels (windowPeaks[windowPeaks.size() / 4], -200.0f);
+    if (loudest < -110.0f) // less than the noise of any converter: nothing is connected
+        return Learning::silent;
+    // Hum and hiss stay within 2 or 3 dB. A string that rings dies away, and a touch on it stands out.
+    if (loudest - usual > 6.0f)
+        return Learning::unsteady;
+
+    // The gate closes 6 dB below its threshold, so that is where the noise has to stay under; 3 dB more for the peaks
+    // that three seconds didn't have. In steps of half a dB, upwards.
+    const auto wanted = std::ceil ((loudest + 9.0f) * 2.0f) / 2.0f;
+    if (wanted > threshold.max)
+        return Learning::tooLoud;
+    threshold.set (wanted); // no lower than the knob goes
+    return Learning::learned;
+}
+
+/** Audio thread, at the end of each tenth of a second. */
+void GateBlock::learn() noexcept
+{
+    constexpr auto lead = windowsPerSecond;
+    if (window >= lead)
+        windowPeaks[(size_t) (window - lead)] = windowPeak;
+    ++window;
+    windowsHeard.fetch_add (1, std::memory_order_relaxed);
+    secondsLeft = learnSeconds - window / windowsPerSecond;
+    if (window == learnSeconds * windowsPerSecond)
+    {
+        auto listening = Learning::listening; // unless it was cancelled just now
+        learning.compare_exchange_strong (listening, conclude());
+    }
 }
 
 void GateBlock::process (juce::AudioBuffer<float>& b) noexcept
@@ -36,11 +75,29 @@ void GateBlock::process (juce::AudioBuffer<float>& b) noexcept
     const auto attack = 1.0f - std::exp (-1.0f / (0.0007f * sr));
     const auto fall = 1.0f - std::exp (-1.0f / (0.001f * release.get() * sr));
     const auto holdSamples = (int) (0.03f * sr);
+    const auto windowSamples = (int) (sr / windowsPerSecond);
+    if (auto requested = Learning::requested; learning.compare_exchange_strong (requested, Learning::listening))
+    {
+        windowFill = window = 0;
+        windowPeak = 0;
+    }
+    auto listening = learning.load (std::memory_order_relaxed) == Learning::listening;
 
     auto *l = b.getWritePointer (0), *r = b.getWritePointer (1);
     for (int i = 0; i < b.getNumSamples(); ++i)
     {
         envelope = juce::jmax (std::abs (l[i]), std::abs (r[i]), envelope * envelopeFall);
+        if (listening)
+        {
+            windowPeak = juce::jmax (windowPeak, envelope);
+            if (++windowFill >= windowSamples)
+            {
+                learn();
+                windowFill = 0;
+                windowPeak = 0;
+                listening = learning.load (std::memory_order_relaxed) == Learning::listening;
+            }
+        }
         if (envelope > openAt)
             isOpen = true;
         if (envelope > closeAt)

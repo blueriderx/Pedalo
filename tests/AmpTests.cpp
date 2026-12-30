@@ -155,14 +155,22 @@ void testAmps()
                 check (soft < 1.5 && usual < 8, name + " is clean at its usual setting");
             if (m == 1)
                 check (usual > 4 && usual < 25, name + " breaks up at its usual setting");
-            if (m == 2)
+            check (measure (2, 0.002f) < 0.5, name + ": very soft playing stays clean: " + str (measure (2, 0.002f), 2) + " %");
+            if (m == 2 || m == 4)
                 check (usual > 15, name + " distorts at its usual setting");
+            if (m == 3 || m == 5)
+                check (soft < 5 && usual > (m == 3 ? 1.5 : 10) && usual < 30, name + " is clean when played softly and breaks up when played hard");
+            if (m == 6)
+                check (measure (5, 0.02f) > 10, name + " still distorts when played softly: " + str (measure (5, 0.02f), 1) + " %");
         }
 
         // Tone controls against the circuit, by the change that they make
         {
             struct Parts { double r1, r2, r3, r4, c1, c2, c3; };
-            const Parts stacks[] { { 250e3, 250e3, 10e3, 100e3, 120e-12, 100e-9, 47e-9 }, { 250e3, 1e6, 25e3, 56e3, 250e-12, 20e-9, 20e-9 }, { 220e3, 1e6, 22e3, 33e3, 470e-12, 22e-9, 22e-9 } };
+            const Parts stacks[] { { 250e3, 250e3, 10e3, 100e3, 120e-12, 100e-9, 47e-9 }, { 250e3, 1e6, 25e3, 56e3, 250e-12, 20e-9, 20e-9 }, { 220e3, 1e6, 22e3, 33e3, 470e-12, 22e-9, 22e-9 },
+                                   { 250e3, 250e3, 13.6e3, 100e3, 250e-12, 100e-9, 47e-9 }, { 250e3, 1e6, 25e3, 33e3, 500e-12, 22e-9, 22e-9 },
+                                   { 1e6, 1e6, 20e3, 100e3, 50e-12, 22e-9, 22e-9 }, { 250e3, 1e6, 25e3, 47e3, 470e-12, 20e-9, 20e-9 } };
+            static_assert (std::size (stacks) == AmpBlock::numModels);
             const auto& s = stacks[m];
             const auto response = [&] (double f, float bass, float mid, float treble)
             {

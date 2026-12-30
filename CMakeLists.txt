@@ -73,8 +73,9 @@ include(cmake/Notices.cmake)
 if(NOT (IOS OR ANDROID))
   set(SUPPORT_PICTURES assets/support-kakao.jpg assets/support-toss.jpg)
 endif()
+file(GLOB GEAR_PICTURES CONFIGURE_DEPENDS assets/gear/*.webp) # made by assets/gear/make_gear.py
 juce_add_binary_data(PedaloData HEADER_NAME PedaloData.h NAMESPACE PedaloData
-  SOURCES LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png ${SUPPORT_PICTURES})
+  SOURCES ${GEAR_PICTURES} assets/gear/gear.json LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png ${SUPPORT_PICTURES})
 
 # ---- Everything except main(), so the app and the tests run the same code ----
 add_library(pedalo_core STATIC
@@ -94,6 +95,7 @@ add_library(pedalo_core STATIC
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Skin.h src/ui/Skin.cpp
+  src/ui/Gear.h src/ui/Gear.cpp
   src/ui/Style.h
   src/Language.h
   src/ui/AboutPanel.h    src/ui/AboutPanel.cpp

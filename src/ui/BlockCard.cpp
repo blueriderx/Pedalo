@@ -23,7 +23,7 @@ Parts partsOf (const Block& b)
     Parts s;
     switch (b.type)
     {
-        case BlockType::gate:   s.detail = 36; break; // lamp and label
+        case BlockType::gate:   s.file = 40; s.detail = 48; break; // the "file row" is the learn button; lamp and two lines
         case BlockType::nam:    s.file = 40; s.detail = compact ? 48 : 80; break;
         case BlockType::eq:     s.curve = compact ? 90 : 110; break;
         case BlockType::amp:    s.file = 40; s.detail = 48; break;
@@ -83,6 +83,13 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         addAndMakeVisible (main);
     }
 
+    else if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
+    {
+        main.setTooltip (tr (u8"줄을 막고 있으면 잡음의 크기를 재서 Threshold를 맞춥니다", u8"Keep the strings damped: this measures the noise and sets the threshold"));
+        main.onClick = [this, gate] { if (gate->isLearning()) gate->stopLearning(); else gate->startLearning(); refresh(); };
+        addAndMakeVisible (main);
+    }
+
     else if (isModelBlock())
     {
         previous.setTitle (tr (u8"이전 모델", u8"Previous model"));
@@ -106,6 +113,7 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         if (p->toggle)
         {
             auto* t = toggles.add (new juce::TextButton (p->name));
+            t->setComponentID (p->id);
             t->setClickingTogglesState (true);
             t->setToggleState (p->get() > 0.5f, juce::dontSendNotification);
             t->setColour (juce::TextButton::buttonOnColourId, colour);
@@ -115,6 +123,7 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         else
         {
             auto* k = knobs.add (new Knob (*p, colour));
+            k->setComponentID (p->id);
             k->onChange = [this, param = p.get()] (float v)
             {
                 param->set (v);
@@ -140,6 +149,14 @@ void BlockCard::sync()
     }
     else if (isModelBlock())
         main.setButtonText (block->param ("model")->choices[juce::roundToInt (block->param ("model")->get())]);
+    else if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
+    {
+        const auto plays = ! block->bypassed && ! block->faulted;
+        if (! plays && gate->isLearning()) // it hears nothing while it is off
+            gate->stopLearning();
+        main.setEnabled (plays);
+        main.setButtonText (gate->isLearning() ? tr (u8"취소", u8"Cancel") : tr (u8"학습", u8"Learn"));
+    }
     const auto& s = skin();
     power.setSkin (s);
     for (auto* k : knobs)
@@ -150,6 +167,7 @@ void BlockCard::sync()
         t->setColour (juce::TextButton::textColourOnId, s.panel);
     }
     removeButton.setColour (juce::TextButton::textColourOffId, s.ink);
+    showGear();
     resized();
     repaint();
 }
@@ -165,8 +183,51 @@ juce::Rectangle<int> BlockCard::panelArea() const
     return area.isEmpty() ? area : area.expanded (3, 2).getIntersection (getLocalBounds().reduced (4));
 }
 
+/** Takes the picture for the present model and lane, or goes back to a painted card. */
+void BlockCard::showGear()
+{
+    gear = gearFor (*block);
+    for (auto* k : knobs)
+        k->setGear (gear);
+    if (gear == nullptr)
+        power.setGear (nullptr);
+    for (auto* b : { &previous, &next, &main })
+        if (gear != nullptr)
+        {
+            b->getProperties().set ("ghost", true);
+            b->getProperties().set ("label", (juce::int64) gear->label.getARGB());
+        }
+        else
+            b->getProperties().remove ("ghost");
+    if (gear != nullptr)
+        removeButton.setColour (juce::TextButton::textColourOffId, text);
+    else
+        for (auto* t : toggles)
+            t->getProperties().remove ("toggle");
+    removeButton.setColour (juce::TextButton::buttonColourId, gear != nullptr ? background.withAlpha (0.8f) : juce::Colours::transparentBlack);
+    showRemoveButton();
+}
+
+/** On a picture it only appears under the mouse. A finger can't point, so touch screens always have it. */
+void BlockCard::showRemoveButton()
+{
+   #if JUCE_IOS || JUCE_ANDROID
+    const auto shown = true;
+   #else
+    const auto shown = gear == nullptr || isMouseOver (true) || removeButton.hasKeyboardFocus (true) || juce::Desktop::getInstance().getMainMouseSource().isTouch();
+   #endif
+    removeButton.setAlpha (shown ? 1.0f : 0.0f);
+}
+
 juce::Image BlockCard::face (float scale) const
 {
+    if (gear != nullptr)
+    {
+        juce::Image image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) getHeight() * scale)), true, juce::SoftwareImageType());
+        juce::Graphics g (image);
+        g.drawImageAt (gearFace (*gear, scale * gearScale), juce::roundToInt (gearOrigin.x * scale), juce::roundToInt (gearOrigin.y * scale));
+        return image;
+    }
     const auto grille = isCabinet (block->type) ? curveArea : juce::Rectangle<int>();
     return paintFace (skin(), getLocalBounds(), detailArea, panelArea(), grille, scale);
 }
@@ -174,6 +235,8 @@ juce::Image BlockCard::face (float scale) const
 int BlockCard::heightFor (const Block& b)
 {
     // Margins, header and the gap below it; the footswitch label goes underneath
+    if (const auto* gear = gearFor (b))
+        return gear->height + (b.midi ? 16 : 0);
     const auto frame = 56 + (b.midi ? 16 : 0);
     if (b.type == BlockType::mix)
         return frame + 32 + 3 * knobRow + 36;
@@ -185,6 +248,8 @@ int BlockCard::heightFor (const Block& b)
 
 int BlockCard::widthFor (const Block& b)
 {
+    if (const auto* gear = gearFor (b))
+        return gear->width;
     if (b.lane != Lane::main) // everything in one row, at least 74 px for each knob
         switch (b.type)
         {
@@ -216,21 +281,8 @@ int BlockCard::widthFor (const Block& b)
         case BlockType::ir:         return 268;
         case BlockType::plugin:     return 200;
         case BlockType::mix:        return 196;
-        case BlockType::amp:        return 320;
-        case BlockType::cabinet:    return 320;
-        case BlockType::compressor: return 210;
-        case BlockType::wah:        return 250;
-        case BlockType::fuzz:       return 200;
-        case BlockType::overdrive:  return 250;
-        case BlockType::distortion: return 250;
-        case BlockType::sustainer:  return 250;
-        case BlockType::phaser:     return 230;
-        case BlockType::chorus:     return 250;
-        case BlockType::tremolo:    return 250;
-        case BlockType::delay:      return 200; // two knobs by two
-        case BlockType::reverb:     return 200;
+        default:                    return 200; // the others are pictures, which know their width
     }
-    return 200;
 }
 
 juce::String BlockCard::title() const { return block->displayName(); }
@@ -243,7 +295,21 @@ juce::String BlockCard::details() const
         return block->error;
 
     juce::StringArray lines;
-    if (auto* n = dynamic_cast<NamBlock*> (block.get()))
+    if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
+    {
+        using L = GateBlock::Learning;
+        switch (gate->learningState())
+        {
+            case L::idle:      break; // the card says whether it is open
+            case L::requested:
+            case L::listening: lines.add (tr (u8"줄을 막고 기다리세요", u8"Keep strings damped")); lines.add (juce::String (gate->learningSecondsLeft())); break;
+            case L::learned:   lines.add (tr (u8"잡음에 맞췄습니다", u8"Set to the noise")); lines.add (juce::String (gate->param ("threshold")->get(), 1) + " dB"); break;
+            case L::unsteady:  lines.add (tr (u8"소리가 고르지 않습니다", u8"Not a steady noise")); lines.add (tr (u8"줄을 막고 다시", u8"Damp and try again")); break;
+            case L::tooLoud:   lines.add (tr (u8"잡음이 너무 큽니다", u8"The noise is too loud")); lines.add (tr (u8"입력을 줄이세요", u8"Turn the input down")); break;
+            case L::silent:    lines.add (tr (u8"입력 신호가 없습니다", u8"No input signal")); lines.add (tr (u8"연결을 확인하세요", u8"Check the cable")); break;
+        }
+    }
+    else if (auto* n = dynamic_cast<NamBlock*> (block.get()))
     {
         if (auto* m = n->getModel())
         {
@@ -311,7 +377,11 @@ juce::String BlockCard::details() const
                 {
                     case 0:  lines.add (tr (u8"60년대 미국식 콤보, 6L6 4개", u8"Sixties American combo, four 6L6")); break;
                     case 1:  lines.add (tr (u8"50년대 트위드, 6L6 2개", u8"Fifties tweed, two 6L6")); break;
-                    default: lines.add (tr (u8"80년대 영국식 헤드, 6550 4개", u8"Eighties British head, four 6550")); break;
+                    case 2:  lines.add (tr (u8"80년대 영국식 헤드, 6550 4개", u8"Eighties British head, four 6550")); break;
+                    case 3:  lines.add (tr (u8"60년대 미국식 소형 콤보, 6V6 2개", u8"Small sixties American combo, two 6V6")); break;
+                    case 4:  lines.add (tr (u8"60년대 영국식 헤드, EL34 4개", u8"Sixties British head, four EL34")); break;
+                    case 5:  lines.add (tr (u8"60년대 영국식 콤보, EL84 4개", u8"Sixties British combo, four EL84")); break;
+                    default: lines.add (tr (u8"하이게인 헤드, 증폭 4단, 6L6 4개", u8"High-gain head, four stages, four 6L6")); break;
                 }
                 lines.add (tr (u8"뒤에 캐비닛이 필요합니다", u8"Needs a cabinet behind it"));
                 break;
@@ -324,20 +394,60 @@ juce::String BlockCard::details() const
     return lines.joinIntoString ("\n");
 }
 
+/** The pictures have the names on them. What is left to say goes over them, when there is something. */
+juce::String BlockCard::gearText() const
+{
+    if (block->type == BlockType::ir)
+        return juce::StringArray::fromLines (details())[0];
+    if (block->loading || block->error.isNotEmpty())
+        return juce::StringArray::fromLines (details())[0];
+    if (block->type == BlockType::compressor || block->type == BlockType::delay)
+        return juce::StringArray::fromLines (details())[1];
+    return {};
+}
+
 void BlockCard::refresh()
 {
+    if (gear != nullptr)
+        showRemoveButton();
     if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
         if (const auto now = gate->open.load(); now != gateOpen)
         {
             gateOpen = now;
             repaint (detailArea);
         }
-    if (block->type == BlockType::compressor || block->type == BlockType::delay) // gain reduction; time, which follows the tempo
+    if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
+        refreshLearning (*gate);
+    if (block->type == BlockType::gate || block->type == BlockType::compressor || block->type == BlockType::delay) // learning; gain reduction; time, which follows the tempo
         if (auto now = details(); now != shownLive)
         {
             shownLive = std::move (now);
             repaint (detailArea);
         }
+}
+
+void BlockCard::refreshLearning (GateBlock& gate)
+{
+    using L = GateBlock::Learning;
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto state = gate.learningState();
+    if (state != learningShown || gate.learningProgress() != learningProgress)
+    {
+        learningProgress = gate.learningProgress();
+        learningSince = now;
+        if (std::exchange (learningShown, state) != state)
+        {
+            main.setButtonText (gate.isLearning() ? tr (u8"취소", u8"Cancel") : tr (u8"학습", u8"Learn"));
+            if (state == L::learned)
+                for (auto* k : knobs)
+                    if (k->slider.getTitle() == gate.param ("threshold")->name)
+                        k->slider.setValue (gate.param ("threshold")->get(), juce::dontSendNotification);
+        }
+    }
+    else if (gate.isLearning() && now - learningSince > 1500) // no audio is running
+        gate.stopLearning (L::silent);
+    else if (state != L::idle && ! gate.isLearning() && now - learningSince > 6000) // long enough to be read
+        gate.stopLearning();
 }
 
 void BlockCard::paint (juce::Graphics& g)
@@ -354,6 +464,9 @@ void BlockCard::paint (juce::Graphics& g)
     }
     g.drawImage (faceImage, getLocalBounds().toFloat());
 
+    if (gear != nullptr)
+        return paintGear (g);
+
     g.setColour (s.ink);
     g.setFont (font (16.0f, true));
     g.drawFittedText (title(), 42, 10, getWidth() - 76, 28, juce::Justification::centredLeft, 1, 0.8f);
@@ -368,12 +481,14 @@ void BlockCard::paint (juce::Graphics& g)
     if (auto* gate = dynamic_cast<GateBlock*> (block.get()); gate != nullptr)
     {
         auto area = detailArea.toFloat();
-        const auto lamp = area.removeFromTop (18).withSizeKeepingCentre (10, 10);
+        const auto lamp = area.removeFromTop (16).withSizeKeepingCentre (10, 10);
         g.setColour (gateOpen && active ? good : background);
         g.fillEllipse (lamp);
         g.setColour (s.faint());
         g.setFont (font (12.5f));
-        g.drawText (gateOpen ? "OPEN" : "CLOSED", area.removeFromTop (18), juce::Justification::centred);
+        const auto lines = juce::StringArray::fromLines (details());
+        for (auto& line : lines.isEmpty() ? juce::StringArray (gateOpen ? "OPEN" : "CLOSED") : lines)
+            g.drawFittedText (line, area.removeFromTop (16).toNearestInt(), juce::Justification::centred, 1, 0.8f);
         return;
     }
 
@@ -389,13 +504,56 @@ void BlockCard::paint (juce::Graphics& g)
     g.drawFittedText (lines.joinIntoString ("\n"), detailArea, juce::Justification::topLeft, maxLines, 0.85f);
 }
 
+void BlockCard::paintGear (juce::Graphics& g)
+{
+    if (! block->bypassed && ! block->faulted)
+        paintGearLight (g, onCard (gear->lamp), gear->lampRadius * gearScale, skin().lamp);
+    if (hasCurve())
+        paintCurve (g, curveArea.toFloat());
+    if (! gear->screen.isEmpty())
+    {
+        auto lines = juce::StringArray::fromLines (details());
+        auto* gate = dynamic_cast<GateBlock*> (block.get());
+        const auto says = gate != nullptr && lines.isEmpty(); // nothing to tell but whether it is open
+        if (says)
+            lines.add (gateOpen ? "OPEN" : "CLOSED");
+        auto area = detailArea.reduced (6, 2);
+        const auto height = juce::jmin (16, juce::jmax (12, area.getHeight() / juce::jmax (1, lines.size())));
+        lines.removeRange (juce::jmax (1, area.getHeight() / height), lines.size());
+        area = area.withSizeKeepingCentre (area.getWidth(), lines.size() * height);
+        g.setFont (font (says ? 15.0f : (float) height - 3, says));
+        g.setColour (block->error.isNotEmpty() ? danger : says && gateOpen ? good : skin().hasScreen() ? skin().screen : says ? dim : text);
+        for (auto& line : lines)
+            g.drawFittedText (line, area.removeFromTop (height), gate != nullptr ? juce::Justification::centred : juce::Justification::centredLeft, 1, 0.7f);
+    }
+    else if (const auto line = gearText(); line.isNotEmpty())
+    {
+        g.setFont (font (12.5f));
+        const auto wanted = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), line) + 16;
+        const auto r = detailArea.withSizeKeepingCentre (juce::jmin (detailArea.getWidth(), wanted), detailArea.getHeight());
+        g.setColour (juce::Colours::black.withAlpha (0.62f));
+        g.fillRoundedRectangle (r.toFloat(), 4);
+        g.setColour (block->error.isNotEmpty() ? danger : text);
+        g.drawFittedText (line, r.reduced (5, 0), juce::Justification::centred, 1, 0.7f);
+    }
+    if (block->midi)
+    {
+        g.setColour (dim);
+        g.setFont (font (12.5f));
+        g.drawText (block->midi.describe(), getLocalBounds().removeFromBottom (16), juce::Justification::centred);
+    }
+}
+
 void BlockCard::paintOverChildren (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (1.0f);
     if (block->bypassed || block->faulted) // switched off: in the shade
     {
         g.setColour (background.withAlpha (0.45f));
-        g.fillRoundedRectangle (r, 9.0f);
+        if (gear != nullptr)
+            g.drawImage (faceImage, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit, true); // in its own shape
+        else
+            g.fillRoundedRectangle (r, 9.0f);
     }
     if (dragging)
     {
@@ -406,9 +564,14 @@ void BlockCard::paintOverChildren (juce::Graphics& g)
 
 void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
 {
+    if (r.getHeight() < 20) // no room in a low window
+        return;
     // A cabinet has its grille there, darkened a little for the curve
-    g.setColour (isCabinet (block->type) ? background.withAlpha (0.35f) : background);
-    g.fillRoundedRectangle (r, 5.0f);
+    if (gear == nullptr)
+    {
+        g.setColour (isCabinet (block->type) ? background.withAlpha (0.35f) : background);
+        g.fillRoundedRectangle (r, 5.0f);
+    }
     r.reduce (4, 4);
 
     const auto xFor = [&r] (double f) { return r.getX() + r.getWidth() * (float) (std::log (f / 20.0) / std::log (1000.0)); };
@@ -417,8 +580,14 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
     {
         g.setColour (isCabinet (block->type) ? text.withAlpha (0.18f) : raised);
         g.drawVerticalLine ((int) xFor (freq), r.getY(), r.getBottom());
+        const auto labelY = gear != nullptr ? r.getY() + 1 : r.getBottom() - 14; // at the top of a grille the curve leaves room
+        if (gear != nullptr) // readable on any cloth
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.6f));
+            g.fillRoundedRectangle (xFor (freq) + 1, labelY, 24, 14, 3);
+        }
         g.setColour (isCabinet (block->type) ? text : dim);
-        g.drawText (label, (int) xFor (freq) + 3, (int) r.getBottom() - 13, 30, 13, juce::Justification::left);
+        g.drawText (label, (int) xFor (freq) + 3, (int) labelY + 1, 30, 13, juce::Justification::left);
     }
 
     auto* eq = dynamic_cast<EqBlock*> (block.get());
@@ -451,6 +620,11 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
         const auto y = juce::jmap (juce::jlimit (bottom, top, dB[i]), bottom, top, r.getBottom(), r.getY());
         i == 0 ? p.startNewSubPath (x, y) : p.lineTo (x, y);
     }
+    if (gear != nullptr)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.65f));
+        g.strokePath (p, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
     g.setColour (block->bypassed ? dim : colour);
     g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
 }
@@ -458,6 +632,8 @@ void BlockCard::paintCurve (juce::Graphics& g, juce::Rectangle<float> r) const
 void BlockCard::resized()
 {
     faceImage = {};
+    if (gear != nullptr)
+        return layoutGear();
     auto r = getLocalBounds().reduced (10);
     if (block->midi)
         r.removeFromBottom (16);
@@ -490,7 +666,9 @@ void BlockCard::resized()
     if (isCompact())
     {
         const auto need = juce::jmax (s.detail, s.curve);
-        const auto knobHeight = s.rows > 0 ? juce::jlimit (juce::jmin (smallestKnobRow, r.getHeight()), knobRow, r.getHeight() - 6 - need) : 0;
+        auto knobHeight = s.rows > 0 ? juce::jlimit (juce::jmin (72, r.getHeight()), knobRow, r.getHeight() - 6 - need) : 0; // smaller knobs can't be read
+        if (s.rows > 0 && r.getHeight() - 6 - knobHeight < 24) // a strip too low for a line of text helps the knobs more
+            knobHeight = juce::jmin (knobRow, r.getHeight());
         auto content = r.removeFromTop (juce::jlimit (0, need, r.getHeight() - (s.rows > 0 ? knobHeight + 6 : 0)));
         if (s.rows > 0)
         {
@@ -540,6 +718,46 @@ void BlockCard::resized()
         auto row = r.removeFromTop (28);
         for (auto* t : toggles)
             t->setBounds (row.removeFromLeft (104).withTrimmedRight (6));
+    }
+}
+
+void BlockCard::layoutGear()
+{
+    const auto height = getHeight() - (block->midi ? 16 : 0);
+    gearScale = juce::jlimit (0.1f, 1.0f, (float) height / (float) gear->height);
+    gearOrigin = { ((float) getWidth() - (float) gear->width * gearScale) / 2, 0 };
+    const auto around = [this] (juce::Point<float> centre, float w, float h) { return juce::Rectangle<float> (w, h).withCentre (onCard (centre)).toNearestInt().getIntersection (getLocalBounds()); };
+
+    // The rotary part of a slider is what the text box leaves; its middle has to be on the shaft
+    float spacing = 74;
+    for (auto& [id, a] : gear->controls)
+        for (auto& [other, b] : gear->controls)
+            if (id != other && std::abs (a.y - b.y) < 1)
+                spacing = juce::jmin (spacing, std::abs (a.x - b.x));
+    for (auto* k : knobs)
+    {
+        const auto c = onCard (gear->controls.at (k->getComponentID()));
+        const auto half = gear->knobRadius * gearScale + 5;
+        k->setBounds (juce::Rectangle<float> (c.x - spacing * gearScale / 2, c.y - half, spacing * gearScale, half * 2 + 18).toNearestInt());
+    }
+    for (auto* t : toggles)
+    {
+        constexpr float radius = 14;
+        t->getProperties().set ("toggle", radius * gearScale);
+        t->setBounds (around (gear->controls.at (t->getComponentID()), 46 * gearScale, 56 * gearScale));
+    }
+    const auto r = gear->powerRadius * gearScale;
+    power.setGear (gear, r);
+    power.setBounds (gear->isPedal ? around (gear->power, r * 2, r * 2) : around (gear->power, r * 2.8f, r * 3.2f));
+    removeButton.setBounds (juce::Rectangle<int> (24, 24).withPosition (getWidth() - 40, gear->isPedal ? 8 : gear->grille.isEmpty() ? 24 : 10));
+    detailArea = onCard (gear->screen.isEmpty() ? gear->text : gear->screen);
+    curveArea = gear->grille.isEmpty() ? juce::Rectangle<int>() : onCard (gear->grille);
+    if (! gear->badge.isEmpty())
+    {
+        const auto plate = onCard (gear->badge);
+        main.setBounds (plate);
+        previous.setBounds (plate.withX (plate.getX() - 34).withWidth (28).withSizeKeepingCentre (28, 28));
+        next.setBounds (plate.withX (plate.getRight() + 6).withWidth (28).withSizeKeepingCentre (28, 28));
     }
 }
 

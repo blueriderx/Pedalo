@@ -141,6 +141,7 @@ private:
     ChainStrip strip;
     float zoom = 1;
     juce::TextButton zoomOut { juce::String (u8"−") }, zoomIn { "+" }, zoomButton;
+    juce::TextButton previousPreset { juce::String (u8"◀") }, nextPreset { juce::String (u8"▶") };
     juce::TextButton addToA { "+" }, addToB { "+" };
     juce::OwnedArray<BlockCard> cards;
     std::map<int, std::unique_ptr<EditorWindow>> editors;
@@ -150,6 +151,8 @@ private:
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
     juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on phones
+    juce::Image stage; // the backdrop
+    juce::Rectangle<int> dock; // the plate behind the controls of the whole rig
     juce::BorderSize<int> insets; // what the notch and the home indicator cover
     juce::TooltipWindow tooltips { this };
 

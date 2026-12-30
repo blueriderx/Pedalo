@@ -7,11 +7,11 @@
 
 // The amps and cabinets that come with the app. Sources and values are in Amps.cpp.
 
-/** Three valve amps after well-known circuits, from the input jack to the output transformer. Needs a cabinet behind it. */
+/** Valve amps after well-known circuits, from the input jack to the output transformer. Needs a cabinet behind it. */
 class AmpBlock : public Block
 {
 public:
-    static constexpr int numModels = 3;
+    static constexpr int numModels = 7;
 
     AmpBlock();
     juce::String displayName() const override { return "Amp"; }
@@ -37,7 +37,7 @@ private:
     };
     struct Triode
     {
-        double coupling = 0, miller = 0, cathode = 0, last = 0; // capacitor voltages, and the grid one step ago
+        double coupling = 0, miller = 0, cathode = 0, last = 0, plate = 0; // capacitor voltages, and the grid one step ago
     };
 
     BlockParam &model, &level;
@@ -47,8 +47,9 @@ private:
     float fade = 1; // down to 0 and up again around a change of model
     double step = 0;
     Knobs now {}, designed {};
-    std::array<Triode, 3> triodes;
-    Divider volume, divider;
+    std::array<Triode, 4> triodes;
+    Divider volume;
+    std::array<Divider, 2> dividers;
     dsputil::AnalogFilter toneStack;
     double masterGain = 0, inverterCap = 0, lastPower = 0, sag = 0;
     dsputil::Biquad speakerLow, speakerHigh, presenceShelf;

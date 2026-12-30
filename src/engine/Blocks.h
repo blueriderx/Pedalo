@@ -11,15 +11,38 @@ public:
     juce::String displayName() const override { return "Noise Gate"; }
     std::atomic<bool> open { false }; // for the UI's indicator
 
+    /** Sets the threshold by listening to the noise while the strings are damped. The first second is left out:
+        that is when the hand goes from the mouse to the strings. Sound goes on through the gate meanwhile. */
+    enum class Learning { idle, requested, listening, // the rest are outcomes, and only `learned` has moved the threshold
+                          learned, unsteady, tooLoud, silent };
+    void startLearning() noexcept { secondsLeft = learnSeconds; learning = Learning::requested; }
+    void stopLearning (Learning outcome = Learning::idle) noexcept { learning = outcome; }
+    bool isLearning() const noexcept { const auto s = learning.load(); return s == Learning::requested || s == Learning::listening; }
+    Learning learningState() const noexcept { return learning; }
+    int learningSecondsLeft() const noexcept { return secondsLeft; }
+    int learningProgress() const noexcept { return windowsHeard; } // moves ten times a second, as long as there is audio
+
+    static constexpr int learnSeconds = 4;
+
 protected:
     void prepare() override;
     void process (juce::AudioBuffer<float>&) noexcept override;
 
 private:
+    void learn() noexcept;
+    Learning conclude() noexcept;
+
     BlockParam &threshold, &release;
     float envelope = 0, gain = 0;
     int hold = 0;
     bool isOpen = false;
+
+    static constexpr int windowsPerSecond = 10;
+    std::array<float, (size_t) ((learnSeconds - 1) * windowsPerSecond)> windowPeaks {}; // of the envelope, which is what the threshold is held against
+    float windowPeak = 0;
+    int windowFill = 0, window = 0;
+    std::atomic<Learning> learning { Learning::idle };
+    std::atomic<int> secondsLeft { 0 }, windowsHeard { 0 };
 };
 
 class NamBlock : public Block
