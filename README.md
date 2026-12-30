@@ -17,6 +17,8 @@
 | `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
 | `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
 
+0.3.1은 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.0](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.0)에서 받으세요.
+
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
 ### 기능
@@ -248,6 +250,8 @@ Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/la
 | `Pedalo-<version>.dmg` | macOS 12 or later (Apple silicon, Intel) |
 | `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
 | `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
+
+0.3.1 is for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.0](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.0).
 
 The previews have only been checked in the simulator and the emulator, not on real devices yet. They can't use plug-ins (VST3, Audio Unit).
 
