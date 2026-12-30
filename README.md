@@ -8,10 +8,16 @@
 
 ### 다운로드
 
-- Windows 10 1809 이상: [0.3.0 설치 파일](https://github.com/blueriderx/Pedalo/releases/latest)
-- macOS 12 이상: [0.2.0 설치 파일](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0). 내장 이펙터, 앰프, 캐비닛, 새 디자인, 확대·축소는 0.3.0부터라 아직 없습니다.
+**[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/latest)** 에서 받습니다. 설치 방법은 릴리스 노트에 있습니다.
 
-iPhone·iPad(iOS 15 이상)와 Android 7.0 이상(arm64)은 **미리보기**입니다. [0.2.0 릴리스](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0)에 서명 없는 IPA와 디버그 키로 서명한 APK가 있습니다. 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit) 없이 NAM, 캐비닛 IR, 노이즈 게이트, EQ, A/B 두 갈래만 됩니다.
+| 파일 | 용도 |
+| --- | --- |
+| `Pedalo-<버전>-Setup.exe` | Windows 10 1809 이상(64비트) |
+| `Pedalo-<버전>.dmg` | macOS 12 이상(Apple Silicon, Intel) |
+| `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
+| `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
+
+미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
 ### 기능
 
@@ -220,10 +226,16 @@ An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler
 
 ### Download
 
-- Windows 10 1809 or later: [0.3.0 installer](https://github.com/blueriderx/Pedalo/releases/latest)
-- macOS 12 or later: [0.2.0 installer](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0). It does not have the built-in effects, amps and cabinets, the new look or zoom yet; they came with 0.3.0.
+Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/latest)**. The release notes explain how to install it.
 
-iPhone and iPad (iOS 15 or later) and Android 7.0 or later (arm64) are **previews**. The [0.2.0 release](https://github.com/blueriderx/Pedalo/releases/tag/v0.2.0) has an unsigned IPA and an APK signed with the debug key. They have only been checked in the simulator and the emulator, not on real devices yet. There are no plug-ins (VST3, Audio Unit): only NAM, cabinet IRs, the noise gate, the EQ and lanes A and B.
+| File | For |
+| --- | --- |
+| `Pedalo-<version>-Setup.exe` | Windows 10 1809 or later (64-bit) |
+| `Pedalo-<version>.dmg` | macOS 12 or later (Apple silicon, Intel) |
+| `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
+| `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
+
+The previews have only been checked in the simulator and the emulator, not on real devices yet. They can't use plug-ins (VST3, Audio Unit).
 
 ### Features
 

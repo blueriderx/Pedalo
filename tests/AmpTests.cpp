@@ -18,7 +18,7 @@ double rms (const Signal& x, size_t from = 0)
     double e = 0;
     for (size_t i = from; i < x.size(); ++i)
         e += (double) x[i] * x[i];
-    return std::sqrt (e / (double) juce::jmax<size_t> (1, x.size() - from));
+    return std::sqrt (e / (double) std::max<size_t> (1, x.size() - from));
 }
 double peak (const Signal& x, size_t from = 0)
 {
