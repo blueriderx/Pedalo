@@ -110,6 +110,21 @@ public:
         g.drawRoundedRectangle (r, 5.0f, 1.0f);
     }
 
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
+    {
+        const auto back = b.getButtonText() == juce::String (u8"◀");
+        if (! back && b.getButtonText() != juce::String (u8"▶"))
+            return juce::LookAndFeel_V4::drawButtonText (g, b, over, down);
+
+        // Drawn, not written: in the iOS font these are too wide for the button and turn into "...".
+        const auto r = b.getLocalBounds().toFloat().withSizeKeepingCentre (9.0f, 10.0f);
+        const auto base = back ? r.getRight() : r.getX(), tip = back ? r.getX() : r.getRight();
+        juce::Path p;
+        p.addTriangle (base, r.getY(), base, r.getBottom(), tip, r.getCentreY());
+        g.setColour (b.findColour (juce::TextButton::textColourOffId).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+        g.fillPath (p);
+    }
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s) override
     {
         const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
