@@ -27,6 +27,9 @@ def row(ids, w, y=86, inset=12):
 def square(ids, w):
     return {i: (w / 2 + (-46 if k % 2 == 0 else 46), 76 + 86 * (k // 2)) for k, i in enumerate(ids)}
 
+def grid(ids, w):
+    return {i: (w / 2 + 74 * (k % 3 - 1), 76 + 86 * (k // 3)) for k, i in enumerate(ids)}
+
 def pedal(w, body, ink, knobs, big, small, motif, knob, r=23, big_y=182, size=30, finish='enamel', **more):
     g = dict(kind='pedal', w=w, h=372, body=body, ink=ink, knobs=knobs, r=r, knob=knob, big=big, small=small, motif=motif, size=size, big_y=big_y,
              finish=finish, lamp=(w / 2, 276, 6), switch=(w / 2, 319, 25), text=(22, 246, w - 44, 16), labels={}, toggles={})
@@ -63,6 +66,10 @@ GEAR = {
                  badge=(48, 16, 174, 28), badge_kind='screen', screen=(28, 58, 244, 82), toggles={'normalise': (234, 204)}, lamp=(150, 284, 6), switch=(150, 324, 25), text=(28, 58, 244, 16)),
     'delay': pedal(212, 0x6b1f50, WHITE, square(['time', 'note', 'repeat', 'mix'], 212), 'DELAY', 'ANALOG', 'none', 'fluted-silver', r=21, big_y=226, size=24, lamp=(106, 280, 6), text=(22, 251, 168, 16)),
     'reverb': pedal(212, 0x17595d, WHITE, square(['preDelay', 'decay', 'tone', 'mix'], 212), 'REVERB', 'PLATE', 'none', 'capped-silver', r=21, big_y=226, size=24, finish='brushed', lamp=(106, 280, 6), text=(22, 251, 168, 16)),
+    'studioCompressor': pedal(256, 0x2f5d8c, WHITE, grid(['threshold', 'ratio', 'attack', 'release', 'blend', 'level'], 256), 'COMP', 'STUDIO', 'none', 'capped-silver', r=21, big_y=226, size=24, finish='brushed', lamp=(128, 280, 6), text=(22, 251, 212, 16)),
+    'highGain': pedal(256, 0x4a1012, WHITE, grid(['gain', 'tight', 'level', 'bass', 'mid', 'treble'], 256), 'HIGH GAIN', 'THREE STAGES', 'none', 'fluted-silver', r=21, big_y=226, size=24, finish='crinkle', lamp=(128, 280, 6), text=(22, 251, 212, 16)),
+    'flanger': pedal(212, 0x5a3f94, WHITE, square(['rate', 'depth', 'manual', 'feedback'], 212), 'FLANGER', 'BUCKET BRIGADE', 'none', 'fluted-white', r=21, big_y=226, size=24, lamp=(106, 280, 6), text=(22, 251, 168, 16)),
+    'digitalDelay': pedal(256, 0xd4dade, DARK, grid(['time', 'note', 'repeat', 'tone', 'mix'], 256), 'DELAY', 'DIGITAL', 'none', 'fluted-black', r=21, big_y=226, size=24, toggles={'pingPong': (202, 166)}, lamp=(128, 280, 6), text=(22, 251, 212, 16)),
     # In the order of AmpBlock's and CabinetBlock's models
     'amp-0': amp(0x191b1d, 'tolex', 0x2b3640, WHITE, 'skirted-black', 0xaeb6bc, 'US Clean', False),
     'amp-1': amp(0xc79a4c, 'tweed', 0xced2d5, DARK, 'pointer-black', 0x6b4a2c, 'Tweed Crunch', True),
@@ -84,7 +91,7 @@ GEAR = {
 }
 KNOBS = ['fluted-black', 'fluted-silver', 'fluted-white', 'capped-silver', 'capped-gold', 'pointer-black', 'pointer-brown', 'skirted-cream', 'skirted-black']
 KNOB_FRAME = 160    # pixels; the knob's radius is a third of it, which leaves room for the shadow
-LABELS = {'preDelay': 'PRE-DELAY', 'mic': 'MIC EDGE', 'lowCut': 'LOW CUT', 'highCut': 'HIGH CUT', 'midFreq': 'MID FREQ', 'normalise': 'NORMALIZE'}
+LABELS = {'preDelay': 'PRE-DELAY', 'mic': 'MIC EDGE', 'lowCut': 'LOW CUT', 'highCut': 'HIGH CUT', 'midFreq': 'MID FREQ', 'normalise': 'NORMALIZE', 'pingPong': 'PING-PONG'}
 
 # -------------------------------------------------------------------------------------------------------------- In Blender
 def render(folder, names):

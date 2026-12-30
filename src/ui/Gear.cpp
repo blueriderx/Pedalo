@@ -180,6 +180,10 @@ const Gear* gearFor (const Block& b)
             case BlockType::reverb:     return "reverb";
             case BlockType::amp:        return "amp-" + juce::String (juce::roundToInt (b.param ("model")->get()));
             case BlockType::cabinet:    return "cabinet-" + juce::String (juce::roundToInt (b.param ("model")->get()));
+            case BlockType::studioCompressor: return "studioCompressor";
+            case BlockType::highGain:         return "highGain";
+            case BlockType::flanger:          return "flanger";
+            case BlockType::digitalDelay:     return "digitalDelay";
             case BlockType::gate:       return "gate";
             case BlockType::nam:        return "nam";
             case BlockType::eq:         return "eq";

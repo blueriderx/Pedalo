@@ -2,6 +2,8 @@
 //  Phaser: MXR Phase 90; F. Eichas et al., "Physical Modeling of the MXR Phase 90 Guitar Effect Pedal", DAFx-14.
 //  Chorus: Boss CE-2 schematic; MN3007 bucket brigade, 1024 stages.
 //  Delay: Boss DM-2/DM-3 schematics (MN3005/MN3205 and the filters around them).
+//  Flanger: 1024 stages as in the chorus. The range of the delay and the filter are our choice, not taken from a pedal.
+//  Digital delay: no particular product.
 //  Reverb: J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", J. Audio Eng. Soc. 45(9), 1997.
 #include "Modulation.h"
 #include <cmath>
@@ -51,6 +53,10 @@ constexpr double chorusCentre = 1024.0 / (2.0 * 110000.0);
 constexpr double chorusSwing = 0.0023; // seconds either way at full depth: our choice, not taken from the pedal
 
 //==============================================================================
+constexpr double flangerLongest = 0.010, flangerShortest = 0.0005; // seconds
+constexpr double flangerCutoff = 10000.0;
+
+//==============================================================================
 constexpr double tremoloEdge = 0.004; // seconds a square step takes, so that it doesn't click
 
 //==============================================================================
@@ -59,6 +65,25 @@ constexpr double tremoloEdge = 0.004; // seconds a square step takes, so that it
 constexpr double delayCutoff = 3000.0;
 constexpr double delayRumble = 60.0;
 constexpr float delayCeiling = 0.9f; // where self-oscillation runs into the rails
+
+/** The time of a note at a tempo; choice 0 is the knob instead. */
+const juce::StringArray& noteNames()
+{
+    static const juce::StringArray names { "Off", "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
+    return names;
+}
+float noteMs (float choice, float knobMs, const std::atomic<float>* tempo, float longest) noexcept
+{
+    // Quarter notes per choice
+    static constexpr std::array<float, 9> beats { 0.0f, 2.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f };
+    const auto i = juce::jlimit (0, (int) beats.size() - 1, juce::roundToInt (choice));
+    if (i == 0)
+        return knobMs;
+    auto bpm = tempo != nullptr ? tempo->load (std::memory_order_relaxed) : 120.0f;
+    if (! (bpm > 0.0f))
+        bpm = 120.0f;
+    return juce::jlimit (20.0f, longest, beats[(size_t) i] * 60000.0f / bpm);
+}
 
 float saturate (float x) noexcept { return delayCeiling * std::tanh (x / delayCeiling); } // unity for small signals
 
@@ -291,22 +316,10 @@ DelayBlock::DelayBlock()
       repeat (add ("repeat", "Repeat", 0.0f, 110.0f, 35.0f, "%")),
       mix (add ("mix", "Mix", 0.0f, 100.0f, 35.0f, "%"))
 {
-    note.choices = { "Off", "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
+    note.choices = noteNames();
 }
 
-float DelayBlock::currentMs() const noexcept
-{
-    // Quarter notes per choice
-    static constexpr std::array<float, 9> beats { 0.0f, 2.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f };
-    const auto choice = juce::jlimit (0, (int) beats.size() - 1, juce::roundToInt (note.get()));
-    if (choice == 0)
-        return time.get();
-
-    auto bpm = tempo != nullptr ? tempo->load (std::memory_order_relaxed) : 120.0f;
-    if (! (bpm > 0.0f))
-        bpm = 120.0f;
-    return juce::jlimit (20.0f, 1000.0f, beats[(size_t) choice] * 60000.0f / bpm);
-}
+float DelayBlock::currentMs() const noexcept { return noteMs (note.get(), time.get(), tempo, 1000.0f); }
 
 int DelayBlock::wantedSamples() const noexcept
 {
@@ -525,5 +538,170 @@ void ReverbBlock::process (juce::AudioBuffer<float>& b) noexcept
         const auto dryGain = dryShare (m), wetGain = wetShare (m) * plateMakeup * 0.6f;
         l[i] = dryGain * l[i] + wetGain * out[0];
         r[i] = dryGain * r[i] + wetGain * out[1];
+    }
+}
+
+//==============================================================================
+FlangerBlock::FlangerBlock()
+    : Block (BlockType::flanger),
+      rate (add ("rate", "Rate", 0.05f, 10.0f, 0.25f, "Hz", 0.8f)),
+      depth (add ("depth", "Depth", 0.0f, 100.0f, 80.0f, "%")),
+      manual (add ("manual", "Manual", 0.0f, 100.0f, 50.0f, "%")),
+      feedback (add ("feedback", "Feedback", 0.0f, 90.0f, 50.0f, "%")) {}
+
+void FlangerBlock::snap() noexcept
+{
+    for (size_t ch = 0; ch < 2; ++ch)
+    {
+        std::fill (lines[ch].begin(), lines[ch].end(), 0.0f); // a few milliseconds: cheap to clear
+        lowPass[ch].reset();
+    }
+    swing.setCurrentAndTargetValue (depth.get() / 100.0f);
+    centre.setCurrentAndTargetValue (manual.get() / 100.0f);
+    resonance.setCurrentAndTargetValue (feedback.get() / 100.0f);
+}
+
+void FlangerBlock::prepare()
+{
+    const auto sr = currentSpec.sampleRate;
+    const auto size = juce::nextPowerOfTwo ((int) (flangerLongest * sr) + 8);
+    mask = size - 1;
+    position = 0;
+    phase = 0;
+    constexpr double w = twoPi * flangerCutoff;
+    for (size_t ch = 0; ch < 2; ++ch)
+    {
+        lines[ch].resize ((size_t) size);
+        lowPass[ch].design (sr, { 1.0, 0.0, 0.0, 0.0 }, { 1.0, juce::MathConstants<double>::sqrt2 / w, 1.0 / (w * w), 0.0 });
+    }
+    for (auto* v : { &swing, &centre, &resonance })
+        v->reset (sr, glide);
+    snap();
+}
+
+void FlangerBlock::wake() noexcept { snap(); }
+
+void FlangerBlock::process (juce::AudioBuffer<float>& b) noexcept
+{
+    const auto sr = currentSpec.sampleRate;
+    const auto step = (double) rate.get() / sr;
+    const auto held = juce::MathConstants<double>::sqrt2 / (twoPi * flangerCutoff); // by the filter, and taken off the line
+    const auto span = std::log (flangerShortest / flangerLongest);
+    swing.setTargetValue (depth.get() / 100.0f);
+    centre.setTargetValue (manual.get() / 100.0f);
+    resonance.setTargetValue (feedback.get() / 100.0f);
+
+    std::array<float*, 2> data { b.getWritePointer (0), b.getWritePointer (1) };
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const auto triangle = phase < 0.5 ? 2.0 * phase : 2.0 - 2.0 * phase;
+        advancePhase (phase, step);
+        // Without depth the delay stays where Manual puts it, with all of it the sweep covers the whole range.
+        // In equal ratios, so that the comb moves evenly to the ear.
+        const auto d = (double) swing.getNextValue();
+        const auto place = (double) centre.getNextValue() * (1.0 - d) + d * triangle;
+        const auto delay = (flangerLongest * std::exp (span * place) - held) * sr;
+        const auto whole = (int) delay;
+        const auto fraction = (float) (delay - whole);
+        const auto k = resonance.getNextValue();
+        const auto level = 0.7f - 0.3f * k; // the feedback's peaks would otherwise make it louder
+
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            auto* line = lines[ch].data();
+            const auto at = [&] (int n) { return line[(position - n) & mask]; };
+            const auto x = data[ch][i];
+            const auto echo = (float) lowPass[ch].process (hermite (at (whole - 1), at (whole), at (whole + 1), at (whole + 2), fraction));
+            line[position] = 2.0f * std::tanh (0.5f * (x + k * echo)); // the chip's limit
+            data[ch][i] = level * (x + echo);
+        }
+        position = (position + 1) & mask;
+    }
+}
+
+//==============================================================================
+DigitalDelayBlock::DigitalDelayBlock()
+    : Block (BlockType::digitalDelay),
+      time (add ("time", "Time", 20.0f, 2000.0f, 400.0f, "ms", 400.0f)),
+      note (add ("note", "Note", 0.0f, 8.0f, 0.0f, "")),
+      repeat (add ("repeat", "Repeat", 0.0f, 100.0f, 35.0f, "%")),
+      tone (add ("tone", "Tone", 1000.0f, 16000.0f, 12000.0f, "Hz", 5000.0f)),
+      mix (add ("mix", "Mix", 0.0f, 100.0f, 30.0f, "%")),
+      pingPong (addToggle ("pingPong", "Ping-Pong", false))
+{
+    note.choices = noteNames();
+}
+
+float DigitalDelayBlock::currentMs() const noexcept { return noteMs (note.get(), time.get(), tempo, 2000.0f); }
+
+int DigitalDelayBlock::wantedSamples() const noexcept
+{
+    return juce::jlimit (1, mask, juce::roundToInt (0.001 * (double) currentMs() * currentSpec.sampleRate));
+}
+
+float DigitalDelayBlock::wantedPole() const noexcept
+{
+    const auto sr = currentSpec.sampleRate;
+    return (float) (1.0 - std::exp (-twoPi * juce::jmin ((double) tone.get(), 0.49 * sr) / sr));
+}
+
+void DigitalDelayBlock::snap() noexcept
+{
+    tap.snap (wantedSamples());
+    valid = 0;
+    darkened = {};
+    regeneration.setCurrentAndTargetValue (repeat.get() / 100.0f);
+    blend.setCurrentAndTargetValue (mix.get() / 100.0f);
+    pole.setCurrentAndTargetValue (wantedPole());
+    crossing.setCurrentAndTargetValue (pingPong.get() > 0.5f ? 1.0f : 0.0f);
+}
+
+void DigitalDelayBlock::prepare()
+{
+    const auto sr = currentSpec.sampleRate;
+    const auto size = juce::nextPowerOfTwo ((int) (2 * sr) + 8);
+    mask = size - 1;
+    position = 0;
+    for (auto& line : lines)
+        line.assign ((size_t) size, 0.0f);
+    for (auto* v : { &regeneration, &blend, &pole, &crossing })
+        v->reset (sr, glide);
+    snap();
+}
+
+void DigitalDelayBlock::wake() noexcept { snap(); }
+
+void DigitalDelayBlock::process (juce::AudioBuffer<float>& b) noexcept
+{
+    const auto wanted = wantedSamples();
+    const auto fadeStep = (float) (1.0 / (crossfade * currentSpec.sampleRate));
+    regeneration.setTargetValue (repeat.get() / 100.0f);
+    blend.setTargetValue (mix.get() / 100.0f);
+    pole.setTargetValue (wantedPole());
+    crossing.setTargetValue (pingPong.get() > 0.5f ? 1.0f : 0.0f);
+
+    // Untouched up to 1, and never above 2: at 100 % what is played keeps adding up
+    const auto limit = [] (float x) { const auto m = std::abs (x); return m <= 1.0f ? x : std::copysign (1.0f + std::tanh (m - 1.0f), x); };
+
+    auto *l = b.getWritePointer (0), *r = b.getWritePointer (1);
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        tap.advance (wanted, fadeStep);
+        const auto again = regeneration.getNextValue(), p = pole.getNextValue(), across = crossing.getNextValue();
+        const auto m = blend.getNextValue();
+        const auto dryGain = dryShare (m), wetGain = wetShare (m);
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            const auto* line = lines[ch].data();
+            darkened[ch] += p * (tap.read ([&] (int d) { return d <= valid ? line[(position - d) & mask] : 0.0f; }) - darkened[ch]);
+        }
+        // From side to side: both inputs go in on the left, and each side feeds the other
+        const auto left = darkened[0], right = darkened[1], both = 0.5f * (l[i] + r[i]);
+        lines[0][(size_t) position] = limit (l[i] + across * (both - l[i]) + again * (left + across * (right - left)));
+        lines[1][(size_t) position] = limit ((1.0f - across) * r[i] + again * (right + across * (left - right)));
+        l[i] = dryGain * l[i] + wetGain * left;
+        r[i] = dryGain * r[i] + wetGain * right;
+        position = (position + 1) & mask;
+        valid = juce::jmin (valid + 1, mask);
     }
 }

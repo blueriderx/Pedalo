@@ -4,7 +4,8 @@
 
 static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix",
                                        "compressor", "wah", "fuzz", "overdrive", "distortion", "sustainer", "phaser", "chorus", "tremolo", "delay", "reverb",
-                                       "amp", "cabinet" };
+                                       "amp", "cabinet",
+                                       "studioCompressor", "highGain", "flanger", "digitalDelay" };
 static constexpr int numTypes = (int) std::size (typeIds);
 static const char* const laneIds[] { "", "a", "b" };
 
@@ -68,6 +69,10 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::reverb:     return std::make_shared<ReverbBlock>();
         case BlockType::amp:        return std::make_shared<AmpBlock>();
         case BlockType::cabinet:    return std::make_shared<CabinetBlock>();
+        case BlockType::studioCompressor: return std::make_shared<StudioCompressorBlock>();
+        case BlockType::highGain:         return std::make_shared<HighGainBlock>();
+        case BlockType::flanger:          return std::make_shared<FlangerBlock>();
+        case BlockType::digitalDelay:     return std::make_shared<DigitalDelayBlock>();
     }
     jassertfalse;
     return std::make_shared<EqBlock>();
@@ -218,6 +223,7 @@ int Session::usualPlace (BlockType type, Lane lane) const
         case BlockType::gate:
             return 0;
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion: case BlockType::sustainer:
+        case BlockType::studioCompressor: case BlockType::highGain:
             // In front of the amp. From the shared path, that is in front of an amp in a lane as well.
             for (auto matches : { isAmp, isCabinet })
                 for (size_t i = 0; i < chain.size(); ++i)

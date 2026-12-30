@@ -168,3 +168,52 @@ private:
     float pole (double frequency) const noexcept;
     void snap() noexcept;
 };
+
+/** A bucket-brigade delay of a few milliseconds, swept by a triangle and fed back: a comb that moves. */
+class FlangerBlock : public Block
+{
+public:
+    FlangerBlock();
+    juce::String displayName() const override { return "BBD Flanger"; }
+
+protected:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+    void wake() noexcept override;
+
+private:
+    BlockParam &rate, &depth, &manual, &feedback;
+    double phase = 0;
+    std::array<std::vector<float>, 2> lines;
+    int mask = 0, position = 0;
+    std::array<dsputil::AnalogFilter, 2> lowPass;
+    juce::SmoothedValue<float> swing, centre, resonance;
+    void snap() noexcept;
+};
+
+/** A clean delay of up to two seconds, whose repeats can go from side to side. */
+class DigitalDelayBlock : public Block
+{
+public:
+    DigitalDelayBlock();
+    juce::String displayName() const override { return "Digital Delay"; }
+    /** Any thread. The delay time in effect: the note at the current tempo, or the Time knob. */
+    float currentMs() const noexcept;
+
+protected:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+    void wake() noexcept override;
+
+private:
+    BlockParam &time, &note, &repeat, &tone, &mix, &pingPong;
+    std::array<std::vector<float>, 2> lines;
+    int mask = 0, position = 0;
+    int valid = 0; // samples written since wake(); anything older is read as silence
+    CrossfadedTap tap;
+    std::array<float, 2> darkened {};
+    juce::SmoothedValue<float> regeneration, blend, pole, crossing;
+    int wantedSamples() const noexcept;
+    float wantedPole() const noexcept;
+    void snap() noexcept;
+};

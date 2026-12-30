@@ -1282,7 +1282,8 @@ static void testUi (const juce::File& snapshots)
             // Every built-in pedal, on the shared path and in a lane: no card taller than its contents, no control outside its card
             const auto before = s.toTree();
             const std::vector<BlockType> pedals { BlockType::compressor, BlockType::wah, BlockType::fuzz, BlockType::overdrive, BlockType::distortion, BlockType::sustainer,
-                                                  BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb, BlockType::amp, BlockType::cabinet };
+                                                  BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb,
+                                                  BlockType::studioCompressor, BlockType::highGain, BlockType::flanger, BlockType::digitalDelay, BlockType::amp, BlockType::cabinet };
             const auto cardsFit = [&]
             {
                 bool fits = true;
@@ -1323,7 +1324,7 @@ static void testUi (const juce::File& snapshots)
                 juce::String slowestCase;
                 int pictured = 0;
                 juce::String wrong;
-                juce::Image sheet (juce::Image::ARGB, 1960, 3250, true, juce::SoftwareImageType());
+                juce::Image sheet (juce::Image::ARGB, 1960, 3650, true, juce::SoftwareImageType());
                 juce::Graphics sheetGraphics (sheet);
                 sheetGraphics.fillAll (style::background);
                 int x = 10, y = 10;
@@ -1414,7 +1415,7 @@ static void testUi (const juce::File& snapshots)
                     s.remove (block->uid);
                 }
                 check (worst >= 4.5f, "Everything written on the built-in blocks has a contrast of at least " + juce::String (worst, 1) + " (" + where + ")");
-                check (pictured == 31 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
+                check (pictured == 35 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
                 {
                     // A knob on a picture points where its value is, and the dial of it is really drawn
                     const auto drawn = [] (float angle)
@@ -1458,7 +1459,7 @@ static void testUi (const juce::File& snapshots)
                     inspect (std::make_shared<MixBlock>(), 0);
                 }
                 x = 10;
-                y = 2840;
+                y = 3240;
                 for (auto type : { BlockType::overdrive, BlockType::gate, BlockType::eq, BlockType::nam, BlockType::ir, BlockType::amp }) // switched off
                 {
                     const auto uid = s.add (type, -1, Lane::main);

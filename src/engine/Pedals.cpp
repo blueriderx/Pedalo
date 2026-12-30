@@ -7,6 +7,8 @@ using juce::Decibels;
 //   TS tone stage                  the same, and Yeh, Abel, Smith: "Simplified, physically-informed models...", DAFx-07
 //   Big Muff                       J.L.: "A case study: re-engineering the Big Muff", guitarscience.net
 //   Fuzz Face                      the parts list at guitarpcb.com/fuzz-face-analysis
+//   Studio Compressor              Giannoulis, Massberg, Reiss: "Digital Dynamic Range Compressor Design", J. Audio Eng. Soc. 60(6), 2012
+//   High-Gain Drive                no source: its stages, filters and gains are our choice
 //   Cry Baby                       J. O. Smith's fit to a circuit simulation (crybaby in the Faust libraries, STK licence)
 
 namespace
@@ -96,6 +98,55 @@ void CompressorBlock::process (juce::AudioBuffer<float>& b) noexcept
     }
     applyGain (b, outGain);
     gainDb.store (Decibels::gainToDecibels (gain), std::memory_order_relaxed);
+}
+
+//==============================================================================
+StudioCompressorBlock::StudioCompressorBlock()
+    : Block (BlockType::studioCompressor),
+      threshold (add ("threshold", "Threshold", -60, 0, -30, "dB")),
+      ratio (add ("ratio", "Ratio", 1, 20, 4, ": 1", 4)),
+      attack (add ("attack", "Attack", 0.1f, 100, 10, "ms", 10)),
+      release (add ("release", "Release", 20, 1000, 150, "ms", 150)),
+      blend (add ("blend", "Blend", 0, 100, 100, "%")),
+      level (add ("level", "Level", -24, 24, 0, "dB")) {}
+
+void StudioCompressorBlock::prepare()
+{
+    held = reduction = 0;
+    gainDb = 0;
+    wetness.reset (currentSpec.sampleRate, 0.02);
+    outGain.reset (currentSpec.sampleRate, 0.02);
+    wetness.setCurrentAndTargetValue (blend.get() / 100);
+    outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (level.get()));
+}
+
+void StudioCompressorBlock::process (juce::AudioBuffer<float>& b) noexcept
+{
+    // The paper's log-domain design: a curve with a soft knee gives the wanted reduction, and that is smoothed
+    // by a decoupled peak detector, so that the attack starts from where the release has got to.
+    constexpr float knee = 6;
+    const auto sr = (float) currentSpec.sampleRate;
+    const auto up = std::exp (-1000.0f / (attack.get() * sr)), down = std::exp (-1000.0f / (release.get() * sr));
+    const auto slope = 1 - 1 / ratio.get(), from = threshold.get();
+    wetness.setTargetValue (blend.get() / 100);
+    outGain.setTargetValue (Decibels::decibelsToGain (level.get()));
+
+    auto *l = b.getWritePointer (0), *r = b.getWritePointer (1);
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const auto over = Decibels::gainToDecibels (juce::jmax (std::abs (l[i]), std::abs (r[i])), -120.0f) - from;
+        const auto wanted = over <= -knee / 2 ? 0.0f
+                          : over < knee / 2 ? slope * juce::square (over + knee / 2) / (2 * knee)
+                          : slope * over;
+        held = juce::jmax (wanted, down * held);
+        reduction = up * reduction + (1 - up) * held;
+        const auto w = wetness.getNextValue();
+        const auto gain = 1 - w + w * std::exp (-0.115129255f * reduction);
+        l[i] *= gain;
+        r[i] *= gain;
+    }
+    applyGain (b, outGain);
+    gainDb.store (-reduction, std::memory_order_relaxed);
 }
 
 //==============================================================================
@@ -516,5 +567,103 @@ void FuzzBlock::drive (float* x, int n) noexcept
         lastOut = now;
         outputCap += (out - outputCap) * k;
         x[i] = (float) (outputCap - out); // a drop below 9 V, so upside down
+    }
+}
+
+//==============================================================================
+HighGainBlock::HighGainBlock() : DriveBlock (BlockType::highGain)
+{
+    first = &add ("gain", "Gain", 0, 10, 6, "");
+    second = &add ("tight", "Tight", 0, 10, 5, "");
+    bass = &add ("bass", "Bass", 0, 10, 5, "");
+    mid = &add ("mid", "Mid", 0, 10, 5, "");
+    treble = &add ("treble", "Treble", 0, 10, 5, "");
+    level = &add ("level", "Level", -24, 24, 0, "dB");
+    makeup = 0.13f;
+}
+
+void HighGainBlock::prepare()
+{
+    DriveBlock::prepare();
+    tone = { 2.4f * (bass->get() - 5), 2.4f * (mid->get() - 5), 2.4f * (treble->get() - 5) };
+    for (auto& f : bands)
+        f.reset();
+    designTone();
+}
+
+void HighGainBlock::designTone() noexcept
+{
+    const auto sr = currentSpec.sampleRate;
+    bands[0].shelf (sr, 130, tone[0], false);
+    bands[1].peak (sr, 750, 0.7, tone[1]);
+    bands[2].shelf (sr, 2800, tone[2], true);
+}
+
+void HighGainBlock::process (juce::AudioBuffer<float>& b) noexcept
+{
+    DriveBlock::process (b);
+    const std::array<float, 3> wanted { 2.4f * (bass->get() - 5), 2.4f * (mid->get() - 5), 2.4f * (treble->get() - 5) }; // 12 dB either way
+    auto* x = b.getWritePointer (0);
+    const auto total = b.getNumSamples();
+    for (int start = 0; start < total; start += 8)
+    {
+        const auto n = juce::jmin (8, total - start);
+        if (tone != wanted)
+        {
+            const auto k = 1.0f - std::exp (-(float) n / (0.015f * (float) currentSpec.sampleRate));
+            for (size_t i = 0; i < 3; ++i)
+            {
+                tone[i] += (wanted[i] - tone[i]) * k;
+                if (std::abs (wanted[i] - tone[i]) < 0.005f)
+                    tone[i] = wanted[i];
+            }
+            designTone();
+        }
+        for (auto& f : bands)
+            f.process (x + start, n, 0);
+    }
+    b.copyFrom (1, 0, b, 0, 0, total);
+}
+
+void HighGainBlock::reset (double rate)
+{
+    step = 1 / rate;
+    last = low = blocked = {};
+    last[0] = 0.25; // the first stage's resting point
+    low[0] = blocked[0] = std::tanh (0.25);
+    inputCap = 0;
+    // What a speaker would not play anyway, second order at 6.5 kHz
+    constexpr double w = 2 * juce::MathConstants<double>::pi * 6500;
+    fizz.design (rate, { 1, 0, 0, 0 }, { 1, juce::MathConstants<double>::sqrt2 / w, 1 / (w * w), 0 });
+    fizz.reset();
+}
+
+void HighGainBlock::turn (float gainKnob, float tightKnob) noexcept
+{
+    gain1 = 2 * std::pow (30.0, (double) gainKnob); // 6 to 36 dB
+    gain2 = 2 * std::pow (15.0, (double) gainKnob); // 6 to 30 dB
+    tight = 1 - std::exp (-2 * juce::MathConstants<double>::pi * 40 * std::pow (12.0, (double) tightKnob) * step); // 40 to 480 Hz
+}
+
+void HighGainBlock::drive (float* x, int n) noexcept
+{
+    const auto smooth = 1 - std::exp (-2 * juce::MathConstants<double>::pi * 7000 * step), block = 1 - std::exp (-2 * juce::MathConstants<double>::pi * 60 * step);
+    // tanh, as the mean over the way from the last sample; its integral is ln cosh, written so that it can't overflow
+    const auto integral = [] (double v) { const auto m = std::abs (v); return m + std::log1p (std::exp (-2 * m)); };
+    const auto stage = [&] (size_t i, double v)
+    {
+        const auto before = std::exchange (last[i], v);
+        const auto out = meanBetween (before, v, integral (before), integral (v), std::tanh (0.5 * (before + v)));
+        low[i] += (out - low[i]) * smooth;
+        blocked[i] += (low[i] - blocked[i]) * block; // takes out what the lopsided first stage leaves in the middle
+        return low[i] - blocked[i];
+    };
+    for (int i = 0; i < n; ++i)
+    {
+        inputCap += (x[i] - inputCap) * tight;
+        auto v = stage (0, gain1 * (x[i] - inputCap) + 0.25);
+        v = stage (1, gain2 * v);
+        v = stage (2, 3 * v);
+        x[i] = (float) fizz.process (v);
     }
 }

@@ -17,6 +17,7 @@ struct Preset
 
 // Amp models: 0 US Clean, 1 Tweed Crunch, 2 British Lead, 3 US Deluxe, 4 British Plexi, 5 British Chime, 6 Modern Lead.
 // Cabinet models: 0 2x12 Open US, 1 2x12 Open UK, 2 4x12 Closed Vintage, 3 4x12 Closed Modern.
+// Program changes choose presets by their place in this list: add new ones at the end.
 // The cabinet's level makes all presets equally loud; the test "amps" measures that.
 const std::vector<Preset>& presets()
 {
@@ -86,6 +87,29 @@ const std::vector<Preset>& presets()
             { "cabinet", { { "model", 2 }, { "level", -1.5f } }, "b" },
             { "mix", { { "panA", -60 }, { "panB", 60 } } },
             { "reverb", { { "decay", 1.5f }, { "mix", 15 } } } } },
+        { "Deluxe Breakup", {
+            { "gate", {} },
+            { "amp", { { "model", 3 }, { "gain", 6.5f }, { "mid", 6 } } },
+            { "cabinet", { { "model", 0 }, { "level", -10.5f } } },
+            { "reverb", { { "decay", 2.0f }, { "mix", 22 } } } } },
+        { "Plexi Rock", {
+            { "gate", {} },
+            { "amp", { { "model", 4 }, { "gain", 6 }, { "bass", 4 }, { "mid", 6 } } },
+            { "cabinet", { { "model", 2 }, { "level", -11 } } },
+            { "reverb", { { "decay", 1.4f }, { "mix", 12 } } } } },
+        { "Chime Jangle", {
+            { "gate", {} },
+            { "compressor", { { "sustain", 3 } } },
+            { "amp", { { "model", 5 }, { "gain", 3 }, { "treble", 6 } } },
+            { "cabinet", { { "model", 1 }, { "level", -6.5f } } },
+            { "delay", { { "time", 360 }, { "repeat", 22 }, { "mix", 16 } } },
+            { "reverb", { { "decay", 1.8f }, { "mix", 18 } } } } },
+        { "Modern Solo", {
+            { "gate", { { "threshold", -55 } } },
+            { "amp", { { "model", 6 }, { "gain", 5.5f }, { "bass", 4 }, { "mid", 6 } } },
+            { "cabinet", { { "model", 3 }, { "lowCut", 80 }, { "highCut", 9000 }, { "level", -9 } } },
+            { "delay", { { "time", 440 }, { "repeat", 30 }, { "mix", 22 } } },
+            { "reverb", { { "decay", 2.0f }, { "mix", 16 } } } } },
     };
     return all;
 }

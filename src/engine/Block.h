@@ -9,7 +9,8 @@
 // Presets store these by name (typeIds in Session.cpp, same order).
 enum class BlockType { gate, nam, eq, ir, plugin, mix,
                        compressor, wah, fuzz, overdrive, distortion, sustainer, phaser, chorus, tremolo, delay, reverb,
-                       amp, cabinet };
+                       amp, cabinet,
+                       studioCompressor, highGain, flanger, digitalDelay };
 
 /** What plays the part of the amp, or of the cabinet: a file, or one that is built in. */
 inline bool isAmp (BlockType t) noexcept { return t == BlockType::nam || t == BlockType::amp; }

@@ -41,7 +41,12 @@ const Kind tremolo    { BlockType::tremolo, "Tremolo", makeOf<TremoloBlock>, { {
 const Kind delay      { BlockType::delay, "Analog Delay", makeOf<DelayBlock>, { { "time", 20, 1000, 350 }, { "note", 0, 8, 0 }, { "repeat", 0, 110, 35 }, { "mix", 0, 100, 35 } } };
 const Kind reverb     { BlockType::reverb, "Plate Reverb", makeOf<ReverbBlock>, { { "preDelay", 0, 200, 10 }, { "decay", 0.3f, 10, 2 }, { "tone", 1000, 16000, 6000 }, { "mix", 0, 100, 30 } } };
 
-const Kind* const allKinds[] { &compressor, &wah, &fuzz, &overdrive, &distortion, &sustainer, &phaser, &chorus, &tremolo, &delay, &reverb };
+const Kind studio     { BlockType::studioCompressor, "Studio Compressor", makeOf<StudioCompressorBlock>, { { "threshold", -60, 0, -30 }, { "ratio", 1, 20, 4 }, { "attack", 0.1f, 100, 10 }, { "release", 20, 1000, 150 }, { "blend", 0, 100, 100 }, levelSpec } };
+const Kind highGain   { BlockType::highGain, "High-Gain Drive", makeOf<HighGainBlock>, { { "gain", 0, 10, 6 }, { "tight", 0, 10, 5 }, { "bass", 0, 10, 5 }, { "mid", 0, 10, 5 }, { "treble", 0, 10, 5 }, levelSpec }, true };
+const Kind flanger    { BlockType::flanger, "BBD Flanger", makeOf<FlangerBlock>, { { "rate", 0.05f, 10, 0.25f }, { "depth", 0, 100, 80 }, { "manual", 0, 100, 50 }, { "feedback", 0, 90, 50 } } };
+const Kind digital    { BlockType::digitalDelay, "Digital Delay", makeOf<DigitalDelayBlock>, { { "time", 20, 2000, 400 }, { "note", 0, 8, 0 }, { "repeat", 0, 100, 35 }, { "tone", 1000, 16000, 12000 }, { "mix", 0, 100, 30 }, { "pingPong", 0, 1, 0, true } } };
+
+const Kind* const allKinds[] { &compressor, &wah, &fuzz, &overdrive, &distortion, &sustainer, &phaser, &chorus, &tremolo, &delay, &reverb, &studio, &highGain, &flanger, &digital };
 
 //============================================================================== helpers
 juce::String str (double v, int places = 2) { return places > 0 ? juce::String (v, places) : juce::String (juce::roundToInt (v)); }
@@ -80,6 +85,13 @@ void renderStereo (Block& b, Signal& l, Signal& r, int block = 64)
 int samples (double seconds, double sr) { return (int) std::lround (seconds * sr); }
 Signal silence (double seconds, double sr) { return Signal ((size_t) samples (seconds, sr), 0.0f); }
 
+double rms (const Signal& x)
+{
+    double sum = 0;
+    for (const auto v : x)
+        sum += (double) v * v;
+    return std::sqrt (sum / juce::jmax (1.0, (double) x.size()));
+}
 double peak (const Signal& x, size_t from = 0, size_t to = SIZE_MAX)
 {
     double m = 0;
@@ -238,7 +250,7 @@ void testRobustness()
                 }
 
                 // A delay or reverb rings for as long as it is told to: only its shortest setting dies in a second.
-                if ((k != &delay && k != &reverb) || config == 1)
+                if ((k != &delay && k != &digital && k != &reverb) || config == 1)
                 {
                     const auto out = render (*b, silence (1.2, sr));
                     worstSettle = juce::jmax (worstSettle, peak (out, (size_t) samples (1.1, sr)) / allowed);
@@ -348,7 +360,7 @@ void testKnobJumps()
 
             const auto jump = largestStep (out, before, before + 12000);
             // Drives have steep edges anyway. A new delay time bends the pitch while it glides, which is not a click.
-            const auto factor = k->isDrive ? 2.0 : (k == &delay && juce::String (s.id) == "time") ? 8.0 : 1.5;
+            const auto factor = k->isDrive ? 2.0 : ((k == &delay || k == &digital) && juce::String (s.id) == "time") ? 8.0 : 1.5;
             const auto limit = factor * juce::jmax (atMin, atMax) + (k->isDrive ? 0.05 : 0.02);
             check (jump <= limit, juce::String (k->name) + ": " + s.id + " from min to max does not click (step " + str (jump, 4)
                                       + ", steady " + str (atMin, 4) + " / " + str (atMax, 4) + ", limit " + str (limit, 4) + ")");
@@ -459,7 +471,7 @@ void testFuzz()
 
 void testDriveCommon()
 {
-    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer })
+    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain })
     {
         const juce::String n (k->name);
         // Mono: the sum of both sides / 2 on both outputs.
@@ -480,6 +492,7 @@ void testDriveCommon()
             const Settings settings = k == &fuzz ? Settings { { "fuzz", 10 } }
                                     : k == &overdrive ? Settings { { "drive", 10 }, { "tone", 10 } }
                                     : k == &distortion ? Settings { { "distortion", 10 }, { "filter", 0 } }
+                                    : k == &highGain ? Settings { { "gain", 10 }, { "treble", 10 } }
                                     : Settings { { "sustain", 10 }, { "tone", 10 } };
             auto b = fresh (*k, 48000, settings);
             const auto out = render (*b, sine (f, 48000, 24000 + size, 0.5f));
@@ -550,11 +563,12 @@ double measuredDelay (const Kind& k, const Settings& settings, double sr, int& r
 
 void testDriveLatency()
 {
-    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer })
+    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain })
     {
         const Settings settings = k == &fuzz ? Settings { { "fuzz", 5 } }
                                 : k == &overdrive ? Settings { { "drive", 0 }, { "tone", 10 } }
                                 : k == &distortion ? Settings { { "distortion", 0 }, { "filter", 0 } }
+                                : k == &highGain ? Settings { { "gain", 0 }, { "tight", 0 } }
                                 : Settings { { "sustain", 2 }, { "tone", 0 } };
         // The circuit's own filters delay by a fixed time, the oversampling by the samples it reports.
         // What is left after subtracting the report must therefore be the same time at 48 and 192 kHz.
@@ -965,6 +979,145 @@ void testDelay()
     }
 }
 
+//============================================================================== E. the second set of pedals
+void testStudioCompressor()
+{
+    const auto level = [] (const Settings& settings, float a) { return dB (amplitude (steadySine (studio, settings, 1000, a), 1000, 48000, 24000)); };
+    // Far above the threshold, 20 dB more in gives 20 / ratio more out. A long release keeps the ripple out of it.
+    for (const float ratio : { 2.0f, 4.0f, 10.0f })
+    {
+        const Settings settings { { "threshold", -50 }, { "ratio", ratio }, { "attack", 1 }, { "release", 1000 } };
+        checkNear (level (settings, 0.5f) - level (settings, 0.05f), 20.0 / ratio, 0.3, "Studio compressor: 20 dB more in at " + str (ratio, 0) + ":1 (dB out)");
+    }
+    checkNear (gainDbAt (studio, { { "threshold", -30 }, { "ratio", 20 } }, 1000, 0.01f), 0, 0.01, "Studio compressor: below the threshold nothing happens (dB)");
+    checkNear (gainDbAt (studio, { { "threshold", -60 }, { "ratio", 20 }, { "blend", 0 } }, 1000, 0.5f), 0, 0.01, "Studio compressor: blend 0 is dry (dB)");
+
+    // The attack: how long until 63 % of the final reduction is reached after a step
+    constexpr double sr = 48000;
+    for (const float attack : { 5.0f, 50.0f })
+    {
+        auto b = fresh (studio, sr, { { "threshold", -40 }, { "ratio", 4 }, { "attack", attack }, { "release", 1000 } });
+        const auto out = render (*b, Signal (48000, 0.5f));
+        const auto last = dB (out.back() / 0.5);
+        size_t at = 0;
+        while (at < out.size() && dB (out[at] / 0.5) > last * 0.632)
+            ++at;
+        checkNear (1000.0 * (double) at / sr, attack, attack * 0.05, "Studio compressor: attack " + str (attack, 0) + " ms (ms)");
+        check (std::abs (dynamic_cast<StudioCompressorBlock&> (*b).gainDb.load() - last) < 0.05, "... and it reports its gain: " + str (last) + " dB");
+    }
+}
+
+void testHighGain()
+{
+    const auto thd = [] (float gain, float a)
+    {
+        const auto out = steadySine (highGain, { { "gain", gain } }, 220, a);
+        double sum = 0;
+        for (int h = 2; h < 20; ++h)
+            sum += juce::square (amplitude (out, 220.0 * h, 48000, 24000));
+        return 100 * std::sqrt (sum) / amplitude (out, 220, 48000, 24000);
+    };
+    const auto low = thd (0, 0.01f), usual = thd (6, 0.01f), full = thd (10, 0.01f);
+    check (low < 5 && usual > 20 && full >= usual, "High gain: quiet notes distort more with gain: " + str (low, 1) + " / " + str (usual, 1) + " / " + str (full, 1) + " %");
+    const auto more = [] (float gain) { return gainDbAt (highGain, { { "gain", gain } }, 1000, 1e-5f); };
+    checkNear (more (10) - more (0), 20 * std::log10 (30.0 * 15.0), 0.5, "High gain: the knob covers what its two stages have (dB)");
+    const auto sweep = [] (const char* id, double f) { return gainDbAt (highGain, { { "gain", 0 }, { id, 10 } }, f, 1e-4f) - gainDbAt (highGain, { { "gain", 0 }, { id, 0 } }, f, 1e-4f); };
+    const auto bass = sweep ("bass", 60), mid = sweep ("mid", 750), treble = sweep ("treble", 8000), aside = sweep ("bass", 3000);
+    check (bass > 18 && mid > 23 && treble > 18 && std::abs (aside) < 1, "High gain: bass, mid and treble move " + str (bass, 1) + ", " + str (mid, 1) + " and " + str (treble, 1) + " dB, each in its place");
+    const auto tight = [] (float t) { return gainDbAt (highGain, { { "gain", 0 }, { "tight", t } }, 82, 1e-4f); };
+    check (tight (10) - tight (0) < -12, "High gain: tight takes out the lows in front: " + str (tight (10) - tight (0), 1) + " dB at 82 Hz");
+    const auto loud = [] (const Kind& k) { return dB (rms (steadySine (k, {}, 220, 0.2f))); };
+    check (std::abs (loud (highGain) - loud (distortion)) < 3, "High gain: about as loud as the distortion: " + str (loud (highGain), 1) + " / " + str (loud (distortion), 1) + " dB");
+}
+
+void testFlanger()
+{
+    constexpr double sr = 48000;
+    // Standing still, dry and delayed cancel where the delay is half a period
+    for (auto [manual, ms] : { std::pair { 0.0f, 10.0 }, { 100.0f, 0.5 } })
+    {
+        auto b = fresh (flanger, sr, { { "depth", 0 }, { "manual", manual }, { "feedback", 0 } });
+        auto in = silence (0.1, sr);
+        in[0] = 0.01f;
+        const auto h = render (*b, in);
+        const auto notch = 500.0 / ms;
+        double deepest = 1e9, at = 0;
+        for (double f = notch * 0.7; f < notch * 1.3; f *= 1.001)
+            if (const auto m = magnitude (h, f, sr); m < deepest)
+            {
+                deepest = m;
+                at = f;
+            }
+        check (std::abs (at / notch - 1) < 0.02 && dB (deepest / magnitude (h, 2 * notch, sr)) < -25,
+               "Flanger: manual " + str (manual, 0) + " puts the first notch at " + str (at, 1) + " Hz, as " + str (ms, 1) + " ms should");
+    }
+    const auto resonant = [] (float feedback) { return gainDbAt (flanger, { { "depth", 0 }, { "manual", 100 }, { "feedback", feedback } }, 2000, 0.001f) - gainDbAt (flanger, { { "depth", 0 }, { "manual", 100 }, { "feedback", feedback } }, 1000, 0.001f); };
+    check (resonant (80) - gainDbAt (flanger, { { "depth", 0 }, { "manual", 100 }, { "feedback", 0 } }, 2000, 0.001f) > 5, "Flanger: feedback sharpens the peaks");
+    auto b = fresh (flanger, sr, { { "rate", 2 }, { "depth", 100 } });
+    const auto out = render (*b, sine (1000, sr, 72000, 0.1f));
+    double lo = 1e9, hi = 0;
+    for (size_t i = 24000; i + 480 <= out.size(); i += 480)
+    {
+        const auto e = rms (slice (out, i, 480));
+        lo = juce::jmin (lo, e);
+        hi = juce::jmax (hi, e);
+    }
+    check (dB (hi / juce::jmax (1e-9, lo)) > 10, "Flanger: the comb moves: a tone's level by " + str (dB (hi / juce::jmax (1e-9, lo)), 1) + " dB");
+}
+
+void testDigitalDelay()
+{
+    for (const auto sr : { 44100.0, 96000.0 })
+    {
+        auto b = fresh (digital, sr, { { "time", 1500 }, { "repeat", 50 }, { "mix", 100 }, { "tone", 16000 } });
+        const auto out = echoesOf (*b, sr, 3.3);
+        const auto first = findEcho (out, burst (sr, 0.25f), 0, sr, 8, 2200), second = findEcho (out, burst (sr, 0.25f), 0, sr, 2300, 3200);
+        checkNear (first.ms, 1500, 0.1, "Digital delay: first echo at " + str (sr / 1000, 1) + " kHz (ms)");
+        check (std::abs (first.gain - 2 * 0.5) < 0.03 && std::abs (second.gain / first.gain - 0.5) < 0.02 && std::abs (second.ms - 3000) < 0.2,
+               "Digital delay: the echoes keep their sound: " + str (first.gain, 3) + ", then " + str (second.gain, 3));
+    }
+    {
+        constexpr double sr = 48000;
+        auto b = fresh (digital, sr, { { "time", 200 }, { "repeat", 60 }, { "mix", 100 }, { "pingPong", 1 } });
+        render (*b, silence (0.1, sr));
+        auto in = silence (0.9, sr);
+        const auto shape = burst (sr, 0.25f);
+        std::copy (shape.begin(), shape.end(), in.begin());
+        Signal right;
+        const auto left = render (*b, in, &right);
+        const auto around = [] (const Signal& x, double ms) { return peak (x, (size_t) samples ((ms - 5) / 1000, 48000), (size_t) samples ((ms + 10) / 1000, 48000)); };
+        check (around (left, 200) > 0.1 && around (right, 200) < 1e-4 && around (right, 400) > 0.06 && around (left, 400) < 1e-4 && around (left, 600) > 0.03,
+               "Digital delay: ping-pong goes left, right, left");
+    }
+    {
+        std::atomic<float> bpm { 60.0f };
+        auto b = digital.make();
+        set (*b, "note", 1);
+        b->tempo = &bpm;
+        b->prepareBlock ({ 48000, 64 });
+        checkNear (dynamic_cast<DigitalDelayBlock&> (*b).currentMs(), 2000, 0.01, "Digital delay: 1/2 at 60 bpm fits (ms)");
+    }
+    {
+        auto b = fresh (digital, 48000, { { "time", 120 }, { "repeat", 100 }, { "mix", 100 }, { "tone", 16000 } });
+        double top = peak (render (*b, noise (96000, 0.9f)));
+        for (int s = 1; s < 20; ++s)
+            top = juce::jmax (top, peak (render (*b, silence (1.0, 48000))));
+        check (top <= 2 && ! b->faulted.load(), "Digital delay: repeat 100 stays bounded: peak " + str (top, 3));
+        b->bypassed = true;
+        render (*b, silence (0.1, 48000));
+        b->bypassed = false;
+        const auto after = peak (render (*b, silence (0.5, 48000)));
+        check (after < 1e-4, "Digital delay: off and on again plays no old echoes: " + sci (after));
+    }
+    {
+        auto b = fresh (digital, 48000, { { "mix", 0 }, { "pingPong", 1 } });
+        const auto in = noise (48000, 0.5f);
+        Signal right;
+        const auto out = render (*b, in, &right);
+        check (juce::jmax (maxDifference (out, in), maxDifference (right, in)) < 1e-6, "Digital delay: mix 0 is transparent");
+    }
+}
+
 //============================================================================== E. reverb
 void bandPass (Signal& x, double f, double sr)
 {
@@ -1088,7 +1241,7 @@ void testEffectSession()
         for (const auto* k : allKinds)
         {
             const auto place = s.usualPlace (k->type);
-            const auto inFront = k == &compressor || k == &wah || k->isDrive;
+            const auto inFront = k == &compressor || k == &studio || k == &wah || k->isDrive;
             check (place == (inFront ? amp : -1), juce::String (k->name) + ": usual place " + juce::String (place));
         }
 
@@ -1119,7 +1272,7 @@ void testEffectSession()
             if (k == &phaser)
                 s.setBypassed (uid, true);
         }
-        check (added == 11, "All eleven new types can be added: " + juce::String (added));
+        check (added == (int) std::size (allKinds), "All types can be added: " + juce::String (added));
 
         const auto saved = s.toTree();
         loadFileChain (s);
@@ -1208,6 +1361,10 @@ void testEffects()
     testChorus();
     testTremolo();
     testDelay();
+    testStudioCompressor();
+    testHighGain();
+    testFlanger();
+    testDigitalDelay();
     testReverb();
     testEffectSession();
     testCpu();

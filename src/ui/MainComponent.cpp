@@ -449,7 +449,7 @@ void MainComponent::resized()
         auto top = r.removeFromTop (topHeight (true)).reduced (12, 0);
         auto row = top.removeFromTop (48).reduced (0, 4);
         row.removeFromLeft (112); // the title
-        muteButton.setBounds (row.removeFromRight (84));
+        muteButton.setBounds (row.removeFromRight (40));
         row.removeFromRight (8);
         inputBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
@@ -522,15 +522,14 @@ void MainComponent::resized()
     // One low bar, so that the gear has the whole width: signal in, the knobs, signal out
     r.reduce (14, 0);
     r.removeFromBottom (6);
-    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (684, r.getWidth()), 58);
+    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (726, r.getWidth()), 58);
     auto controls = dock.reduced (10, 6);
-    const auto end = [] (juce::Rectangle<int> part, juce::Component& control, juce::Component& meter)
-    {
-        control.setBounds (part.removeFromTop (30).reduced (0, 1));
-        meter.setBounds (part.removeFromBottom (12));
-    };
-    end (controls.removeFromLeft (150), inputBox, inputMeter);
-    end (controls.removeFromRight (92), muteButton, outputMeter);
+    auto in = controls.removeFromLeft (150);
+    inputBox.setBounds (in.removeFromTop (30).reduced (0, 1));
+    inputMeter.setBounds (in.removeFromBottom (12));
+    muteButton.setBounds (controls.removeFromRight (34).withSizeKeepingCentre (34, 34));
+    controls.removeFromRight (8);
+    outputMeter.setBounds (controls.removeFromRight (92).withSizeKeepingCentre (92, 12));
     controls.reduce (10, 0);
     const auto each = controls.getWidth() / 3;
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
@@ -889,14 +888,18 @@ void MainComponent::showAddMenu (Lane lane)
     pedals (tr (u8"드라이브", u8"Drive"), { { BlockType::overdrive, tr (u8"오버드라이브 (808)", u8"Overdrive (808)") },
                                            { BlockType::distortion, tr (u8"디스토션 (LM308)", u8"Distortion (LM308)") },
                                            { BlockType::fuzz, tr (u8"퍼즈 (실리콘 2석)", u8"Fuzz (two silicon transistors)") },
-                                           { BlockType::sustainer, tr (u8"서스테이너 (4석)", u8"Sustainer (four transistors)") } });
+                                           { BlockType::sustainer, tr (u8"서스테이너 (4석)", u8"Sustainer (four transistors)") },
+                                           { BlockType::highGain, tr (u8"하이게인 드라이브 (3단)", u8"High-gain drive (three stages)") } });
     pedals (tr (u8"다이내믹·필터", u8"Dynamics and filter"), { { BlockType::compressor, tr (u8"컴프레서 (OTA)", u8"Compressor (OTA)") },
-                                                           { BlockType::wah, tr (u8"와우 (인덕터)", u8"Wah (inductor)") } });
+                                                           { BlockType::wah, tr (u8"와우 (인덕터)", u8"Wah (inductor)") },
+                                                           { BlockType::studioCompressor, tr (u8"컴프레서 (스튜디오)", u8"Compressor (studio)") } });
     pedals (tr (u8"모듈레이션", u8"Modulation"), { { BlockType::chorus, tr (u8"코러스 (BBD)", u8"Chorus (BBD)") },
                                                  { BlockType::phaser, tr (u8"페이저 (4단)", u8"Phaser (four stages)") },
-                                                 { BlockType::tremolo, tr (u8"트레몰로 (음량 변조)", u8"Tremolo (volume)") } });
+                                                 { BlockType::tremolo, tr (u8"트레몰로 (음량 변조)", u8"Tremolo (volume)") },
+                                                 { BlockType::flanger, tr (u8"플랜저 (BBD)", u8"Flanger (BBD)") } });
     pedals (tr (u8"딜레이·리버브", u8"Delay and reverb"), { { BlockType::delay, tr (u8"딜레이 (아날로그)", u8"Delay (analog)") },
-                                                         { BlockType::reverb, tr (u8"리버브 (플레이트)", u8"Reverb (plate)") } });
+                                                         { BlockType::reverb, tr (u8"리버브 (플레이트)", u8"Reverb (plate)") },
+                                                         { BlockType::digitalDelay, tr (u8"딜레이 (디지털)", u8"Delay (digital)") } });
    #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
     m.addSeparator();
 

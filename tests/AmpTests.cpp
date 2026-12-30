@@ -400,7 +400,12 @@ void testChain()
 void testFactoryPresets()
 {
     const auto names = factory::presetNames();
-    check (names.size() >= 8, "Comes with " + juce::String (names.size()) + " presets");
+    std::set<int> amps;
+    for (int n = 0; n < names.size(); ++n)
+        for (auto part : factory::preset (n))
+            if (part["type"] == "amp")
+                amps.insert (part["model"]);
+    check ((int) amps.size() == AmpBlock::numModels, "Comes with " + juce::String (names.size()) + " presets, and every amp is in one of them");
     for (int n = 0; n < names.size(); ++n)
     {
         Engine e;

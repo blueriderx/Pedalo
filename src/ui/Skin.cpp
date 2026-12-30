@@ -305,6 +305,11 @@ const Skin& skinFor (const Block& b)
     static const auto delay      = pedal (M::enamel,  D::echoes,  0xff722956, 0xfffdf3f9, 0xff17171a, 0xffffffff, 0xff7fe3ff);
     static const auto reverb     = pedal (M::brushed, D::plate,   0xff1d5356, 0xfff0fafa, 0xffd4d9db, 0xff14282a, 0xffa9f0ff, KnobStyle::capped);
 
+    static const auto studioCompressor = pedal (M::brushed, D::press, 0xff244a70, 0xfff0f6fb, 0xffd4d9db, 0xff14202a, 0xff8fe0a0, KnobStyle::capped);
+    static const auto highGain     = pedal (M::enamel,  D::stripes, 0xff4a1012, 0xfffbeeee, 0xff161617, 0xffffffff, 0xffff3b2f);
+    static const auto flanger      = pedal (M::enamel,  D::swirl,   0xff4a347c, 0xfff6f2fd, 0xfff2f4f5, 0xff1c1530, 0xffd0a8ff);
+    static const auto digitalDelay = pedal (M::enamel,  D::echoes,  0xffd4dade, 0xff12181c, 0xff17171a, 0xffffffff, 0xff3da0ff);
+
     // What plays files and plug-ins: rack units with a display
     static const auto nam    = withScreen (pedal (M::brushed, D::none, 0xff363a40, 0xfff3f1ec, 0xff141517, 0xffffb454, 0xffffa733), 0xffffc774);
     static const auto plugin = withScreen (pedal (M::brushed, D::none, 0xff2b3a55, 0xfff0f4fb, 0xffd5d9e0, 0xff1a2130, 0xff79a8ff, KnobStyle::capped), 0xffa9c8ff);
@@ -349,6 +354,10 @@ const Skin& skinFor (const Block& b)
         case BlockType::tremolo:    return tremolo;
         case BlockType::delay:      return delay;
         case BlockType::reverb:     return reverb;
+        case BlockType::studioCompressor: return studioCompressor;
+        case BlockType::highGain:         return highGain;
+        case BlockType::flanger:          return flanger;
+        case BlockType::digitalDelay:     return digitalDelay;
         case BlockType::amp:        return ofModel (amps);
         case BlockType::cabinet:    return ofModel (cabinets);
         case BlockType::nam:        return nam;

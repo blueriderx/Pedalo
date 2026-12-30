@@ -24,18 +24,22 @@ inline juce::Colour colourFor (BlockType t)
         case BlockType::mix:    return juce::Colour (0xffe58fb1);
         // dynamics and filter: olive
         case BlockType::compressor: return juce::Colour (0xffa9c77a);
+        case BlockType::studioCompressor: return juce::Colour (0xff8fc79a);
         case BlockType::wah:        return juce::Colour (0xffcfc667);
         // drives: warm
         case BlockType::overdrive:  return juce::Colour (0xffe98d55);
         case BlockType::distortion: return juce::Colour (0xffe8705c);
+        case BlockType::highGain:   return juce::Colour (0xffe0554d);
         case BlockType::fuzz:       return juce::Colour (0xffdc6672);
         case BlockType::sustainer:  return juce::Colour (0xffd4866c);
         // modulation: indigo
         case BlockType::chorus:     return juce::Colour (0xff8e9cf0);
+        case BlockType::flanger:    return juce::Colour (0xffb48af0);
         case BlockType::phaser:     return juce::Colour (0xffa990ee);
         case BlockType::tremolo:    return juce::Colour (0xff7d8ddc);
         // time: sky
         case BlockType::delay:      return juce::Colour (0xff62c6dc);
+        case BlockType::digitalDelay: return juce::Colour (0xff7fd0e8);
         case BlockType::reverb:     return juce::Colour (0xff8ac4e6);
     }
     return accent;
@@ -55,7 +59,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -102,11 +106,21 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.startNewSubPath (at (0.10f, 0.50f));
             p.lineTo (at (0.90f, 0.50f));
             break;
-        case Icon::mute: // a speaker and a cross
+        case Icon::mute:  // a speaker and a cross
+        case Icon::sound: // a speaker and its waves
             p.startNewSubPath (at (0.04f, 0.34f));
             for (auto [x, y] : { std::pair { 0.22f, 0.34f }, { 0.50f, 0.10f }, { 0.50f, 0.90f }, { 0.22f, 0.66f }, { 0.04f, 0.66f } })
                 p.lineTo (at (x, y));
             p.closeSubPath();
+            if (icon == Icon::sound)
+            {
+                for (auto [x, reach, half] : { std::tuple { 0.66f, 0.18f, 0.16f }, { 0.80f, 0.30f, 0.32f } })
+                {
+                    p.startNewSubPath (at (x, 0.5f - half));
+                    p.quadraticTo (at (x + reach, 0.5f), at (x, 0.5f + half));
+                }
+                break;
+            }
             p.startNewSubPath (at (0.68f, 0.35f));
             p.lineTo (at (0.98f, 0.65f));
             p.startNewSubPath (at (0.98f, 0.35f));
@@ -232,9 +246,11 @@ public:
             }
             return;
         }
-        if (const auto icon = (Icon) (int) b.getProperties()["icon"]; icon != Icon::none)
+        if (auto icon = (Icon) (int) b.getProperties()["icon"]; icon != Icon::none)
         {
             const auto colour = b.getToggleState() || over ? text : text.withAlpha (0.82f);
+            if (icon == Icon::mute && ! b.getToggleState())
+                icon = Icon::sound; // it has no words, so it shows what is the case
             if (b.getWidth() <= b.getHeight() + 8) // a square: the words are in its tooltip
                 return paintIcon (g, icon, b.getLocalBounds().toFloat().withSizeKeepingCentre (17, 17), colour);
             g.setFont (getTextButtonFont (b, b.getHeight()));

@@ -25,14 +25,14 @@
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
 - **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 7종과 캐비닛 9종](#기본-앰프와-캐비닛)
-- **실물 같은 장비 그림**: 페달 11종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
+- **실물 같은 장비 그림**: 페달 15종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
-- **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 11종](#내장-이펙터)
+- **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 15종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
-- **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 10개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
+- **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 14개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit 이펙트
 
 > macOS 버전은 Apple Silicon 맥에서만 확인했고, Intel 맥에서는 아직 실행해 보지 않았습니다.
@@ -41,7 +41,7 @@
 
 위쪽 버튼은 왼쪽부터 저장, `+ 블록`(블록 추가), 튜너, MIDI, 오디오 설정입니다. 마우스를 올리면 이름이 나오고, 켜진 것은 밑줄로 표시됩니다. 입력, 템포, 출력, 음소거는 아래쪽 바에 있습니다.
 
-1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
+1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 아래쪽 바의 빨간 스피커 버튼을 눌러 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
 3. `+ 블록` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
 4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
@@ -100,6 +100,10 @@
 | Analog Delay | Boss DM-2 계열 | 반복할수록 어두워짐. 최대 1초, `Note`로 템포에 맞춤 |
 | Plate Reverb | Dattorro, *Effect Design Part 1* (1997) | 논문의 구조와 상수 |
 | Tremolo | 특정 제품 없음 | 음량 변조 |
+| Studio Compressor | Giannoulis 외, *Digital Dynamic Range Compressor Design* (2012) | 논문의 구조. `Blend`로 원음을 섞음 |
+| High-Gain Drive | 특정 제품 없음 | 클리핑 3단과 3밴드 EQ. `Tight`는 앞단의 저음을 뺌 |
+| BBD Flanger | 특정 제품 없음 | 0.5~10 ms를 오가는 짧은 지연. 범위는 직접 정함 |
+| Digital Delay | 특정 제품 없음 | 맑은 반복, 최대 2초. `Note`로 템포에 맞추고 `Ping-Pong`으로 좌우를 오감 |
 
 실제 페달을 측정해 비교한 것은 아닙니다. 드라이브 4종은 모노이고, 지연이 몇 samples 늘어납니다. 제품 이름은 각 소유자의 상표이며, 바탕이 된 회로를 알리려고 적었을 뿐 Pedalo와는 관계가 없습니다. 자료 출처는 `src/engine/Pedals.cpp`와 `src/engine/Modulation.cpp`에 있습니다. 이 블록이 든 프리셋을 이전 버전에서 열면 해당 블록은 빠집니다.
 
@@ -119,7 +123,7 @@
 2. 원하는 기능의 `지정`을 누르고 풋스위치를 밟습니다.
 3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거 지정은 모든 프리셋에 공통입니다.
 
-- 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다. 목록은 기본 프리셋 10개가 먼저라 직접 저장한 프리셋은 11번(PC 10)부터입니다. 0.2.0에서 PC로 프리셋을 고르던 경우 번호를 10만큼 올리세요.
+- 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다. 목록은 기본 프리셋 14개가 먼저라 직접 저장한 프리셋은 15번(PC 14)부터입니다. 0.3.0에서는 11번(PC 10)부터였으므로, 직접 저장한 프리셋을 PC로 고르던 경우 번호를 4만큼 올려 주세요. 0.2.0에서 PC로 프리셋을 고르던 경우에는 14만큼 올리세요.
 - 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
 
 ### 빌드
@@ -253,14 +257,14 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
 - **Built-in amps and cabinets**: [seven amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
-- **Gear that looks real**: 11 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
+- **Gear that looks real**: 15 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
-- **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [eleven effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
+- **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [fifteen effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
-- **Presets**: ten built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
+- **Presets**: fourteen built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
 - Windows: ASIO, WASAPI, DirectSound / macOS: CoreAudio, Audio Unit effects
 
 > The macOS version has only been checked on an Apple silicon Mac, not on an Intel Mac yet.
@@ -269,7 +273,7 @@ The previews have only been checked in the simulator and the emulator, not on re
 
 The buttons at the top are, from the left: save, `+ Block` (adds a block), tuner, MIDI and audio settings. Point at one to see its name; a line under it means it is on. Input, tempo, output and mute are in the bar at the bottom.
 
-1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn `Mute` off.
+1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn it off with the red speaker button in the lower bar.
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
 3. Run `+ Block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
 4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
@@ -328,6 +332,10 @@ Choose them under `+ Block`. The compressor, the wah and the drives go in front 
 | Analog Delay | Boss DM-2 family | repeats get darker; up to 1 second, `Note` follows the tempo |
 | Plate Reverb | Dattorro, *Effect Design Part 1* (1997) | structure and constants of the paper |
 | Tremolo | no particular product | volume modulation |
+| Studio Compressor | Giannoulis et al., *Digital Dynamic Range Compressor Design* (2012) | structure of the paper; `Blend` mixes in the dry signal |
+| High-Gain Drive | no particular product | three clipping stages and a three-band EQ; `Tight` cuts the lows in front |
+| BBD Flanger | no particular product | a short delay moving between 0.5 and 10 ms; the range is our choice |
+| Digital Delay | no particular product | clean repeats, up to 2 seconds; `Note` follows the tempo, `Ping-Pong` goes from side to side |
 
 None of them has been compared with measurements of a real pedal. The four drives are mono and add a few samples of latency. Product names are trademarks of their owners, given only to say which circuit a block is based on; they have no connection with Pedalo. The sources are listed in `src/engine/Pedals.cpp` and `src/engine/Modulation.cpp`. Older versions leave these blocks out when they open a preset that has them.
 
@@ -347,7 +355,7 @@ Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by t
 2. Press `Assign` next to a function, then press the footswitch.
 3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner and mute are shared by all presets.
 
-- Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers. The ten built-in presets come first, so your own start at 11 (PC 10). If you chose presets by PC in 0.2.0, add 10 to the numbers.
+- Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers. The fourteen built-in presets come first, so your own start at 15 (PC 14). In 0.3.0 they started at 11 (PC 10): if you chose your own presets by PC there, add 4 to the numbers. If you chose presets by PC in 0.2.0, add 14 to the numbers.
 - If you have to press twice for each reaction, turn on `Latching switch`.
 
 ### Build

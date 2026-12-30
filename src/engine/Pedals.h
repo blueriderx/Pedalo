@@ -24,6 +24,24 @@ private:
     juce::SmoothedValue<float> fullGain, outGain;
 };
 
+/** Feed-forward compressor with every control, as in a studio. No particular product. */
+class StudioCompressorBlock : public Block
+{
+public:
+    StudioCompressorBlock();
+    juce::String displayName() const override { return "Studio Compressor"; }
+    std::atomic<float> gainDb { 0 }; // what it does right now, for the UI
+
+protected:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+
+private:
+    BlockParam &threshold, &ratio, &attack, &release, &blend, &level;
+    float held = 0, reduction = 0; // dB
+    juce::SmoothedValue<float> wetness, outGain;
+};
+
 /** The resonant band-pass of a Cry Baby, moved by hand or by how hard the strings are hit. */
 class WahBlock : public Block
 {
@@ -132,4 +150,27 @@ private:
     double step = 0, fuzz = 0;
     std::array<double, 4> nodes {}; // base 1, collector 1 = base 2, emitter 2, collector 2
     double inputCap = 0, emitterCap = 0, outputCap = 0, lastIn = 0, lastOut = 0;
+};
+
+/** Three clipping stages in a row and an equaliser with three bands behind them. Our own design, not a particular product. */
+class HighGainBlock : public DriveBlock
+{
+public:
+    HighGainBlock();
+    juce::String displayName() const override { return "High-Gain Drive"; }
+
+private:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+    void reset (double) override;
+    void turn (float, float) noexcept override;
+    void drive (float*, int) noexcept override;
+    void designTone() noexcept;
+    BlockParam *bass = nullptr, *mid = nullptr, *treble = nullptr;
+    std::array<float, 3> tone {};           // the knobs as they are heard, in dB
+    std::array<dsputil::Biquad, 3> bands;
+    double step = 0, tight = 0, gain1 = 0, gain2 = 0;
+    std::array<double, 3> last {}, low {}, blocked {}; // per stage: its input before, the low-pass and the capacitor behind it
+    double inputCap = 0;
+    dsputil::AnalogFilter fizz;
 };

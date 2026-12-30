@@ -57,6 +57,10 @@ private:
     bool isCompact() const { return block->lane != Lane::main; } // lower: there are two rows
     bool isFileBlock() const { return block->type == BlockType::nam || block->type == BlockType::ir; }
     bool isModelBlock() const { return block->type == BlockType::amp || block->type == BlockType::cabinet; } // the same row, for what is built in
+    bool hasReading() const // on its second line: the gain, or the time in effect
+    {
+        return block->type == BlockType::compressor || block->type == BlockType::studioCompressor || block->type == BlockType::delay || block->type == BlockType::digitalDelay;
+    }
     bool hasCurve() const { return block->type == BlockType::eq || isCabinet (block->type); }
 
     Session& session;

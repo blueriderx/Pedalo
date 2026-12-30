@@ -33,6 +33,7 @@ Parts partsOf (const Block& b)
         case BlockType::mix:    s.detail = 32; break;
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion:
         case BlockType::sustainer: case BlockType::phaser: case BlockType::chorus: case BlockType::tremolo: case BlockType::delay:
+        case BlockType::studioCompressor: case BlockType::highGain: case BlockType::flanger: case BlockType::digitalDelay:
         case BlockType::reverb: s.detail = 48; break;
     }
     if (compact) // everything in one row, a toggle takes a column
@@ -272,6 +273,10 @@ int BlockCard::widthFor (const Block& b)
             case BlockType::tremolo:    return 320;
             case BlockType::delay:      return 320;
             case BlockType::reverb:     return 320;
+            case BlockType::studioCompressor: return 470;
+            case BlockType::highGain:   return 470;
+            case BlockType::flanger:    return 320;
+            case BlockType::digitalDelay: return 470;
         }
     switch (b.type)
     {
@@ -361,9 +366,22 @@ juce::String BlockCard::details() const
         lines.add (tr (u8"아날로그 방식 에코", u8"Analog-style echo"));
         lines.add (juce::String (juce::roundToInt (d->currentMs())) + " ms");
     }
+    else if (auto* sc = dynamic_cast<StudioCompressorBlock*> (block.get()))
+    {
+        const auto gain = sc->bypassed ? 0 : juce::roundToInt (sc->gainDb.load());
+        lines.add (tr (u8"스튜디오 컴프레서", u8"Studio compressor"));
+        lines.add (tr (u8"게인 ", u8"Gain ") + juce::String (gain) + " dB");
+    }
+    else if (auto* dd = dynamic_cast<DigitalDelayBlock*> (block.get()))
+    {
+        lines.add (tr (u8"맑은 에코, 최대 2초", u8"Clean echo, up to 2 s"));
+        lines.add (juce::String (juce::roundToInt (dd->currentMs())) + " ms");
+    }
     else
         switch (block->type)
         {
+            case BlockType::highGain:   lines.add (tr (u8"클리핑 3단과 3밴드 EQ", u8"Three clipping stages, three-band EQ")); lines.add (tr (u8"Tight는 앞단의 저음을 뺌", u8"Tight cuts the lows in front")); break;
+            case BlockType::flanger:    lines.add (tr (u8"0.5~10 ms를 오가는 BBD", u8"Bucket brigade, 0.5 to 10 ms")); lines.add (tr (u8"Manual은 멈춘 자리", u8"Manual: where it stands still")); break;
             case BlockType::wah:        lines.add (tr (u8"인덕터 밴드패스", u8"Inductor band-pass")); lines.add (tr (u8"Auto는 치는 세기를 따라감", u8"Auto follows how hard you play")); break;
             case BlockType::fuzz:       lines.add (tr (u8"실리콘 트랜지스터 2개", u8"Two silicon transistors")); break;
             case BlockType::overdrive:  lines.add (tr (u8"OP앰프 피드백의 다이오드", u8"Diodes in the op-amp's feedback")); lines.add (tr (u8"소프트 클리핑", u8"Soft clipping")); break;
@@ -389,7 +407,7 @@ juce::String BlockCard::details() const
                                                                                                     : tr (u8"Guitarix 프로젝트의 IR, 지연 없음", u8"IR from the Guitarix project, no latency")); break;
             case BlockType::reverb:     lines.add (tr (u8"플레이트 (Dattorro 알고리즘)", u8"Plate, Dattorro algorithm")); break;
             case BlockType::gate: case BlockType::nam: case BlockType::eq: case BlockType::ir: case BlockType::plugin: case BlockType::mix:
-            case BlockType::compressor: case BlockType::delay: break; // above
+            case BlockType::compressor: case BlockType::delay: case BlockType::studioCompressor: case BlockType::digitalDelay: break; // above
         }
     return lines.joinIntoString ("\n");
 }
@@ -401,7 +419,7 @@ juce::String BlockCard::gearText() const
         return juce::StringArray::fromLines (details())[0];
     if (block->loading || block->error.isNotEmpty())
         return juce::StringArray::fromLines (details())[0];
-    if (block->type == BlockType::compressor || block->type == BlockType::delay)
+    if (hasReading())
         return juce::StringArray::fromLines (details())[1];
     return {};
 }
@@ -418,7 +436,7 @@ void BlockCard::refresh()
         }
     if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
         refreshLearning (*gate);
-    if (block->type == BlockType::gate || block->type == BlockType::compressor || block->type == BlockType::delay) // learning; gain reduction; time, which follows the tempo
+    if (block->type == BlockType::gate || hasReading()) // learning; gain reduction; time, which follows the tempo
         if (auto now = details(); now != shownLive)
         {
             shownLive = std::move (now);
