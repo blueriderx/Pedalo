@@ -217,7 +217,11 @@ NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션�
 
 ### 후원
 
-[Buy me a coffee](https://buymeacoffee.com/blueriderxm)
+| 카카오페이 | 토스 |
+| --- | --- |
+| <img src="assets/support-kakao.jpg" width="180" alt="카카오페이 후원 QR 코드"> | <img src="assets/support-toss.jpg" width="180" alt="토스 후원 QR 코드"> |
+
+휴대폰에서는 [카카오페이 링크](https://qr.kakaopay.com/2810060111426499510029069c402730)를 누르세요.
 
 ### 라이선스
 
