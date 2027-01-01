@@ -16,8 +16,10 @@ public:
     Player player;
     Looper looper;
     Recorder recorder;
+    std::atomic<double> takeStart { 0 }; // where in the song the take began whose recording started last
 
-    bool isActive() const; // anything playing or recording
+    bool isActive() const { return rhythm.isRunning() || player.isPlaying() || recorder.isRecording() || isLooping(); } // anything playing or recording
+    bool isLooping() const; // the looper plays or records
 
     // Message thread: the pattern (with its edits), levels, trainer, speed and key
     juce::ValueTree toTree() const;

@@ -48,52 +48,6 @@ void LevelMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-void TunerPanel::update (std::optional<float> hz)
-{
-    if (hz)
-    {
-        const auto n = PitchDetector::toNote (*hz);
-        shownCents = active && n.name == note.name ? shownCents + 0.35f * (n.cents - shownCents) : n.cents;
-        note = n;
-        active = true;
-        missed = 0;
-    }
-    else if (++missed > 8)
-        active = false;
-    repaint();
-}
-
-void TunerPanel::paint (juce::Graphics& g)
-{
-    g.fillAll (background);
-    auto r = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (620.0f, (float) getWidth() - 40), 260);
-    const auto inTune = active && std::abs (shownCents) < 3.0f;
-
-    g.setColour (active ? (inTune ? good : text) : dim);
-    g.setFont (font (110, true));
-    g.drawText (active ? note.name : juce::String (u8"–"), r.removeFromTop (130), juce::Justification::centred);
-
-    auto scale = r.removeFromTop (56);
-    for (int c = -50; c <= 50; c += 10)
-    {
-        const auto x = scale.getCentreX() + scale.getWidth() * (float) c / 104.0f;
-        g.setColour (c == 0 ? text : outline);
-        g.fillRect (juce::Rectangle<float> (c == 0 ? 3.0f : 1.5f, c == 0 ? 40.0f : 22.0f).withCentre ({ x, scale.getCentreY() }));
-    }
-    if (active)
-    {
-        g.setColour (inTune ? good : accent);
-        const auto x = scale.getCentreX() + scale.getWidth() * juce::jlimit (-50.0f, 50.0f, shownCents) / 104.0f;
-        g.fillRoundedRectangle (juce::Rectangle<float> (8, 48).withCentre ({ x, scale.getCentreY() }), 4);
-    }
-
-    g.setFont (font (18));
-    g.setColour (dim);
-    g.drawText (active ? (shownCents >= 0 ? "+" : "") + juce::String (shownCents, 1) + " cents" : tr (u8"한 줄씩 울려 주세요. 튜너를 켠 동안 출력은 꺼집니다.", u8"Play one string at a time. The output is off while the tuner is on."),
-                r.removeFromTop (40), juce::Justification::centred);
-}
-
-//==============================================================================
 struct MainComponent::EditorWindow : juce::DocumentWindow
 {
     EditorWindow (MainComponent& m, std::shared_ptr<PluginBlock> b)
@@ -122,6 +76,44 @@ struct MainComponent::EditorWindow : juce::DocumentWindow
     MainComponent& owner;
     const std::shared_ptr<PluginBlock> block; // the editor must not outlive its plug-in
 };
+
+#if ! (JUCE_IOS || JUCE_ANDROID)
+/** Metronome and drums, to keep open beside the main window: unlike the settings it isn't modal, and it can be minimised. */
+struct MainComponent::RhythmWindow : juce::DocumentWindow
+{
+    explicit RhythmWindow (MainComponent& m)
+        : DocumentWindow (tr (u8"리듬", u8"Rhythm"), panel, closeButton | minimiseButton), owner (m)
+    {
+        setUsingNativeTitleBar (true);
+        auto* content = new PracticePanel (owner.practiceHost, PracticePanel::rhythm);
+        setContentOwned (content, true);
+        tips = std::make_unique<juce::TooltipWindow> (content); // the main window's only covers that window
+        setResizable (true, false);
+        setResizeLimits (420, 360, 1400, 1400);
+        if (! owner.rhythmBounds.isEmpty())
+            setBounds (owner.rhythmBounds);
+        else if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (owner.getScreenBounds()))
+        {
+            // To the right of the main window, or as far that way as the screen goes
+            const auto area = d->userArea.reduced (8).withTrimmedTop (30);
+            const auto height = juce::jmin (getHeight(), area.getHeight());
+            setBounds (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - getWidth()), owner.getScreenBounds().getRight() + 12),
+                       juce::jlimit (area.getY(), area.getBottom() - height, owner.getScreenY()), getWidth(), height);
+        }
+        setVisible (true);
+    }
+    ~RhythmWindow() override
+    {
+        if (! isMinimised())
+            owner.rhythmBounds = getBounds();
+        tips.reset();
+    }
+    void closeButtonPressed() override { juce::MessageManager::callAsync ([w = SafePointer<RhythmWindow> (this)] { delete w.getComponent(); }); }
+
+    MainComponent& owner;
+    std::unique_ptr<juce::TooltipWindow> tips;
+};
+#endif
 
 #if JUCE_IOS || JUCE_ANDROID
 /** A settings panel over the main screen: phone windows have no title bar to close them with. */
@@ -249,7 +241,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     bpmKnob.onChange = [&e] (float v) { e.bpm = v; };
 
     muteButton.setColour (juce::TextButton::buttonOnColourId, danger);
-    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &practiceButton })
+    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton })
         b->getProperties().set ("bar", true);
     previousPreset.onClick = [this] { stepPreset (-1); };
     nextPreset.onClick = [this] { stepPreset (1); };
@@ -257,7 +249,16 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     tunerButton.onClick = [this] { setTunerVisible (! tuner.isVisible()); };
     audioButton.onClick = [this] { showAudioSettings(); };
     midiButton.onClick = [this] { showMidiSettings(); };
-    practiceButton.onClick = [this] { showPractice(); };
+    rhythmButton.onClick = [this] { showRhythm(); };
+    for (auto [b, kind] : practiceButtons())
+        b->onClick = [this, kind = kind]
+        {
+            if (isShowing (kind))
+                showPractice ({});
+            else
+                showPractice (kind);
+        };
+    toolsButton.onClick = [this] { setToolsVisible (! toolsWanted); };
     practiceHost.notify = [this] (const juce::String& m) { notify (m); };
     aboutButton.onClick = [this] { showAbout(); };
     saveButton.onClick = [this] { savePresetAs(); };
@@ -265,7 +266,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     presetBox.onChange = [this] { if (const auto i = presetBox.getSelectedId() - 1; juce::isPositiveAndBelow (i, presetFiles.size())) selectPreset (presetFiles[i]); };
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &practiceButton, &presetBox, &inputBox,
+    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &presetBox, &inputBox,
                                                             &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
     addChildComponent (tuner);
@@ -302,13 +303,8 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
             case MidiController::looperStop:     practiceHost.practice.looper.stop(); break;
             case MidiController::backingPlay:
             {
-                auto& p = practiceHost.practice.player;
-                if (! p.isLoaded())
-                    notify (tr (u8"불러온 백킹트랙이 없습니다.", u8"No backing track is loaded."));
-                else if (state.value_or (! p.isPlaying()))
-                    p.play();
-                else
-                    p.pause();
+                if (const auto playing = practiceHost.practice.player.isPlaying(); state.value_or (! playing) != playing)
+                    practiceHost.togglePlay();
                 break;
             }
             case MidiController::rhythmPlay:
@@ -363,7 +359,10 @@ MainComponent::~MainComponent()
     audioWindow.deleteAndZero();
     midiWindow.deleteAndZero();
     aboutWindow.deleteAndZero();
-    practiceWindow.deleteAndZero();
+    rhythmWindow.deleteAndZero();
+    practiceView.reset();
+    sideTools.reset();
+    songStrip.reset();
     practiceHost.notify = nullptr;
 }
 
@@ -396,7 +395,7 @@ juce::BorderSize<int> MainComponent::safeInsets()
 }
 
 // On a phone held upright the bars get taller, so that everything fits and fingers can hit it.
-static int topHeight (bool narrow) { return narrow ? 148 : 50; }
+static int topHeight (bool narrow) { return narrow ? 196 : 50; }
 static int bottomHeight (bool narrow) { return narrow ? 44 : 28; }
 
 void MainComponent::paint (juce::Graphics& g)
@@ -468,11 +467,17 @@ void MainComponent::resized()
     const auto narrow = isNarrow();
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
         k->setBeside (! narrow);
-    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &practiceButton, Icon::practice } })
+    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &rhythmButton, Icon::rhythm }, { &backingButton, Icon::backing }, { &looperButton, Icon::looper }, { &recordingButton, Icon::recording }, { &toolsButton, Icon::tools } })
         b->getProperties().set ("icon", (int) (narrow && b == &saveButton ? Icon::none : icon));
+    toolsButton.setVisible (! narrow);
+    for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &looperButton, &recordingButton })
+        if (narrow)
+            b->getProperties().set ("stacked", true);
+        else
+            b->getProperties().remove ("stacked");
     insets = safeInsets();
     auto r = insets.subtractedFrom (getLocalBounds());
-    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), practiceWindow.getComponent() })
+    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), rhythmWindow.getComponent() })
         if (w != nullptr && w->getParentComponent() == this)
             w->setBounds (r);
 
@@ -482,8 +487,6 @@ void MainComponent::resized()
         auto row = top.removeFromTop (48).reduced (0, 4);
         row.removeFromLeft (112); // the title
         muteButton.setBounds (row.removeFromRight (40));
-        row.removeFromRight (8);
-        practiceButton.setBounds (row.removeFromRight (40));
         row.removeFromRight (8);
         inputBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
@@ -499,15 +502,22 @@ void MainComponent::resized()
         row.removeFromRight (6);
         midiButton.setBounds (row.removeFromRight (60));
         row.removeFromRight (6);
-        tunerButton.setBounds (row.removeFromRight (64));
-        row.removeFromRight (6);
         addButton.setBounds (row);
+        row = top.removeFromTop (48).reduced (0, 4);
+        const auto fifth = (row.getWidth() - 4 * 6) / 5;
+        for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &looperButton, &recordingButton })
+        {
+            b->setBounds (row.removeFromLeft (fifth));
+            row.removeFromLeft (6);
+        }
 
         auto bottom = r.removeFromBottom (bottomHeight (true));
         aboutButton.setBounds (bottom.removeFromRight (88).reduced (8, 4));
         zoomButton.setBounds (bottom.removeFromRight (64).reduced (0, 4)); // its menu has everything
         zoomOut.setVisible (false);
         zoomIn.setVisible (false);
+        if (practiceView != nullptr)
+            practiceView->setBounds (r); // over the knobs too: it needs the height
         auto controls = r.removeFromBottom (124).reduced (12, 8);
         inputMeter.setBounds (controls.removeFromLeft (16));
         controls.removeFromLeft (8);
@@ -520,6 +530,7 @@ void MainComponent::resized()
         r.reduce (12, 10);
         viewport.setBounds (r);
         tuner.setBounds (r);
+        showWhatFits();
         layoutCards();
         return;
     }
@@ -535,7 +546,7 @@ void MainComponent::resized()
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
     top.removeFromLeft (124);
-    for (auto* b : { &audioButton, &midiButton, &tunerButton, &practiceButton })
+    for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton })
     {
         b->setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
@@ -570,8 +581,18 @@ void MainComponent::resized()
         k->setBounds (controls.removeFromLeft (each).withSizeKeepingCentre (124, controls.getHeight()));
     r.removeFromTop (12);
     r.removeFromBottom (6);
-    viewport.setBounds (r);
     tuner.setBounds (r);
+    if (practiceView != nullptr)
+        practiceView->setBounds (r);
+    if (toolsWanted && sideTools != nullptr)
+    {
+        songStrip->setBounds (r.removeFromBottom (SongStrip::height));
+        r.removeFromBottom (8);
+        sideTools->setBounds (r.removeFromLeft (SideTools::width));
+        r.removeFromLeft (12);
+    }
+    viewport.setBounds (r);
+    showWhatFits();
     layoutCards();
 }
 
@@ -829,6 +850,8 @@ void MainComponent::openEditor (int uid)
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
+    if (practiceView != nullptr) // it would land in a chain that can't be seen
+        return false;
     return std::any_of (files.begin(), files.end(), [] (auto& f) { return Session::isModelFile (f) || Session::isImpulseFile (f) || juce::File (f).hasFileExtension ("pedalo"); });
 }
 
@@ -968,6 +991,53 @@ void MainComponent::setTunerVisible (bool show)
     session.engine.tunerActive = show;
     tuner.setVisible (show);
     tunerButton.setToggleState (show, juce::dontSendNotification);
+    if (practiceView != nullptr)
+        practiceView->setVisible (! show); // back again when the tuner goes
+    showWhatFits();
+}
+
+void MainComponent::showPractice (std::optional<PracticePanel::Kind> kind)
+{
+    practiceView.reset();
+    if (kind)
+    {
+        setTunerVisible (false); // which also turns the output on again
+        practiceView = std::make_unique<PracticePanel> (practiceHost, *kind);
+        addAndMakeVisible (*practiceView);
+    }
+    resized();
+}
+
+void MainComponent::showWhatFits()
+{
+    viewport.setVisible (practiceView == nullptr);
+    const auto tools = toolsWanted && ! isNarrow() && practiceView == nullptr && ! tuner.isVisible();
+    if (sideTools != nullptr)
+    {
+        sideTools->setVisible (tools);
+        songStrip->setVisible (tools);
+    }
+    session.engine.tunerListening = tools;
+}
+
+void MainComponent::makeTools()
+{
+    sideTools = std::make_unique<SideTools> (practiceHost);
+    songStrip = std::make_unique<SongStrip> (practiceHost);
+    sideTools->onLargeTuner = [this] { setTunerVisible (true); };
+    sideTools->onLargeRhythm = [this] { showRhythm(); };
+    songStrip->onLarge = [this] { showPractice (PracticePanel::backing); };
+    addChildComponent (*sideTools);
+    addChildComponent (*songStrip);
+}
+
+void MainComponent::setToolsVisible (bool show)
+{
+    toolsWanted = show;
+    toolsButton.setToggleState (show, juce::dontSendNotification);
+    if (show && sideTools == nullptr)
+        makeTools();
+    resized();
 }
 
 void MainComponent::setMuted (bool mute)
@@ -996,6 +1066,11 @@ bool MainComponent::closeSheet()
             return true;
         }
    #endif
+    if (practiceView != nullptr)
+    {
+        showPractice ({});
+        return true;
+    }
     return false;
 }
 
@@ -1050,9 +1125,19 @@ void MainComponent::retranslate()
         b->setTooltip (title);
     }
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
-    practiceButton.setButtonText (tr (u8"연습", u8"Practice"));
-    practiceButton.setTitle (practiceButton.getButtonText());
-    practiceButton.setTooltip (tr (u8"연습: 리듬, 백킹트랙, 루퍼, 녹음", u8"Practice: rhythm, backing track, looper, recording"));
+    backingButton.setButtonText (tr (u8"백킹트랙", u8"Backing track"));
+    looperButton.setButtonText (tr (u8"루퍼", u8"Looper"));
+    recordingButton.setButtonText (tr (u8"녹음", u8"Recording"));
+    for (auto [b, kind] : practiceButtons())
+    {
+        b->setTitle (b->getButtonText());
+        b->setTooltip (b->getButtonText());
+    }
+    toolsButton.setButtonText (tr (u8"도구", u8"Tools"));
+    toolsButton.setTooltip (tr (u8"체인 옆에 튜너, 리듬, 곡 보이기", u8"Show the tuner, rhythm and song around the chain"));
+    rhythmButton.setButtonText (tr (u8"리듬", u8"Rhythm"));
+    rhythmButton.setTitle (rhythmButton.getButtonText());
+    rhythmButton.setTooltip (tr (u8"리듬: 메트로놈과 드럼", u8"Rhythm: metronome and drums"));
     saveButton.setButtonText (tr (u8"저장", u8"Save"));
     for (auto [b, key] : { std::pair { &tunerButton, " (T)" }, { &midiButton, "" }, { &audioButton, "" }, { &saveButton, juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? " (Cmd+S)" : " (Ctrl+S)" }, { &muteButton, " (M)" } })
         b->setTooltip ((b == &saveButton ? tr (u8"프리셋 저장", u8"Save preset") : b == &midiButton ? tr (u8"MIDI 풋스위치", u8"MIDI footswitch") : b->getButtonText()) + key);
@@ -1084,14 +1169,22 @@ void MainComponent::retranslate()
         midiWindow.deleteAndZero();
         showMidiSettings();
     }
-    if (practiceWindow != nullptr)
+    if (sideTools != nullptr)
     {
-        const auto* before = practicePanel();
-        const auto shown = before != nullptr ? before->currentTab() : PracticePanel::rhythm;
-        practiceWindow.deleteAndZero();
-        showPractice();
-        if (auto* p = practicePanel())
-            p->showTab (shown);
+        makeTools();
+        resized();
+    }
+    if (practiceView != nullptr)
+    {
+        const auto covered = tuner.isVisible();
+        showPractice (practiceView->kind);
+        if (covered)
+            setTunerVisible (true);
+    }
+    if (rhythmWindow != nullptr)
+    {
+        rhythmWindow.deleteAndZero();
+        showRhythm();
     }
    #if JUCE_IOS || JUCE_ANDROID
     if (aboutWindow != nullptr)
@@ -1116,22 +1209,30 @@ void MainComponent::showAbout()
     aboutWindow = present (panelToShow.release(), aboutTitle());
 }
 
-void MainComponent::showPractice()
+void MainComponent::showRhythm()
 {
-    if (practiceWindow != nullptr)
+    if (rhythmWindow != nullptr)
     {
-        practiceWindow->toFront (true);
+       #if ! (JUCE_IOS || JUCE_ANDROID)
+        if (auto* w = dynamic_cast<RhythmWindow*> (rhythmWindow.getComponent()); w != nullptr && w->isMinimised())
+            w->setMinimised (false);
+       #endif
+        rhythmWindow->toFront (true);
         return;
     }
-    practiceWindow = present (new PracticePanel (practiceHost), tr (u8"연습", u8"Practice"));
+   #if JUCE_IOS || JUCE_ANDROID
+    rhythmWindow = present (new PracticePanel (practiceHost, PracticePanel::rhythm), tr (u8"리듬", u8"Rhythm"));
+   #else
+    rhythmWindow = new RhythmWindow (*this);
+   #endif
 }
 
-PracticePanel* MainComponent::practicePanel() const
+PracticePanel* MainComponent::rhythmPanel() const
 {
-    if (auto* w = dynamic_cast<juce::ResizableWindow*> (practiceWindow.getComponent()))
+    if (auto* w = dynamic_cast<juce::ResizableWindow*> (rhythmWindow.getComponent()))
         return dynamic_cast<PracticePanel*> (w->getContentComponent());
    #if JUCE_IOS || JUCE_ANDROID
-    if (auto* sheet = dynamic_cast<Sheet*> (practiceWindow.getComponent()))
+    if (auto* sheet = dynamic_cast<Sheet*> (rhythmWindow.getComponent()))
         return dynamic_cast<PracticePanel*> (sheet->content.get());
    #endif
     return nullptr;
@@ -1308,20 +1409,31 @@ void MainComponent::timerCallback()
     outputMeter.update (e.outputPeak.exchange (0));
     audioButton.setToggleState (audioWindow != nullptr, juce::dontSendNotification);
     midiButton.setToggleState (midiWindow != nullptr, juce::dontSendNotification);
-    practiceButton.setToggleState (e.practice.isActive(), juce::dontSendNotification);
+    // Lit while open, and after that for as long as it goes on
+    const auto recording = e.practice.recorder.isRecording();
+    backingButton.setToggleState (isShowing (PracticePanel::backing) || (e.practice.player.isPlaying() && ! recording), juce::dontSendNotification);
+    looperButton.setToggleState (isShowing (PracticePanel::looper) || e.practice.isLooping(), juce::dontSendNotification);
+    recordingButton.setToggleState (isShowing (PracticePanel::recording) || recording, juce::dontSendNotification);
+    rhythmButton.setToggleState (rhythmWindow != nullptr || e.practice.rhythm.isRunning(), juce::dontSendNotification);
     practiceHost.poll();
-    if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the practice window
+    if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the rhythm window
         bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);
     for (auto* c : cards)
         c->refresh();
 
     ++ticks;
-    if (tuner.isVisible() && ticks % 2 == 0)
+    if (sideTools != nullptr && sideTools->isVisible())
+    {
+        sideTools->refresh();
+        songStrip->refresh();
+    }
+    const auto smallTuner = sideTools != nullptr && sideTools->isVisible();
+    if ((tuner.isVisible() && ticks % 2 == 0) || (smallTuner && ticks % 3 == 0))
     {
         e.readTunerWindow (tunerWindow);
         const auto rate = e.getSpec().sampleRate;
         const auto size = juce::jlimit (2048, PitchDetector::windowSize, (int) (rate * 0.09)); // short windows react faster
-        tuner.update (PitchDetector::detect (tunerWindow.data() + tunerWindow.size() - (size_t) size, size, rate));
+        (smallTuner ? sideTools->tuner : tuner).update (PitchDetector::detect (tunerWindow.data() + tunerWindow.size() - (size_t) size, size, rate));
     }
     if (ticks % 15 == 0)
     {

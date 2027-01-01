@@ -543,6 +543,118 @@ void testState()
     c.fromTree (juce::ValueTree ("SOMETHING"));
     check (c.player.speed == 1.5f, "A tree of another kind is ignored");
 }
+
+/** The guitar lanes: takes lie where they were played, beside the song and without it. */
+void testTakes (TempFolder& t)
+{
+    std::atomic<float> bpm { 120 };
+    Practice p (bpm);
+    p.prepare ({ sr, block });
+    const auto silence = Signal ((size_t) sr * 2, 0.0f);
+    const auto guitar = quantised (noise (24000, 0.3f)), second = quantised (noise (24000, 0.2f));
+    writeWav (t.folder.getChildFile ("quiet.wav"), silence, silence);
+    loadSong (p.player, { t.folder.getChildFile ("quiet.wav") });
+
+    int takes = 0;
+    const auto record = [&] (int lane, double from, const Signal& played)
+    {
+        juce::String error, done = "pending";
+        const auto speed = p.player.pace();
+        p.player.pause();
+        p.player.seek (from);
+        play (p, block);
+        p.player.beginTake (lane);
+        play (p, block * 5); // the recorder's files take a moment to open
+        const auto folder = t.folder.getChildFile ("lane take " + juce::String (++takes));
+        p.recorder.start (folder, 0, 0, error);
+        const auto heard = play (p, (int) played.size(), &played);
+        p.player.endTake();
+        p.recorder.stop ([&] (juce::String e) { done = e; });
+        pumpUntil ([&] { return done != "pending"; });
+        const auto start = p.takeStart.load();
+        done = "pending";
+        p.player.loadTake (lane, folder.getChildFile ("Guitar.wav"), start, speed, [&] (juce::String e) { done = e; });
+        check (pumpUntil ([&] { return done != "pending"; }) && error.isEmpty() && done.isEmpty(), "A take goes to guitar lane " + juce::String (lane + 1) + " " + error + done);
+        return heard;
+    };
+    const auto after = [&] (double seconds, int n) { p.player.pause(); p.player.seek (seconds); play (p, block); p.player.play(); return play (p, n); };
+    const auto expect = [] (const Signal& x, size_t at, size_t n) { Signal y (n); for (size_t i = 0; i < n; ++i) y[i] = at + i < x.size() ? x[at + i] : 0.0f; return y; };
+
+    record (0, 0.5, guitar);
+    const auto first = p.player.take (0);
+    checkNear (first->start, 0.5 + 5.0 * block / sr, 1e-9, "The take starts where the song was at its first sample");
+    checkNear (first->length, 0.5, 1e-9, "... and is as long as what was played");
+    const auto at = (size_t) juce::roundToInt (first->start * sr);
+    auto all = after (0, (int) at + 24000);
+    check (maxDifference (Signal (all.begin() + (long long) at, all.end()), guitar) < 1e-6 && maxDifference (Signal (all.begin(), all.begin() + (long long) at), Signal (at, 0.0f)) == 0,
+           "It plays back in the same place, sample for sample");
+
+    // A second guitar: the first is heard while it is recorded; the lane being recorded is not
+    const auto heard = record (1, first->start - 5.0 * block / sr, second);
+    Signal both (second.size());
+    for (size_t i = 0; i < both.size(); ++i)
+        both[i] = guitar[i] + second[i];
+    check (maxDifference (heard, both) < 1e-6, "Recording the second guitar, the first plays along");
+    {
+        const auto x = after (first->start, 24000);
+        size_t bad = 0;
+        while (bad < x.size() && std::abs (x[bad] - both[bad]) < 1e-6)
+            ++bad;
+        check (bad == x.size(), "Both play back together (first difference at " + juce::String ((int) bad) + ": " + (bad < x.size() ? str (x[bad], 6) + " / " + str (guitar[bad], 6) + " + " + str (second[bad], 6) : juce::String()) + ", lanes at " + str (first->start * sr, 3) + " and " + str (p.player.take (1)->start * sr, 3) + ")");
+    }
+    check (maxDifference (record (1, first->start - 5.0 * block / sr, second), both) < 1e-6, "Recording over a lane silences its old take");
+    p.player.guitars[0].muted = true;
+    check (maxDifference (after (first->start, 24000), second) < 1e-6, "Each lane mutes");
+    p.player.guitars[0].muted = false;
+
+    juce::String error = "pending";
+    const auto file = t.folder.getChildFile ("part.wav");
+    p.player.exportTimeline (file, first->start + 0.1, first->start + 0.3, [&] (juce::String e) { error = e; });
+    check (pumpUntil ([&] { return error != "pending"; }) && error.isEmpty(), "Exports a part " + error);
+    const auto part = readWav (file);
+    check (part.bits == 24 && part.l.size() == 9600 && maxDifference (part.l, expect (both, 4800, 9600)) < 1e-5, "... which is what is heard there");
+
+    // The loop is for playing: a take goes straight on
+    p.player.setLoop (0.2, 0.4);
+    record (0, 0.3, guitar);
+    checkNear (p.player.take (0)->length, 0.5, 1e-9, "The loop rests while recording");
+    check (p.player.position() > 0.7, "... and the song went on past it (" + str (p.player.position(), 2) + ")");
+    p.player.clearLoop();
+
+    // At another speed a take is heard only at that speed, and takes as much of the song as it did
+    p.player.clearTake (1);
+    p.player.speed = 0.5f;
+    record (0, 0.5, guitar);
+    checkNear (p.player.take (0)->length, 0.25, 1e-6, "At half speed half a second covers a quarter of the song");
+    const auto slow = after (p.player.take (0)->start, 24000);
+    auto best = 1e9f;
+    for (int lag = -block; lag <= block; ++lag) // the song moves in whole frames, so give or take a few
+    {
+        float worst = 0;
+        for (int i = 2000; i < 20000; ++i)
+            worst = juce::jmax (worst, std::abs (slow[(size_t) i] - guitar[(size_t) (i + lag)]));
+        best = juce::jmin (best, worst);
+    }
+    check (best < 1e-4f, "... plays back there as it was played (" + str (best, 6) + ")");
+    p.player.speed = 1;
+    const auto normal = after (0.4, 24000);
+    check (*std::max_element (normal.begin(), normal.end()) < 1e-6f, "... and is silent at another");
+
+    // Without a song
+    p.player.unload();
+    p.player.clearTake (0);
+    check (p.player.totalLength() == 0 && ! p.player.take (0), "Lanes clear");
+    record (0, 0, guitar);
+    const auto alone = p.player.take (0)->start;
+    check (maxDifference (after (alone, 24000), guitar) < 1e-6, "A take needs no song");
+    play (p, 4800);
+    check (! p.player.isPlaying() && p.player.position() == 0, "... and ends by itself");
+
+    // Another sample rate: read again, in the same place
+    p.prepare ({ 44100, block });
+    check (pumpUntil ([&] { p.player.seek (0); p.player.play(); return *std::max_element (guitar.begin(), guitar.end()) > 0 && [&] { const auto x = play (p, 22050); return *std::max_element (x.begin(), x.end()) > 0.1f; }(); }), "A new sample rate brings the take back");
+    checkNear (p.player.take (0)->length, 0.5, 0.001, "... with its length");
+}
 }
 
 void testPractice()
@@ -552,6 +664,7 @@ void testPractice()
     testPlayer (t);
     testLooper();
     testRecorder (t);
+    testTakes (t);
     testOffAndAllocations (t);
     testStretchCost (t);
     testState();

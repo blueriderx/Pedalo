@@ -6,7 +6,7 @@
 #include "practice/Separator.h"
 #endif
 
-/** What outlives the practice window: the take being recorded, the separator, and what went wrong. Owned by MainComponent. */
+/** What outlives the practice view and the rhythm window: the take being recorded, the separator, and what went wrong. Owned by MainComponent. */
 class PracticeHost
 {
 public:
@@ -18,14 +18,25 @@ public:
     std::function<juce::File()> newTake = [] { return Recorder::newTakeFolder(); }; // tests record elsewhere
 
     void startRhythm() { practice.rhythm.start (countInBars); }
+    int armedGuitar = 0; // the lane that the next take goes to
+    /** The song plays along from where it is. The take is then put on its lane, in place of the one there (whose files stay). */
     bool startRecording();
+    void toggleRecording() { practice.recorder.isRecording() ? stopRecording() : (void) startRecording(); }
     /** `then` comes once the take is closed and Mix.wav written, or at once if nothing is recording. */
     void stopRecording (std::function<void()> then = {});
     bool isStopping() const { return stopping; }
+    std::vector<float> livePeaks; // of the take being recorded, evenly spread over it
     juce::File lastTake;
     bool mixReady = false; // lastTake has its Mix.wav
 
-    /** Into the backing player; the track `muted` (if any) starts muted. */
+    void togglePlay();
+    void stopPlaying(); // and a take, if one is being recorded
+    void openSongs();   // asks for the files
+    void unload();
+    /** Asks for a file and has `how` write it, then says how that went. */
+    void exportTo (const juce::String& name, std::function<void (const juce::File&, std::function<void (juce::String error)>)> how);
+
+    /** Into the backing player, or once the take has ended; the track `muted` (if any) starts muted. */
     void load (const juce::Array<juce::File>&, int muted = -1);
 
     /** Message thread, often: ends a take that the disk or the device cut short. */
@@ -44,22 +55,25 @@ public:
 
 private:
     bool stopping = false;
+    int takeLane = 0, waitingMuted = -1;
+    float takeSpeed = 1;
+    juce::Array<juce::File> waiting; // to be loaded after the take
+    std::unique_ptr<juce::FileChooser> chooser;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true); // the player and recorder call back after we may be gone
     juce::File songToSplit;
 };
 
-/** Metronome and drums, backing tracks, the looper and recording, on four tabs. */
+/** One of the practice tools: backing track, looper or recording, each in the main window, or metronome and drums, in a window of their own. */
 class PracticePanel : public juce::Component,
                       public juce::FileDragAndDropTarget,
                       private juce::Timer
 {
 public:
-    enum Tab { rhythm, backing, looper, recording, numTabs };
+    enum Kind { rhythm, backing, looper, recording, numKinds };
 
-    explicit PracticePanel (PracticeHost&);
+    PracticePanel (PracticeHost&, Kind);
     ~PracticePanel() override;
-    void showTab (Tab);
-    Tab currentTab() const { return shown; }
+    const Kind kind;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -76,9 +90,7 @@ private:
     void timerCallback() override;
 
     PracticeHost& host;
-    std::array<juce::TextButton, numTabs> tabs;
-    std::array<std::unique_ptr<Page>, numTabs> pages;
+    std::unique_ptr<Page> page;
     juce::Viewport viewport;
     std::unique_ptr<juce::Component> footer; // what the host last said
-    Tab shown = rhythm;
 };

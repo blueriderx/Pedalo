@@ -1,10 +1,9 @@
 #include "Practice.h"
 
-bool Practice::isActive() const
+bool Practice::isLooping() const
 {
     const auto loop = looper.state();
-    return rhythm.isRunning() || player.isPlaying() || recorder.isRecording()
-        || loop == Looper::State::recording || loop == Looper::State::playing || loop == Looper::State::overdubbing;
+    return loop == Looper::State::recording || loop == Looper::State::playing || loop == Looper::State::overdubbing;
 }
 
 void Practice::prepare (AudioSpec spec)
@@ -24,7 +23,8 @@ void Practice::process (float* l, float* r, const float* dry, int n) noexcept
     auto sounded = looper.process (l, r, bl, br, n, rhythm.barSamples());
     sounded = player.process (bl, br, n) || sounded;
     sounded = rhythm.process (bl, br, n) || sounded;
-    recorder.process (l, r, dry, bl, br, n);
+    if (recorder.process (l, r, dry, bl, br, n))
+        takeStart = player.blockStart();
     if (! sounded)
         return;
     for (int i = 0; i < n; ++i)

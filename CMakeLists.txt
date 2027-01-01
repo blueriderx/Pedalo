@@ -4,7 +4,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(Pedalo VERSION 0.3.1 LANGUAGES C CXX)
+project(Pedalo VERSION 0.3.2 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
 
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -142,6 +142,8 @@ add_library(pedalo_core STATIC
   src/ui/BlockCard.h     src/ui/BlockCard.cpp
   src/ui/MidiPanel.h     src/ui/MidiPanel.cpp
   src/ui/PracticePanel.h src/ui/PracticePanel.cpp
+  src/ui/PracticeParts.h src/ui/RecordingPage.cpp
+  src/ui/ToolsPanel.h    src/ui/ToolsPanel.cpp
   src/ui/MainComponent.h src/ui/MainComponent.cpp)
 target_include_directories(pedalo_core PUBLIC src)
 target_include_directories(pedalo_core SYSTEM PRIVATE "${stretch_SOURCE_DIR}/include" "${linear_SOURCE_DIR}/include")

@@ -196,9 +196,10 @@ void Recorder::write (File& f, const float* const* data, int n) noexcept
         failure->store (true, std::memory_order_relaxed); // the disk fell four seconds behind
 }
 
-void Recorder::process (const float* guitarL, const float* guitarR, const float* dry, const float* backingL, const float* backingR, int n) noexcept
+bool Recorder::process (const float* guitarL, const float* guitarR, const float* dry, const float* backingL, const float* backingR, int n) noexcept
 {
     busy = true;
+    auto first = false;
     if (active.load() && ! cut.load (std::memory_order_relaxed) && ! failure->load (std::memory_order_relaxed))
     {
         auto* d = dryCopy.getWritePointer (0);
@@ -217,7 +218,12 @@ void Recorder::process (const float* guitarL, const float* guitarR, const float*
         write (guitar, g, n);
         write (di, m, n);
         write (backing, b, n);
-        samples.fetch_add (n, std::memory_order_relaxed);
+        first = samples.fetch_add (n, std::memory_order_relaxed) == 0;
+        auto loudest = peak.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+            loudest = juce::jmax (loudest, std::abs (guitarL[i]), std::abs (guitarR[i]));
+        peak.store (loudest, std::memory_order_relaxed);
     }
     busy = false;
+    return first;
 }

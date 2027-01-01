@@ -26,11 +26,13 @@ public:
     bool failed() const { return *failure; } // the disk is full or went away; stop() to keep what is there
     bool interrupted() const { return cut; }  // the device stopped or changed its sample rate; stop() to keep what is there
     juce::File folder() const { return take; }
+    float takePeak() { return peak.exchange (0); } // the loudest guitar sample since the last call, for drawing
 
     // Audio thread (prepare: while the device is stopped)
     void prepare (double sampleRate, int maxBlock);
     void deviceStopped() { if (active) cut = true; }
-    void process (const float* guitarL, const float* guitarR, const float* dry, const float* backingL, const float* backingR, int n) noexcept;
+    /** Returns whether this block was the first of a take. */
+    bool process (const float* guitarL, const float* guitarR, const float* dry, const float* backingL, const float* backingR, int n) noexcept;
 
 private:
     class Stream;
@@ -48,6 +50,7 @@ private:
     std::atomic<bool> active { false }, busy { false }, heardBacking { false }, cut { false };
     std::shared_ptr<std::atomic<bool>> failure = std::make_shared<std::atomic<bool>> (false);
     std::atomic<juce::int64> samples { 0 };
+    std::atomic<float> peak { 0 };
     std::atomic<double> rate { 48000 }, deviceRate { 48000 }; // rate: that of the take
     juce::AudioBuffer<float> dryCopy;
 };

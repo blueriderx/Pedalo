@@ -1,13 +1,9 @@
 #include "PracticePanel.h"
 #include "BlockCard.h"
+#include "PracticeParts.h"
 
 using namespace style;
-
-static juce::String clock (double seconds)
-{
-    const auto s = juce::jmax (0, (int) seconds);
-    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
-}
+using namespace parts;
 
 //==============================================================================
 PracticeHost::PracticeHost (Session& s, const juce::File& data)
@@ -46,15 +42,27 @@ bool PracticeHost::startRecording()
     juce::String error;
     if (! e.isRunning())
         error = tr (u8"오디오 장치가 꺼져 있어 녹음할 수 없습니다. ‘오디오 설정’에서 장치를 고르세요.", u8"Can't record: no audio device is running. Choose one in ‘Audio settings’.");
-    else if (const auto chain = session.chainLatencySamples(); practice.recorder.start (newTake(), e.deviceLatencySamples + chain, chain, error))
+    else if (practice.player.isLoading())
+        error = tr (u8"곡을 여는 중입니다. 잠시 뒤에 녹음하세요.", u8"The song is still opening. Record in a moment.");
+    else
     {
-        lastTake = practice.recorder.folder();
-        mixReady = false;
-        if (e.muted) // also how the app starts, so easily overlooked
-            say (tr (u8"음소거가 켜져 있어 Guitar.wav에는 소리가 없습니다. 기타를 녹음하려면 음소거를 끄세요.", u8"Mute is on, so Guitar.wav will be silent. Turn it off to record the guitar."), true);
-        else
-            say ({}, false);
-        return true;
+        const auto chain = session.chainLatencySamples();
+        takeLane = armedGuitar;
+        takeSpeed = practice.player.pace();
+        livePeaks.clear();
+        practice.takeStart = practice.player.position();
+        practice.player.beginTake (takeLane);
+        if (practice.recorder.start (newTake(), e.deviceLatencySamples + chain, chain, error))
+        {
+            lastTake = practice.recorder.folder();
+            mixReady = false;
+            if (e.muted) // also how the app starts, so easily overlooked
+                say (tr (u8"음소거가 켜져 있어 Guitar.wav에는 소리가 없습니다. 기타를 녹음하려면 음소거를 끄세요.", u8"Mute is on, so Guitar.wav will be silent. Turn it off to record the guitar."), true);
+            else
+                say ({}, false);
+            return true;
+        }
+        practice.player.endTake();
     }
     say (error, true);
     return false;
@@ -69,21 +77,109 @@ void PracticeHost::stopRecording (std::function<void()> then)
         return;
     }
     stopping = true;
-    practice.recorder.stop ([this, weak = std::weak_ptr<bool> (alive), then] (juce::String error)
+    practice.player.endTake();
+    practice.recorder.stop ([this, weak = std::weak_ptr<bool> (alive), then, lane = takeLane, speed = takeSpeed] (juce::String error)
     {
         if (! weak.expired())
         {
             stopping = false;
             mixReady = lastTake.getChildFile ("Mix.wav").existsAsFile();
             say (error.isNotEmpty() ? error : tr (u8"녹음을 저장했습니다: ", u8"Recording saved: ") + lastTake.getFileName(), error.isNotEmpty());
+            if (then == nullptr) // else the app is closing
+            {
+                const auto start = practice.takeStart.load();
+                practice.player.seek (start); // the next press of Play lets it be heard
+                practice.player.loadTake (lane, lastTake.getChildFile ("Guitar.wav"), start, speed, [this, weak] (juce::String problem)
+                {
+                    if (! weak.expired() && problem.isNotEmpty())
+                        say (problem, true);
+                });
+            }
         }
         if (then)
             then();
     });
 }
 
+void PracticeHost::togglePlay()
+{
+    auto& p = practice.player;
+    if (practice.recorder.isRecording())
+        stopRecording();
+    else if (p.isPlaying())
+        p.pause();
+    else if (p.totalLength() > 0)
+        p.play();
+    else
+        say (tr (u8"불러온 백킹트랙이 없습니다.", u8"No backing track is loaded."), false);
+}
+
+void PracticeHost::stopPlaying()
+{
+    if (practice.recorder.isRecording())
+        return stopRecording();
+    practice.player.pause();
+    practice.player.seek (0);
+}
+
+void PracticeHost::unload()
+{
+    if (! practice.recorder.isRecording())
+        practice.player.unload();
+}
+
+void PracticeHost::openSongs()
+{
+    if (practice.recorder.isRecording())
+        return;
+    chooser = std::make_unique<juce::FileChooser> (tr (u8"백킹트랙 열기 (트랙 1~6개)", u8"Open a backing track (one to six tracks)"),
+                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a;*.caf");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              juce::Array<juce::File> files;
+                             #if JUCE_ANDROID
+                              for (auto& url : fc.getURLResults())
+                                  if (const auto f = importCopy (url); f != juce::File())
+                                      files.add (f);
+                             #else
+                              files = fc.getResults();
+                             #endif
+                              if (! files.isEmpty())
+                                  load (files);
+                          });
+}
+
+void PracticeHost::exportTo (const juce::String& name, std::function<void (const juce::File&, std::function<void (juce::String)>)> how)
+{
+    const auto write = [this, how] (const juce::File& f)
+    {
+        how (f, [this, weak = std::weak_ptr<bool> (alive), f] (juce::String error)
+        {
+            if (! weak.expired())
+                say (error.isNotEmpty() ? error : tr (u8"내보냈습니다: ", u8"Exported: ") + f.getFullPathName(), error.isNotEmpty());
+        });
+    };
+   #if JUCE_IOS || JUCE_ANDROID
+    // Next to the recordings, where the Files app finds it
+    const auto f = Recorder::newTakeFolder().getParentDirectory().getChildFile (name);
+    f.getParentDirectory().createDirectory();
+    write (f);
+   #else
+    chooser = std::make_unique<juce::FileChooser> (tr (u8"믹스 내보내기", u8"Export mix"), juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (name), "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [write] (const juce::FileChooser& fc) { if (fc.getResult() != juce::File()) write (fc.getResult().withFileExtension ("wav")); });
+   #endif
+}
+
 void PracticeHost::load (const juce::Array<juce::File>& files, int muted)
 {
+    if (practice.recorder.isRecording()) // it would pull the song from under the take
+    {
+        waiting = files;
+        waitingMuted = muted;
+        return;
+    }
     // The player calls again after each reload (a new sample rate); the mute is only for the first time.
     practice.player.load (files, [this, weak = std::weak_ptr<bool> (alive), muted, first = std::make_shared<bool> (true)] (juce::String error)
     {
@@ -98,8 +194,14 @@ void PracticeHost::load (const juce::Array<juce::File>& files, int muted)
 
 void PracticeHost::poll()
 {
-    if (practice.recorder.isRecording() && ! stopping && (practice.recorder.failed() || practice.recorder.interrupted()))
-        stopRecording();
+    if (practice.recorder.isRecording())
+    {
+        livePeaks.push_back (practice.recorder.takePeak());
+        if (! stopping && (practice.recorder.failed() || practice.recorder.interrupted()))
+            stopRecording();
+    }
+    else if (! stopping && ! waiting.isEmpty())
+        load (std::exchange (waiting, {}), waitingMuted);
 }
 
 void PracticeHost::say (const juce::String& text, bool isError)
@@ -127,134 +229,6 @@ void PracticeHost::split (bool download)
 //==============================================================================
 namespace
 {
-/** Wrapped text that knows how tall it is. */
-struct Note : juce::Component
-{
-    explicit Note (float size = 13.5f, juce::Colour c = dim, bool isBold = false) : height (size), colour (c), bold (isBold) { setInterceptsMouseClicks (false, false); }
-    void setText (const juce::String& t)
-    {
-        if (t != text)
-        {
-            text = t;
-            setTitle (t); // for screen readers
-            repaint();
-        }
-    }
-    void setInk (juce::Colour c)
-    {
-        if (c != colour)
-        {
-            colour = c;
-            repaint();
-        }
-    }
-    juce::AttributedString attributed() const
-    {
-        juce::AttributedString a;
-        a.setJustification (justification);
-        a.append (text, font (height, bold), colour);
-        return a;
-    }
-    int heightFor (int width) const
-    {
-        if (text.isEmpty())
-            return 0;
-        juce::TextLayout layout;
-        layout.createLayout (attributed(), (float) width);
-        return (int) std::ceil (layout.getHeight()) + 2;
-    }
-    void paint (juce::Graphics& g) override { attributed().draw (g, getLocalBounds().toFloat()); }
-
-    juce::String text;
-    float height;
-    juce::Colour colour;
-    bool bold;
-    juce::Justification justification = juce::Justification::topLeft;
-};
-
-struct SliderRow : juce::Component
-{
-    SliderRow (double lo, double hi, double step, const juce::String& suffix, double mid = 0)
-    {
-        slider.setRange (lo, hi, step);
-        if (mid != 0)
-            slider.setSkewFactorFromMidPoint (mid);
-        slider.setTextValueSuffix (suffix);
-        slider.setNumDecimalPlacesToDisplay (step < 1 ? 1 : 0);
-        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 76, 26);
-        slider.setColour (juce::Slider::thumbColourId, accent);
-        slider.setColour (juce::Slider::trackColourId, accent.withAlpha (0.55f));
-        slider.setColour (juce::Slider::backgroundColourId, raised);
-        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        slider.setViewportIgnoreDragFlag (true); // a finger moving the slider must not also scroll the page
-        caption.justification = juce::Justification::centredLeft;
-        addAndMakeVisible (caption);
-        addAndMakeVisible (slider);
-    }
-    void setCaption (const juce::String& t)
-    {
-        caption.setText (t);
-        slider.setTitle (t);
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        caption.setBounds (r.removeFromLeft (juce::jmin (110, r.getWidth() / 4)));
-        slider.setBounds (r);
-    }
-
-    Note caption { 14.0f, text };
-    juce::Slider slider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-};
-
-/** A large button whose words and colour say what the next press does. */
-struct BigButton : juce::Button
-{
-    BigButton() : Button ({}) {}
-    void set (const juce::String& main, const juce::String& under, juce::Colour c)
-    {
-        if (main == getButtonText() && under == small && c == fill)
-            return;
-        setButtonText (main);
-        setTitle (main);
-        small = under;
-        fill = c;
-        repaint();
-    }
-    void paintButton (juce::Graphics& g, bool over, bool down) override
-    {
-        const auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour ((down ? fill.brighter (0.2f) : over ? fill.brighter (0.08f) : fill).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
-        g.fillRoundedRectangle (r, 10);
-        g.setColour (hasKeyboardFocus (true) ? accent : outline);
-        g.drawRoundedRectangle (r, 10, 1);
-        const auto ink = fill == raised ? style::text : background; // dark words on the bright colours
-        auto area = getLocalBounds().reduced (12, 6);
-        if (small.isNotEmpty())
-        {
-            g.setColour (ink.withAlpha (0.8f));
-            g.setFont (font (14));
-            g.drawText (small, area.removeFromBottom (area.getHeight() / 3), juce::Justification::centredTop);
-        }
-        g.setColour (ink);
-        g.setFont (font (22, true));
-        g.drawText (getButtonText(), area, juce::Justification::centred);
-    }
-    juce::String small;
-    juce::Colour fill = raised;
-};
-
-struct Cursor
-{
-    int x, y, w;
-    juce::Rectangle<int> take (int h, int after = 8)
-    {
-        const juce::Rectangle<int> r (x, y, w, h);
-        y += h + after;
-        return r;
-    }
-};
-
 const Pattern* original (const Pattern& p)
 {
     for (auto& b : Rhythm::builtIn())
@@ -354,130 +328,7 @@ struct GridNames : juce::Component
     Grid& grid;
 };
 
-/** The song's peaks, where it is, and the loop. A click seeks; a drag sets the loop. */
-struct Wave : juce::Component
-{
-    explicit Wave (Player& p) : player (p) { setViewportIgnoreDragFlag (true); }
-
-    void refresh()
-    {
-        if (player.files() != shownFiles || player.length() != shownLength)
-        {
-            shownFiles = player.files();
-            shownLength = player.length();
-            peaks = player.overview (1024); // once per song: it reads every frame
-            pendingA = -1;
-            repaint();
-        }
-        const auto state = juce::String (x (player.position())) + " " + juce::String (player.loopStartSeconds()) + " " + juce::String (player.loopEndSeconds()) + " " + juce::String (pendingA);
-        if (state != shown)
-        {
-            shown = state;
-            repaint();
-        }
-    }
-    float x (double seconds) const { return shownLength > 0 ? (float) (seconds / shownLength) * (float) getWidth() : 0.0f; }
-    double secondsAt (float px) const { return juce::jlimit (0.0, shownLength, (double) px / juce::jmax (1, getWidth()) * shownLength); }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto r = getLocalBounds().toFloat();
-        g.setColour (raised);
-        g.fillRoundedRectangle (r, 6);
-        if (shownLength <= 0)
-        {
-            g.setColour (dim);
-            g.setFont (font (13.5f));
-            g.drawFittedText (tr (u8"곡을 열면 여기에 파형이 나옵니다.", u8"Open a song to see it here."), getLocalBounds().reduced (10), juce::Justification::centred, 2);
-            return;
-        }
-        if (player.hasLoop())
-        {
-            g.setColour (accent.withAlpha (0.18f));
-            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x (player.loopStartSeconds()), r.getY(), x (player.loopEndSeconds()), r.getBottom()));
-        }
-        g.setColour (dim.withAlpha (0.8f));
-        const auto mid = r.getCentreY(), half = r.getHeight() / 2 - 4;
-        for (int px = 0; px < getWidth(); ++px)
-        {
-            const auto peak = peaks.empty() ? 0.0f : juce::jmin (1.0f, peaks[(size_t) px * peaks.size() / (size_t) getWidth()]);
-            g.fillRect ((float) px, mid - peak * half, 1.0f, juce::jmax (1.0f, 2 * peak * half));
-        }
-        if (pendingA >= 0)
-        {
-            g.setColour (accent);
-            g.fillRect (x (pendingA) - 1, r.getY(), 2.0f, r.getHeight());
-        }
-        g.setColour (text);
-        g.fillRect (x (player.position()) - 1, r.getY(), 2.0f, r.getHeight());
-    }
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        if (shownLength <= 0 || std::abs (e.getDistanceFromDragStartX()) < 6)
-            return;
-        const auto a = secondsAt ((float) juce::jmin (e.getMouseDownX(), e.x)), b = secondsAt ((float) juce::jmax (e.getMouseDownX(), e.x));
-        player.setLoop (a, b);
-        pendingA = -1;
-        repaint();
-    }
-    void mouseUp (const juce::MouseEvent& e) override
-    {
-        if (shownLength > 0 && std::abs (e.getDistanceFromDragStartX()) < 6)
-            player.seek (secondsAt ((float) e.x));
-    }
-
-    Player& player;
-    std::vector<float> peaks;
-    juce::Array<juce::File> shownFiles;
-    double shownLength = 0, pendingA = -1; // pendingA: a loop start waiting for its end
-    juce::String shown;
-};
-
-struct Bar : juce::Component
-{
-    void set (float f, juce::Colour c)
-    {
-        if (std::abs (f - fraction) > 0.002f || c != colour)
-        {
-            fraction = f;
-            colour = c;
-            repaint();
-        }
-    }
-    void paint (juce::Graphics& g) override
-    {
-        const auto r = getLocalBounds().toFloat();
-        g.setColour (raised);
-        g.fillRoundedRectangle (r, r.getHeight() / 2);
-        g.setColour (colour);
-        g.fillRoundedRectangle (r.withWidth (juce::jmax (r.getHeight(), r.getWidth() * juce::jlimit (0.0f, 1.0f, fraction))), r.getHeight() / 2);
-    }
-    float fraction = 0;
-    juce::Colour colour = accent;
-};
-
-void setLevel (SliderRow& row, std::atomic<float>& gain)
-{
-    row.slider.setValue (gain.load(), juce::dontSendNotification);
-    row.slider.setDoubleClickReturnValue (true, 0);
-    row.slider.onValueChange = [&row, &gain] { gain = (float) row.slider.getValue(); };
 }
-}
-
-//==============================================================================
-struct PracticePanel::Page : juce::Component
-{
-    explicit Page (PracticeHost& h) : host (h) {}
-    /** Places everything for this width, and returns the height that takes. */
-    virtual int layout (int width) = 0;
-    virtual void refresh() {}
-    void resized() override { layout (getWidth()); }
-    template <typename... C>
-    void show (C&... c) { (addAndMakeVisible (c), ...); }
-
-    PracticeHost& host;
-    std::function<void()> relayout;
-};
 
 namespace
 {
@@ -494,25 +345,8 @@ struct RhythmPage : Page
         countIn.setTitle (tr (u8"카운트인", u8"Count-in"));
         countIn.onChange = [this] { host.countInBars = countIn.getSelectedId() - 1; };
 
-        const auto& all = Rhythm::builtIn();
-        for (int i = 0; i < (int) all.size(); ++i)
+        patterns.onPattern = [this]
         {
-            if (i == 0)
-                patterns.addSectionHeading (tr (u8"메트로놈", u8"Metronome"));
-            else if (! all[(size_t) i].id.startsWith ("click") && all[(size_t) i - 1].id.startsWith ("click"))
-                patterns.addSectionHeading (tr (u8"드럼", u8"Drums"));
-            patterns.addItem (language::korean() ? all[(size_t) i].korean : all[(size_t) i].english, i + 1);
-        }
-        patterns.setTitle (tr (u8"패턴", u8"Pattern"));
-        patterns.setTextWhenNothingSelected (tr (u8"패턴 선택", u8"Choose a pattern"));
-        const auto current = rhythm.pattern();
-        for (int i = 0; i < (int) all.size(); ++i)
-            if (all[(size_t) i].id == current.id)
-                patterns.setSelectedId (i + 1, juce::dontSendNotification);
-        patterns.onChange = [this]
-        {
-            if (const auto i = patterns.getSelectedId() - 1; juce::isPositiveAndBelow (i, (int) Rhythm::builtIn().size()))
-                rhythm.setPattern (Rhythm::builtIn()[(size_t) i]);
             grid.update();
             if (relayout)
                 relayout();
@@ -529,9 +363,6 @@ struct RhythmPage : Page
         tempo.setCaption (tr (u8"빠르기", u8"Tempo"));
         tempo.slider.setValue (bpm.load(), juce::dontSendNotification);
         tempo.slider.onValueChange = [this] { bpm = (float) tempo.slider.getValue(); };
-        tap.setButtonText (tr (u8"탭", u8"Tap"));
-        tap.setTooltip (tr (u8"박자에 맞춰 여러 번 누르세요", u8"Press it a few times on the beat"));
-        tap.onClick = [this] { tapped(); };
 
         level.setCaption (tr (u8"볼륨", u8"Level"));
         setLevel (level, rhythm.gainDb);
@@ -559,24 +390,9 @@ struct RhythmPage : Page
 
     void applyTrainer() { rhythm.setTrainer (trainerOn.getToggleState(), (float) add.slider.getValue(), (int) every.slider.getValue(), (float) target.slider.getValue()); }
 
-    void tapped()
-    {
-        const auto now = juce::Time::getMillisecondCounterHiRes();
-        if (! taps.empty() && now - taps.back() > 2000)
-            taps.clear();
-        taps.push_back (now);
-        if (taps.size() > 5)
-            taps.erase (taps.begin());
-        if (taps.size() >= 2)
-        {
-            bpm = (float) juce::jlimit (30.0, 300.0, std::round (60000.0 * (double) (taps.size() - 1) / (taps.back() - taps.front())));
-            tempo.slider.setValue (bpm.load(), juce::dontSendNotification);
-        }
-    }
-
     int layout (int width) override
     {
-        Cursor c { 14, 14, width - 28 };
+        Cursor c (width, 760);
         auto row = c.take (40);
         start.setBounds (row.removeFromLeft (120));
         row.removeFromLeft (8);
@@ -605,8 +421,10 @@ struct RhythmPage : Page
     {
         start.setButtonText (rhythm.isRunning() ? tr (u8"정지", u8"Stop") : tr (u8"시작", u8"Start"));
         start.setToggleState (rhythm.isRunning(), juce::dontSendNotification);
-        if (! tempo.slider.isMouseButtonDown() && std::abs (tempo.slider.getValue() - bpm.load()) > 0.05) // the trainer, or the knob in the main window
-            tempo.slider.setValue (bpm.load(), juce::dontSendNotification);
+        follow (tempo.slider, bpm.load()); // the trainer, or the other tempo knobs
+        follow (level.slider, rhythm.gainDb.load());
+        if (patterns.refresh())
+            patterns.onPattern();
         reset.setEnabled (edited (rhythm.pattern()));
         if (rhythm.currentStep() != grid.playing)
         {
@@ -617,8 +435,10 @@ struct RhythmPage : Page
 
     Rhythm& rhythm;
     std::atomic<float>& bpm;
-    juce::TextButton start, reset, tap;
-    juce::ComboBox countIn, patterns;
+    juce::TextButton start, reset;
+    TapButton tap { bpm };
+    juce::ComboBox countIn;
+    PatternBox patterns { rhythm };
     SliderRow tempo { 30, 300, 1, " BPM" }, level { -60, 12, 0.1, " dB", -12 };
     SliderRow add { 1, 20, 1, " BPM" }, every { 1, 16, 1, tr (u8"마디", u8" bars") }, target { 30, 300, 1, " BPM" };
     Note heading { 15.0f, text, true };
@@ -626,7 +446,6 @@ struct RhythmPage : Page
     Grid grid;
     GridNames names { grid };
     juce::Viewport gridView;
-    std::vector<double> taps;
 };
 
 struct TrackRow : juce::Component
@@ -689,10 +508,11 @@ struct BackingPage : Page
     explicit BackingPage (PracticeHost& h) : Page (h), player (h.practice.player), wave (player)
     {
         open.setButtonText (tr (u8"파일 열기…", u8"Open files…"));
-        open.onClick = [this] { choose(); };
+        open.onClick = [this] { host.openSongs(); };
         unload.setButtonText (tr (u8"비우기", u8"Unload"));
-        unload.onClick = [this] { player.unload(); };
-        play.onClick = [this] { player.isPlaying() ? player.pause() : player.play(); };
+        unload.onClick = [this] { host.unload(); };
+        play.onClick = [this] { host.togglePlay(); };
+        wave.onEmptyClick = [this] { host.openSongs(); };
         setA.setButtonText (tr (u8"A 지점", u8"Set A"));
         setB.setButtonText (tr (u8"B 지점", u8"Set B"));
         clearLoop.setButtonText (tr (u8"반복 해제", u8"Clear loop"));
@@ -735,7 +555,10 @@ struct BackingPage : Page
 
         exportMix.setButtonText (tr (u8"믹스 내보내기…", u8"Export mix…"));
         exportMix.setTooltip (tr (u8"지금의 볼륨과 음소거로, 원래 빠르기와 키로 WAV 한 파일", u8"One WAV at the original speed and key, with the levels and mutes as they are now"));
-        exportMix.onClick = [this] { exportTo(); };
+        exportMix.onClick = [this]
+        {
+            host.exportTo (player.files()[0].getFileNameWithoutExtension() + " mix.wav", [&p = player] (const juce::File& f, std::function<void (juce::String)> done) { p.exportMix (f, std::move (done)); });
+        };
         show (open, unload, info, play, time, wave, setA, setB, clearLoop, speed, key, level, exportMix);
 
        #if PEDALO_SEPARATION
@@ -782,51 +605,15 @@ struct BackingPage : Page
        #endif
     }
 
-    void choose()
-    {
-        chooser = std::make_unique<juce::FileChooser> (tr (u8"백킹트랙 열기 (트랙 1~6개)", u8"Open a backing track (one to six tracks)"),
-                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a;*.caf");
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
-                              [&h = host] (const juce::FileChooser& fc)
-                              {
-                                  juce::Array<juce::File> files;
-                                 #if JUCE_ANDROID
-                                  for (auto& url : fc.getURLResults())
-                                      if (const auto f = importCopy (url); f != juce::File())
-                                          files.add (f);
-                                 #else
-                                  files = fc.getResults();
-                                 #endif
-                                  if (! files.isEmpty())
-                                      h.load (files);
-                              });
-    }
-
-    void exportTo()
-    {
-        const auto name = player.files()[0].getFileNameWithoutExtension() + " mix.wav";
-        const auto write = [&h = host] (const juce::File& f)
-        {
-            h.practice.player.exportMix (f, [&h, f] (juce::String error)
-            {
-                h.say (error.isNotEmpty() ? error : tr (u8"내보냈습니다: ", u8"Exported: ") + f.getFullPathName(), error.isNotEmpty());
-            });
-        };
-       #if JUCE_IOS || JUCE_ANDROID
-        // Next to the recordings, where the Files app finds it
-        const auto f = Recorder::newTakeFolder().getParentDirectory().getChildFile (name);
-        f.getParentDirectory().createDirectory();
-        write (f);
-       #else
-        chooser = std::make_unique<juce::FileChooser> (tr (u8"믹스 내보내기", u8"Export mix"), juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (name), "*.wav");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [write] (const juce::FileChooser& fc) { if (fc.getResult() != juce::File()) write (fc.getResult().withFileExtension ("wav")); });
-       #endif
-    }
-
     int layout (int width) override
     {
-        Cursor c { 14, 14, width - 28 };
+        // In the main window there is more width than height: the levels go beside the song
+        const auto wide = width >= 860;
+        Cursor c (width, wide ? 1160 : 620);
+        Cursor right (c.x + c.w / 2 + 14, c.y, c.w / 2 - 14);
+        if (wide)
+            c.w = right.w;
+        auto& levels = wide ? right : c;
         auto row = c.take (40);
         open.setBounds (row.removeFromLeft (row.getWidth() / 2 - 4));
         row.removeFromLeft (8);
@@ -845,11 +632,11 @@ struct BackingPage : Page
         row.removeFromLeft (8);
         clearLoop.setBounds (row);
         for (auto* r : { &speed, &key, &level })
-            r->setBounds (c.take (40));
-        c.y += 6;
+            r->setBounds (levels.take (40));
+        levels.y += 6;
         for (auto* t : rows)
-            t->setBounds (c.take (40, 4));
-        c.y += 10;
+            t->setBounds (levels.take (40, 4));
+        levels.y += wide ? 0 : 10;
         exportMix.setBounds (c.take (40, 14).withWidth (juce::jmin (c.w, 220)));
        #if PEDALO_SEPARATION
         split.setBounds (c.take (40, 6).withWidth (juce::jmin (c.w, 220)));
@@ -877,17 +664,22 @@ struct BackingPage : Page
             progress.setBounds (row);
         }
        #endif
-        return c.y + 6;
+        return juce::jmax (c.y, levels.y) + 6;
     }
 
     void refresh() override
     {
         wave.refresh();
-        const auto loaded = player.isLoaded();
+        const auto loaded = player.isLoaded(), recording = host.practice.recorder.isRecording();
+        follow (speed.slider, player.speed.load() * 100);
+        follow (key.slider, player.semitones.load());
+        follow (level.slider, player.gainDb.load());
+        speed.slider.setEnabled (! recording); // a take keeps the speed it began with
+        open.setEnabled (! recording);
         play.setEnabled (loaded);
         play.setButtonText (player.isPlaying() ? tr (u8"일시정지", u8"Pause") : tr (u8"재생", u8"Play"));
         play.setToggleState (player.isPlaying(), juce::dontSendNotification);
-        unload.setEnabled (loaded);
+        unload.setEnabled (loaded && ! recording);
         exportMix.setEnabled (loaded);
         for (auto* b : { &setA, &setB })
             b->setEnabled (loaded);
@@ -907,8 +699,8 @@ struct BackingPage : Page
            #if JUCE_IOS || JUCE_ANDROID
             info.setText (tr (u8"wav, aiff, flac, ogg, mp3 파일을 1~6개 여세요. 여러 개면 한 곡의 트랙으로 함께 재생합니다.", u8"Open one to six files (wav, aiff, flac, ogg, mp3). Several play together as the tracks of one song."));
            #else
-            info.setText (tr (u8"wav, aiff, flac, ogg, mp3 파일을 1~6개 여세요. 여러 개면 한 곡의 트랙으로 함께 재생합니다. 이 창으로 끌어 놓아도 됩니다.",
-                              u8"Open one to six files (wav, aiff, flac, ogg, mp3), or drop them on this window. Several play together as the tracks of one song."));
+            info.setText (tr (u8"wav, aiff, flac, ogg, mp3 파일을 1~6개 여세요. 여러 개면 한 곡의 트랙으로 함께 재생합니다. 여기로 끌어 놓아도 됩니다.",
+                              u8"Open one to six files (wav, aiff, flac, ogg, mp3), or drop them here. Several play together as the tracks of one song."));
            #endif
         else
             info.setText (names.size() == 1 ? names[0] : tr (u8"트랙 %1개", u8"%1 tracks").replace ("%1", juce::String (names.size())));
@@ -928,7 +720,7 @@ struct BackingPage : Page
         const auto state = host.separator.state();
         split.setEnabled (player.numTracks() == 1 && ! player.isLoading() && state == Separator::State::idle);
         jobNote.setText (state == Separator::State::downloading ? tr (u8"모델을 내려받는 중…", u8"Downloading the model…")
-                                                                : tr (u8"트랙을 나누는 중… 몇 분 걸립니다. 창을 닫아도 계속됩니다.", u8"Splitting into tracks… This takes a few minutes, and goes on if you close the window."));
+                                                                : tr (u8"트랙을 나누는 중… 몇 분 걸립니다. 이 화면을 닫아도 계속됩니다.", u8"Splitting into tracks… This takes a few minutes, and goes on if you close this view."));
         jobProgress = host.separator.progress();
         shape << (int) state << (int) asking;
        #endif
@@ -948,7 +740,6 @@ struct BackingPage : Page
     juce::OwnedArray<TrackRow> rows;
     juce::StringArray shownNames;
     juce::String shownShape;
-    std::unique_ptr<juce::FileChooser> chooser;
    #if PEDALO_SEPARATION
     juce::TextButton split, download, dontDownload, cancelJob;
     Note splitNote, modelNote { 14.0f, text }, jobNote;
@@ -980,7 +771,7 @@ struct LooperPage : Page
 
     int layout (int width) override
     {
-        Cursor c { 14, 14, width - 28 };
+        Cursor c (width, 620);
         press.setBounds (c.take (96, 10));
         bar.setBounds (c.take (10, 8));
         info.setBounds (c.take (22, 10));
@@ -1024,108 +815,27 @@ struct LooperPage : Page
     SliderRow level { -60, 12, 0.1, " dB", -12 };
 };
 
-struct RecordingPage : Page
-{
-    explicit RecordingPage (PracticeHost& h) : Page (h), recorder (h.practice.recorder)
-    {
-        record.onClick = [this] { recorder.isRecording() ? host.stopRecording() : (void) host.startRecording(); };
-       #if JUCE_IOS
-        const auto where = tr (u8"파일 앱의 Pedalo › Recordings", u8"Pedalo › Recordings in the Files app");
-       #else
-        const auto where = host.newTake().getParentDirectory().getFullPathName();
-       #endif
-        info.setText (tr (u8"녹음 한 번마다 폴더 하나에 저장합니다: Guitar.wav(이펙트를 거친 소리), DI.wav(이펙트 전 입력), 반주가 들렸다면 Backing.wav, 멈춘 뒤 Mix.wav(기타와 반주를 합친 것). 모두 24비트 WAV이며 이 기기에만 저장합니다.\n\n저장 위치: ",
-                          u8"Each take goes into a folder of its own: Guitar.wav (with the effects), DI.wav (the input before them), Backing.wav if anything played along, and Mix.wav (guitar and backing together) once you stop. All 24-bit WAV, kept on this device only.\n\nSaved in: ")
-                      + where);
-        reveal.setButtonText (tr (u8"폴더 열기", u8"Show folder"));
-        reveal.onClick = [this] { host.lastTake.revealToUser(); };
-        loadMix.setButtonText (tr (u8"백킹트랙으로 열기", u8"Open as backing track"));
-        loadMix.setTooltip (tr (u8"마지막 녹음의 Mix.wav를 백킹트랙 탭에서 재생", u8"Plays the last take's Mix.wav in the Backing track tab"));
-        loadMix.onClick = [this] { host.load ({ host.lastTake.getChildFile ("Mix.wav") }); };
-        show (record, info, last, loadMix);
-       #if ! (JUCE_IOS || JUCE_ANDROID) // revealToUser() does nothing there
-        addAndMakeVisible (reveal);
-       #endif
-    }
-
-    int layout (int width) override
-    {
-        Cursor c { 14, 14, width - 28 };
-        record.setBounds (c.take (96, 14));
-        info.setBounds (c.take (info.heightFor (c.w), 16));
-        last.setBounds (c.take (last.heightFor (c.w), 8));
-        auto row = c.take (40);
-       #if ! (JUCE_IOS || JUCE_ANDROID)
-        reveal.setBounds (row.removeFromLeft (juce::jmin (140, row.getWidth() / 3)));
-        row.removeFromLeft (8);
-       #endif
-        loadMix.setBounds (row.removeFromLeft (juce::jmin (220, row.getWidth())));
-        return c.y + 6;
-    }
-
-    void refresh() override
-    {
-        if (host.isStopping())
-            record.set (tr (u8"저장 중…", u8"Saving…"), {}, raised);
-        else if (recorder.isRecording())
-            record.set (tr (u8"녹음 정지", u8"Stop recording"), clock (recorder.seconds()), danger);
-        else
-            record.set (tr (u8"녹음 시작", u8"Start recording"), {}, raised);
-        record.setEnabled (! host.isStopping());
-        const auto text = host.lastTake == juce::File() ? juce::String() : tr (u8"마지막 녹음: ", u8"Last take: ") + host.lastTake.getFileName();
-        if (text != last.text)
-        {
-            last.setText (text);
-            if (relayout)
-                relayout();
-        }
-        reveal.setEnabled (host.lastTake.isDirectory());
-        loadMix.setEnabled (host.mixReady && ! recorder.isRecording());
-    }
-
-    Recorder& recorder;
-    BigButton record;
-    Note info, last { 14.0f, text };
-    juce::TextButton reveal, loadMix;
-};
 }
 
 //==============================================================================
-PracticePanel::PracticePanel (PracticeHost& h) : host (h)
+PracticePanel::PracticePanel (PracticeHost& h, Kind k) : kind (k), host (h)
 {
-    pages = { std::make_unique<RhythmPage> (h), std::make_unique<BackingPage> (h), std::make_unique<LooperPage> (h), std::make_unique<RecordingPage> (h) };
-    const juce::String names[] { tr (u8"리듬", u8"Rhythm"), tr (u8"백킹트랙", u8"Backing"), tr (u8"루퍼", u8"Looper"), tr (u8"녹음", u8"Recording") };
-    for (int i = 0; i < numTabs; ++i)
-    {
-        auto& b = tabs[(size_t) i];
-        b.setButtonText (names[i]);
-        b.getProperties().set ("bar", true);
-        b.setColour (juce::TextButton::textColourOnId, text); // the bar marks the chosen one with a line, not a fill
-        b.setRadioGroupId (1);
-        b.onClick = [this, i] { showTab ((Tab) i); };
-        addAndMakeVisible (b);
-        pages[(size_t) i]->relayout = [this] { resized(); };
-    }
+    page = kind == rhythm ? std::unique_ptr<Page> (std::make_unique<RhythmPage> (h))
+         : kind == backing ? std::unique_ptr<Page> (std::make_unique<BackingPage> (h))
+         : kind == looper ? std::unique_ptr<Page> (std::make_unique<LooperPage> (h))
+         : makeRecordingPage (h);
+    page->relayout = [this] { resized(); };
     viewport.setScrollBarsShown (true, false);
     addAndMakeVisible (viewport);
     footer = std::make_unique<Note> (13.5f, dim);
     addAndMakeVisible (*footer);
+    page->refresh();
+    viewport.setViewedComponent (page.get(), false);
     setSize (620, 700);
-    showTab (rhythm);
     startTimerHz (30);
 }
 
 PracticePanel::~PracticePanel() { viewport.setViewedComponent (nullptr, false); }
-
-void PracticePanel::showTab (Tab t)
-{
-    shown = t;
-    for (int i = 0; i < numTabs; ++i)
-        tabs[(size_t) i].setToggleState (i == t, juce::dontSendNotification);
-    pages[(size_t) t]->refresh();
-    viewport.setViewedComponent (pages[(size_t) t].get(), false);
-    resized();
-}
 
 void PracticePanel::paint (juce::Graphics& g)
 {
@@ -1140,24 +850,16 @@ void PracticePanel::paint (juce::Graphics& g)
 void PracticePanel::resized()
 {
     auto r = getLocalBounds();
-    auto row = r.removeFromTop (54).reduced (12, 7);
-    const auto each = (row.getWidth() - 6 * (numTabs - 1)) / numTabs;
-    for (auto& b : tabs)
-    {
-        b.setBounds (row.removeFromLeft (each));
-        row.removeFromLeft (6);
-    }
     auto* note = static_cast<Note*> (footer.get());
-    const auto footerHeight = note->heightFor (r.getWidth() - 36);
+    const auto footerHeight = kind != rhythm ? note->heightFor (r.getWidth() - 36) : 0; // it is never about the rhythm
     note->setVisible (footerHeight > 0);
     if (footerHeight > 0)
         note->setBounds (r.removeFromBottom (footerHeight + 16).reduced (18, 8));
     viewport.setBounds (r);
-    auto& page = *pages[(size_t) shown];
     auto width = viewport.getWidth();
-    if (page.layout (width) > viewport.getHeight())
+    if (page->layout (width) > viewport.getHeight())
         width -= viewport.getScrollBarThickness();
-    page.setSize (width, page.layout (width));
+    page->setSize (width, page->layout (width));
     repaint();
 }
 
@@ -1165,7 +867,7 @@ bool PracticePanel::isSong (const juce::File& f) { return f.hasFileExtension ("w
 
 bool PracticePanel::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return std::any_of (files.begin(), files.end(), [] (auto& f) { return isSong (juce::File (f)); });
+    return (kind == backing || kind == recording) && std::any_of (files.begin(), files.end(), [] (auto& f) { return isSong (juce::File (f)); });
 }
 
 void PracticePanel::filesDropped (const juce::StringArray& paths, int, int)
@@ -1175,12 +877,11 @@ void PracticePanel::filesDropped (const juce::StringArray& paths, int, int)
         if (isSong (juce::File (p)))
             songs.add (juce::File (p));
     host.load (songs);
-    showTab (backing);
 }
 
 void PracticePanel::timerCallback()
 {
-    pages[(size_t) shown]->refresh();
+    page->refresh();
     auto* note = static_cast<Note*> (footer.get());
     note->setInk (host.messageIsError ? danger : dim);
     if (host.message != note->text)

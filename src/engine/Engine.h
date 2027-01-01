@@ -28,7 +28,8 @@ public:
 
     std::atomic<float> inputGainDb { 0 }, outputGainDb { 0 }, bpm { 120 };
     std::atomic<int> inputChannel { 0 };
-    std::atomic<bool> muted { false }, tunerActive { false };
+    std::atomic<bool> muted { false }, tunerActive { false }; // tunerActive: with the output off
+    std::atomic<bool> tunerListening { false };               // for the small tuner, which leaves it on
 
     // Peaks since the last read
     std::atomic<float> inputPeak { 0 }, outputPeak { 0 };

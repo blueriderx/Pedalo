@@ -8,7 +8,7 @@ Pedalo는 개인정보를 수집하지 않으며, 어떤 정보도 개발자나 
 
 ## 오디오와 MIDI
 
-기타나 마이크 입력은 소리를 내기 위해 메모리에서 바로 처리합니다. 파일로 저장하는 것은 연습 창에서 녹음을 시작했을 때뿐이며, 그 파일은 이 기기에만 저장합니다. 루퍼의 소리는 메모리에만 있고 앱을 닫으면 사라집니다. 튜너와 레벨 표시도 같은 방식입니다. MIDI 신호는 프리셋 전환 같은 조작에만 쓰고 저장하지 않습니다.
+기타나 마이크 입력은 소리를 내기 위해 메모리에서 바로 처리합니다. 파일로 저장하는 것은 녹음을 시작했을 때뿐이며, 그 파일은 이 기기에만 저장합니다. 루퍼의 소리는 메모리에만 있고 앱을 닫으면 사라집니다. 튜너와 레벨 표시도 같은 방식입니다. MIDI 신호는 프리셋 전환 같은 조작에만 쓰고 저장하지 않습니다.
 
 ## 백킹트랙과 트랙 분리
 
@@ -21,7 +21,7 @@ Pedalo는 개인정보를 수집하지 않으며, 어떤 정보도 개발자나 
 - 프리셋과 마지막 세션: 블록 순서와 설정값, 사용한 NAM·IR 파일의 위치, 플러그인의 이름·위치·상태
 - 오디오와 MIDI 장치의 이름과 설정, 풋스위치 지정, 음소거와 입력 채널, 언어
 - 설치된 플러그인 목록
-- 연습 창의 설정: 드럼 패턴, 볼륨, 빠르기
+- 연습 기능의 설정: 드럼 패턴, 볼륨, 빠르기
 - 나눈 트랙과 트랙 분리 모델
 
 녹음은 음악 폴더의 Pedalo 폴더에 저장합니다. iPhone과 iPad에서는 앱의 문서 폴더에, Android에서는 문서 폴더의 Pedalo 폴더에 저장합니다(Android 10 이하는 앱 안). Android에서 연 백킹트랙은 앱 안에 복사해 둡니다.
@@ -58,7 +58,7 @@ Pedalo collects no personal information and sends nothing to the developer or an
 
 ## Audio and MIDI
 
-Guitar or microphone input is processed live in memory to produce sound. It is saved to files only when you start a recording in the Practice window, and those files stay on this device. What you play into the looper is kept in memory only and is gone when the app closes. The tuner and the level meters work the same way. MIDI messages are used only for control, such as changing presets, and are not saved.
+Guitar or microphone input is processed live in memory to produce sound. It is saved to files only when you start a recording, and those files stay on this device. What you play into the looper is kept in memory only and is gone when the app closes. The tuner and the level meters work the same way. MIDI messages are used only for control, such as changing presets, and are not saved.
 
 ## Backing tracks and track separation
 
@@ -71,7 +71,7 @@ To let you continue where you left off, the following is stored on this computer
 - Presets and the last session: the order and settings of the blocks, the locations of the NAM and IR files used, and the names, locations and states of plug-ins
 - Names and settings of audio and MIDI devices, footswitch assignments, mute, input channel and language
 - The list of installed plug-ins
-- Settings of the Practice window: drum pattern, levels, tempo
+- Settings of the practice tools: drum pattern, levels, tempo
 - Separated tracks and the separation model
 
 Recordings go to the Pedalo folder in your music folder; on iPhone and iPad, to the app's documents folder; on Android, to the Pedalo folder in Documents (on Android 10 and older, inside the app). Backing tracks opened on Android are copied into the app.

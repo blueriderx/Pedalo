@@ -59,7 +59,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound, practice };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -126,13 +126,41 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.startNewSubPath (at (0.98f, 0.35f));
             p.lineTo (at (0.68f, 0.65f));
             break;
-        case Icon::practice: // a metronome, its arm swung out
+        case Icon::rhythm: // a metronome, its arm swung out
             p.startNewSubPath (at (0.36f, 0.06f));
             for (auto [x, y] : { std::pair { 0.64f, 0.06f }, { 0.88f, 0.94f }, { 0.12f, 0.94f } })
                 p.lineTo (at (x, y));
             p.closeSubPath();
             p.startNewSubPath (at (0.50f, 0.74f));
             p.lineTo (at (0.80f, 0.20f));
+            break;
+        case Icon::tools: // a window with its side and foot marked off
+            p.addRoundedRectangle (r.reduced (r.getWidth() * 0.04f, r.getHeight() * 0.10f), 2);
+            p.startNewSubPath (at (0.34f, 0.10f));
+            p.lineTo (at (0.34f, 0.66f));
+            p.startNewSubPath (at (0.04f, 0.66f));
+            p.lineTo (at (0.96f, 0.66f));
+            break;
+        case Icon::looper: // round and round
+            p.addCentredArc (r.getCentreX(), r.getCentreY(), r.getWidth() * 0.42f, r.getHeight() * 0.42f, 0, 0.9f, 6.0f, true);
+            p.startNewSubPath (at (0.84f, 0.02f));
+            p.lineTo (at (0.84f, 0.27f));
+            p.lineTo (at (0.58f, 0.27f));
+            break;
+        case Icon::recording: // a dot in a ring
+            p.addEllipse (r.reduced (r.getWidth() * 0.05f));
+            g.setColour (colour);
+            g.fillEllipse (r.reduced (r.getWidth() * 0.29f));
+            break;
+        case Icon::backing: // two notes under a beam
+            p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.22f).withCentre (at (0.20f, 0.82f)));
+            p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.22f).withCentre (at (0.76f, 0.72f)));
+            p.startNewSubPath (at (0.34f, 0.82f));
+            p.lineTo (at (0.34f, 0.16f));
+            p.lineTo (at (0.90f, 0.06f));
+            p.lineTo (at (0.90f, 0.72f));
+            p.startNewSubPath (at (0.34f, 0.36f));
+            p.lineTo (at (0.90f, 0.26f));
             break;
         case Icon::audio: // three faders
             for (auto [x, y] : { std::pair { 0.16f, 0.66f }, { 0.50f, 0.30f }, { 0.84f, 0.56f } })
@@ -261,6 +289,14 @@ public:
                 icon = Icon::sound; // it has no words, so it shows what is the case
             if (b.getWidth() <= b.getHeight() + 8) // a square: the words are in its tooltip
                 return paintIcon (g, icon, b.getLocalBounds().toFloat().withSizeKeepingCentre (17, 17), colour);
+            if (b.getProperties().contains ("stacked")) // phones: the word goes under the icon
+            {
+                auto r = b.getLocalBounds().reduced (2, 4);
+                g.setColour (colour);
+                g.setFont (font (11.5f));
+                g.drawFittedText (b.getButtonText(), r.removeFromBottom (13), juce::Justification::centred, 1, 0.75f);
+                return paintIcon (g, icon, r.toFloat().withSizeKeepingCentre (15, 15), colour);
+            }
             g.setFont (getTextButtonFont (b, b.getHeight()));
             const auto wanted = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), b.getButtonText());
             auto r = b.getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin ((float) b.getWidth() - 10, wanted + 22), (float) b.getHeight());

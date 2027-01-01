@@ -89,7 +89,14 @@ private:
            #else
             setResizable (true, true);
             setResizeLimits (820, 560, 4000, 2000);
-            centreWithSize (getWidth(), getHeight());
+            // Room for the tools around the chain, if the screen has it
+            auto width = 1320, height = 780;
+            if (const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            {
+                width = juce::jmin (width, d->userArea.getWidth() - 20);
+                height = juce::jmin (height, d->userArea.getHeight() - 50);
+            }
+            centreWithSize (juce::jmax (820, width), juce::jmax (560, height));
            #endif
             setVisible (true);
             content.grabKeyboardFocus();
@@ -174,6 +181,7 @@ private:
             main = std::make_unique<MainComponent> (session, devices, plugins, scanner, midi, folders);
             main->setMuted (engine.muted);
             main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
+            main->setToolsVisible (firstRun || settings->getBoolAttribute ("tools", true));
             main->onLanguageChanged = [this] { saveSettings(); };
             window = std::make_unique<Window> (*main);
 
@@ -236,6 +244,7 @@ private:
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
             settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
+            settings.setAttribute ("tools", main == nullptr || main->areToolsVisible());
             settings.setAttribute ("language", language::toString (language::choice()));
             settings.writeTo (folders.settings());
         }

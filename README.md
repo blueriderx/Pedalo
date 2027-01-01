@@ -17,6 +17,8 @@
 | `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
 | `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
 
+0.3.2는 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1)에서 받으세요.
+
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
 ### 기능
@@ -120,13 +122,13 @@
 
 #### 연습
 
-위쪽 메트로놈 모양 버튼(`연습`)을 누르면 창이 열립니다. 창을 닫아도 소리는 계속되고, 무엇이든 켜져 있는 동안 버튼에 표시가 납니다.
+체인 왼쪽에 작은 튜너와 리듬이, 아래에 곡 재생 띠가 있습니다(위쪽 `도구` 버튼으로 숨기거나 보임, 휴대폰에는 없음). 각각의 화살표 버튼을 누르면 크게 열립니다. 튜너와 백킹트랙은 메인 창의 체인 자리에, 리듬은 따로 띄워 두는 창에 열립니다. 위쪽에는 튜너, 리듬, 백킹트랙, 루퍼, 녹음 버튼이 하나씩 있어 각각 바로 엽니다. 닫아도 소리는 계속되고, 켜져 있는 동안 버튼에 표시가 납니다. 작은 튜너는 소리를 끄지 않습니다.
 
 - **리듬**: 메트로놈 9종과 드럼 패턴 13종. 드럼 소리는 코드로 합성합니다. 칸을 눌러 고칠 수 있고(고친 패턴은 저장됨), 카운트인, 탭 템포, N마디마다 빠르기를 올리는 연습이 있습니다.
 - **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기.
 - **트랙 분리**(Windows, macOS): 곡을 드럼, 베이스, 기타, 보컬, 피아노, 그 밖의 소리로 나누고 기타를 꺼 둡니다. [Demucs](https://github.com/sevagh/demucs.cpp)의 `htdemucs_6s` 모델(약 55MB)을 씁니다. 모델은 앱에 들어 있지 않으며, 처음 쓸 때 안내를 보고 `내려받기`를 누르면 Hugging Face에서 한 번 받습니다. 모델 제작자는 학습 자료 일부가 연구용이어서 가중치의 라이선스가 불분명하다고 밝혔습니다. 몇 분 걸리고, 느린 컴퓨터에서는 곡 길이보다 오래 걸립니다.
 - **루퍼**: 최대 2분. 누를 때마다 녹음, 재생, 겹쳐 녹음. 마지막 겹쳐 녹음 되돌리기. 리듬이 켜져 있으면 첫 녹음을 마디에 맞춥니다.
-- **녹음**: 폴더 하나에 `Guitar.wav`(이펙트를 거친 소리), `DI.wav`(이펙트 전 입력), 반주가 있으면 `Backing.wav`, 멈춘 뒤 `Mix.wav`를 24비트로 저장합니다. 위치는 음악 폴더의 `Pedalo`, iPhone·iPad는 파일 앱의 `Pedalo › Recordings`, Android는 문서 폴더의 `Pedalo`. 기타는 왕복 지연만큼 당겨 반주와 맞춥니다.
+- **녹음**: 폴더 하나에 `Guitar.wav`(이펙트를 거친 소리), `DI.wav`(이펙트 전 입력), 반주가 있으면 `Backing.wav`, 멈춘 뒤 `Mix.wav`를 24비트로 저장합니다. 위치는 음악 폴더의 `Pedalo`, iPhone·iPad는 파일 앱의 `Pedalo › Recordings`, Android는 문서 폴더의 `Pedalo`. 기타는 왕복 지연만큼 당겨 반주와 맞춥니다. 타임라인에는 기타 레인 두 개와 백킹트랙이 있습니다. 기타 1이나 2를 고르고 녹음을 누르면 곡이 그 위치부터 함께 나오고, 멈추면 테이크가 레인에 놓입니다. 레인마다 볼륨과 음소거가 있고, 전체나 끌어서 고른 구간을 WAV로 내보냅니다. 레인에 다시 녹음하면 화면의 테이크만 바뀌고 이전 파일은 폴더에 남습니다. 느리게 녹음한 테이크는 그 빠르기에서만 들립니다. 앱을 닫으면 타임라인은 비워집니다(파일은 남음).
 
 #### MIDI 풋스위치
 
@@ -265,6 +267,8 @@ Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/la
 | `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
 | `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
 
+0.3.2 is for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1).
+
 The previews have only been checked in the simulator and the emulator, not on real devices yet. They can't use plug-ins (VST3, Audio Unit).
 
 ### Features
@@ -368,13 +372,13 @@ Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by t
 
 #### Practice
 
-The metronome button at the top (`Practice`) opens the window. The sound goes on when you close it, and the button is marked while anything is on.
+A small tuner and the rhythm sit to the left of the chain, and the song below it (the `Tools` button at the top hides or shows them; phones don't have them). The arrow button on each opens it large: the tuner and the backing track take the place of the chain in the main window, and the rhythm gets a window of its own to keep open. Tuner, rhythm, backing track, looper and recording each have a button at the top as well. The sound goes on when you close them, and the buttons are marked while anything is on. The small tuner leaves the output on.
 
 - **Rhythm**: nine metronomes and thirteen drum patterns, with drums synthesised in code. Press the cells to change a pattern (your changes are saved); count-in, tap tempo, and a trainer that speeds up every few bars.
 - **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export.
 - **Track separation** (Windows, macOS): splits a song into drums, bass, guitar, vocals, piano and the rest, and mutes the guitar. It uses the `htdemucs_6s` model of [Demucs](https://github.com/sevagh/demucs.cpp) (about 55 MB). The model isn't part of the app: the first time, the app explains it and fetches it once from Hugging Face when you press `Download`. Its authors say the licence of the weights is unclear, because part of the training data was for research use. It takes a few minutes, and longer than the song itself on slower computers.
 - **Looper**: up to two minutes. Each press records, plays or overdubs; the last overdub can be undone. With the rhythm running, the first take is fitted to whole bars.
-- **Recording**: each take goes into a folder with `Guitar.wav` (with the effects), `DI.wav` (the input before them), `Backing.wav` if anything played along, and `Mix.wav` once you stop, all 24 bit. They go to `Pedalo` in your music folder; on iPhone and iPad to `Pedalo › Recordings` in the Files app, on Android to `Pedalo` in Documents. The guitar is moved earlier by the round-trip latency, so that it lines up with the backing.
+- **Recording**: each take goes into a folder with `Guitar.wav` (with the effects), `DI.wav` (the input before them), `Backing.wav` if anything played along, and `Mix.wav` once you stop, all 24 bit. They go to `Pedalo` in your music folder; on iPhone and iPad to `Pedalo › Recordings` in the Files app, on Android to `Pedalo` in Documents. The guitar is moved earlier by the round-trip latency, so that it lines up with the backing. The time line has two guitar lanes and the backing track. Choose guitar 1 or 2 and press record: the song plays along from where it is, and the take is put on the lane when you stop. Each lane has a level and a mute, and everything, or a part marked by dragging, can be exported as WAV. Recording to a lane again replaces the take on screen; the files of the old one stay in their folder. A take recorded at another speed is heard only at that speed. The time line is empty again after the app closes (the files stay).
 
 #### MIDI footswitches
 

@@ -127,7 +127,7 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
         if (peak > inputPeak.load (std::memory_order_relaxed))
             inputPeak.store (peak, std::memory_order_relaxed);
 
-        if (tunerActive.load (std::memory_order_relaxed))
+        if (tunerActive.load (std::memory_order_relaxed) || tunerListening.load (std::memory_order_relaxed))
         {
             const auto scope = tunerFifo.write (n);
             std::copy_n (l, scope.blockSize1, tunerData.data() + scope.startIndex1);

@@ -5,6 +5,7 @@
 #include "BlockCard.h"
 #include "MidiPanel.h"
 #include "PracticePanel.h"
+#include "ToolsPanel.h"
 #include "session/PluginScanner.h"
 
 /** Everything that lives in the app's data folder. */
@@ -34,19 +35,6 @@ private:
     bool clipped = false;
 };
 
-class TunerPanel : public juce::Component
-{
-public:
-    void update (std::optional<float> hz);
-    void paint (juce::Graphics&) override;
-
-private:
-    PitchDetector::Note note;
-    float shownCents = 0;
-    bool active = false;
-    int missed = 0;
-};
-
 class MainComponent : public juce::Component,
                       public juce::FileDragAndDropTarget,
                       private juce::ChangeListener,
@@ -60,11 +48,16 @@ public:
     void showAudioSettings();
     void showMidiSettings();
     void showAbout();
-    void showPractice();
+    void showPractice (std::optional<PracticePanel::Kind>); // backing track, looper or recording in place of the chain; nothing brings that back
+    void showRhythm(); // in a window of its own
+    /** The small tuner, rhythm and song around the chain (not on phones). */
+    void setToolsVisible (bool);
+    bool areToolsVisible() const { return toolsWanted; }
     PracticeHost& practice() { return practiceHost; }
-    PracticePanel* practicePanel() const; // in the practice window, if it is open
+    PracticePanel* practicePanel() const { return practiceView.get(); } // null while closed
+    PracticePanel* rhythmPanel() const;
     void finishRecording (std::function<void()> then) { practiceHost.stopRecording (std::move (then)); }
-    bool closeSheet(); // the one in front, if any (phones)
+    bool closeSheet(); // the one in front, or else the practice view, if any (phones)
     void retranslate();
     std::function<void()> onLanguageChanged; // after everything has been translated
     void stepPreset (int direction);
@@ -107,6 +100,7 @@ private:
     };
     struct Spot { int index; Lane lane; };
     struct EditorWindow;
+    struct RhythmWindow;
     struct Sheet;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -136,13 +130,21 @@ private:
     PluginScanner& scanner;
     MidiController& midi;
     const AppFolders folders;
-    PracticeHost practiceHost; // lives on when the window closes
+    PracticeHost practiceHost; // lives on when the view and the window close
 
-    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, practiceButton; // texts: retranslate()
+    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, looperButton, recordingButton, toolsButton; // texts: retranslate()
     juce::ComboBox presetBox, inputBox;
     style::Knob inputKnob, outputKnob, bpmKnob;
     LevelMeter inputMeter, outputMeter;
-    TunerPanel tuner;
+    TunerPanel tuner; // covers the practice view while it is on
+    std::unique_ptr<PracticePanel> practiceView;
+    bool isShowing (PracticePanel::Kind k) const { return practiceView != nullptr && practiceView->isVisible() && practiceView->kind == k; }
+    std::array<std::pair<juce::TextButton*, PracticePanel::Kind>, 3> practiceButtons() { return { { { &backingButton, PracticePanel::backing }, { &looperButton, PracticePanel::looper }, { &recordingButton, PracticePanel::recording } } }; }
+    std::unique_ptr<SideTools> sideTools;
+    std::unique_ptr<SongStrip> songStrip;
+    bool toolsWanted = false;
+    void makeTools();
+    void showWhatFits(); // either the chain and its tools, or what covers them
     juce::Viewport viewport;
     juce::Component canvas; // what the viewport scrolls: as large as the strip looks at the present zoom
     ChainStrip strip;
@@ -157,7 +159,8 @@ private:
     juce::Array<juce::File> presetFiles; // those that come with the app, then the player's
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
-    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, practiceWindow; // windows, or Sheets on phones
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow; // windows, or Sheets on phones
+    juce::Rectangle<int> rhythmBounds; // where its window was last
     juce::Image stage; // the backdrop
     juce::Rectangle<int> dock; // the plate behind the controls of the whole rig
     juce::BorderSize<int> insets; // what the notch and the home indicator cover
