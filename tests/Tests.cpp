@@ -4,6 +4,7 @@
 #include "engine/PluginReaper.h"
 #include "session/FactoryPresets.h"
 #include "ui/MainComponent.h"
+#include <juce_cryptography/juce_cryptography.h>
 
 #include "Harness.h"
 #include "Platform.h"
@@ -1486,6 +1487,99 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     m.retranslate();
 }
 
+static void testUpdateUi (Engine& e, MainComponent& m, const juce::File& folder, const juce::File& snapshots)
+{
+    std::function<juce::Button* (juce::Component&, const juce::String&)> find = [&] (juce::Component& c, const juce::String& name) -> juce::Button*
+    {
+        if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getButtonText().startsWith (name))
+            return b;
+        for (auto* child : c.getChildren())
+            if (child->isVisible())
+                if (auto* b = find (*child, name))
+                    return b;
+        return nullptr;
+    };
+    const auto save = [&] (juce::Component& c, const juce::String& name)
+    {
+        if (snapshots == juce::File())
+            return;
+        const auto f = snapshots.getChildFile (name + ".png");
+        f.deleteFile();
+        juce::FileOutputStream stream (f);
+        juce::PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), stream);
+    };
+    const juce::String file ("an installer"), name ("Pedalo-9.8.7-Setup.exe");
+    const auto json = "{\"tag_name\":\"v9.8.7\",\"assets\":[{\"name\":\"" + name + "\",\"size\":" + juce::String (file.length()) + ",\"digest\":\"sha256:" + juce::SHA256 (file.toUTF8()).toHexString()
+                      + "\",\"browser_download_url\":\"https://github.com/blueriderx/Pedalo/releases/download/v9.8.7/" + name + "\"}]}";
+    std::atomic<int> checks2 { 0 };
+    int launches = 0, quits = 0;
+    Updater u (folder.getChildFile ("Updates"), "0.3.2");
+    u.open = [&] (const juce::String& url, int& status) -> std::unique_ptr<juce::InputStream>
+    {
+        status = 200;
+        const auto isCheck = url == Updater::latestUrl;
+        checks2 += isCheck ? 1 : 0;
+        return std::make_unique<juce::MemoryInputStream> ((isCheck ? json : file).toRawUTF8(), (size_t) (isCheck ? json : file).length(), true);
+    };
+    u.launch = [&] (const juce::File&, const juce::String&) { ++launches; return true; };
+    m.onUpdateStarted = [&] { ++quits; };
+    language::choose (language::Choice::english);
+    m.retranslate();
+    m.setSize (820, 560);
+    m.setUpdater (&u, false);
+    pump (100);
+    check (checks2 == 0 && ! m.checksForUpdates() && find (m, "Update to") == nullptr, "Update: with the check turned off, nothing goes out");
+    {
+        AboutPanel about;
+        about.showUpdates (u, false, {}, {});
+        find (about, "Check now")->onClick();
+        check (pumpUntil ([&] { return find (about, "Update to 9.8.7") != nullptr; }, 3000) && checks2 == 1, "Update: the About window checks when asked");
+        save (about, "update-about");
+    }
+    check (pumpUntil ([&] { return find (m, "Update to 9.8.7") != nullptr; }, 3000), "Update: a button in the bottom bar tells of it");
+    auto* b = find (m, "Update to 9.8.7");
+    for (auto lang : { language::Choice::korean, language::Choice::english })
+    {
+        language::choose (lang);
+        m.retranslate();
+        pump (80);
+        save (m, lang == language::Choice::korean ? "update-ko" : "update-en");
+        check (juce::GlyphArrangement::getStringWidth (style::font (15), b->getButtonText()) < (float) b->getWidth() && m.getLocalBounds().contains (b->getBounds()), "Update: the button fits " + b->getButtonText());
+    }
+    m.setSize (360, 740);
+    pump (80);
+    check (! b->isVisible(), "Update: no button on a narrow window, which has no room");
+    m.setSize (820, 560);
+    pump (80);
+
+    m.askToUpdate();
+    pump (80);
+    auto* ask = juce::Component::getCurrentlyModalComponent();
+    check (ask != nullptr && find (*ask, "What's new") != nullptr && launches == 0 && u.state() == Updater::State::idle, "Update: asks before anything is downloaded");
+    if (ask == nullptr)
+        return;
+    save (*ask, "update-dialog");
+    ask->exitModalState (0);
+    pump (80);
+    check (launches == 0 && u.state() == Updater::State::idle && b->isVisible(), "... and Later leaves the button there");
+
+    m.practice().toggleRecording();
+    m.askToUpdate();
+    pump (80);
+    juce::Component::getCurrentlyModalComponent()->exitModalState (1);
+    pumpUntil ([&] { return u.state() == Updater::State::ready; }, 3000);
+    pump (150);
+    check (e.practice.recorder.isRecording() && u.state() == Updater::State::ready && launches == 0 && b->getButtonText() == "Waiting to install", "Update: waits for the take being recorded");
+    save (m, "update-waiting");
+    bool stopped = false;
+    m.finishRecording ([&] { stopped = true; });
+    pumpUntil ([&] { return stopped && quits > 0; }, 5000);
+    pump (150);
+    check (launches == 1 && quits == 1, "... then starts the installer once and closes the app");
+    m.setUpdater (nullptr, true);
+    m.onUpdateStarted = {};
+}
+
 static void testUi (const juce::File& snapshots)
 {
     TempFolder t;
@@ -2225,6 +2319,7 @@ static void testUi (const juce::File& snapshots)
             m.showAbout();
         }
         testPracticeUi (e, m, t.folder, snapshots);
+        testUpdateUi (e, m, t.folder, snapshots);
         e.stop();
     }
     language::choose (language::Choice::automatic);
@@ -2854,6 +2949,11 @@ int main (int argc, char* argv[])
         return hostInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), args[3].getIntValue(),
                               args.size() > 4 ? juce::File::getCurrentWorkingDirectory().getChildFile (args[4].unquoted()) : juce::File());
 
+    if (args.size() >= 3 && args[1] == "update") // the real GitHub, as if this were an older version
+        return updateCommand (args[2].unquoted());
+    if (args.size() >= 3 && args[1] == "screenshots") // the README's pictures
+        return screenshotsCommand (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()));
+
     const juce::String only = argc > 1 ? argv[1] : "";
     const auto snapshots = argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File();
     const auto group = [&] (const char* name, auto test)
@@ -2877,6 +2977,7 @@ int main (int argc, char* argv[])
     group ("tuner", testTuner);
     group ("ui", [&] { testUi (snapshots); });
     group ("practice", testPractice);
+    group ("updater", testUpdater);
    #if PEDALO_SEPARATION
     group ("separator", testSeparator);
    #endif

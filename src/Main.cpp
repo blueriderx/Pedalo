@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "engine/PluginReaper.h"
 #include "session/FactoryPresets.h"
+#include "session/Updater.h"
 #include "ui/MainComponent.h"
 
 class PedaloApplication : public juce::JUCEApplication
@@ -183,6 +184,13 @@ private:
             main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
             main->setToolsVisible (firstRun || settings->getBoolAttribute ("tools", true));
             main->onLanguageChanged = [this] { saveSettings(); };
+            if (Updater::isInstalledCopy())
+            {
+                updater = std::make_unique<Updater> (folders.root.getChildFile ("Updates"), PEDALO_VERSION);
+                main->setUpdater (updater.get(), firstRun || settings->getBoolAttribute ("checkForUpdates", true));
+                main->onUpdateSettingChanged = [this] { saveSettings(); };
+                main->onUpdateStarted = [] { JUCEApplication::getInstance()->systemRequestedQuit(); };
+            }
             window = std::make_unique<Window> (*main);
 
             if (crashed)
@@ -245,6 +253,7 @@ private:
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
             settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
             settings.setAttribute ("tools", main == nullptr || main->areToolsVisible());
+            settings.setAttribute ("checkForUpdates", main == nullptr || main->checksForUpdates());
             settings.setAttribute ("language", language::toString (language::choice()));
             settings.writeTo (folders.settings());
         }
@@ -266,6 +275,7 @@ private:
         PluginScanner scanner { plugins, juce::File::getSpecialLocation (juce::File::currentExecutableFile) };
         Session session { engine };
         MidiController midi { session };
+        std::unique_ptr<Updater> updater; // none in copies that weren't installed
         std::unique_ptr<MainComponent> main;
         std::unique_ptr<Window> window;
         bool restoring = false, saved = false;

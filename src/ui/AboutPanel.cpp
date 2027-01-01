@@ -94,8 +94,47 @@ AboutPanel::AboutPanel()
         };
         addChildComponent (languages[i]);
     }
+    automatic.setColour (juce::ToggleButton::tickColourId, accent);
+    updateState.setFont (font (13.5f));
+    updateState.setColour (juce::Label::textColourId, dim);
+    updateState.setMinimumHorizontalScale (0.75f);
+    for (auto* c : std::initializer_list<juce::Component*> { &automatic, &checkNow, &updateState })
+        addChildComponent (c);
     setSize (620, 620);
     retranslate();
+}
+
+void AboutPanel::showUpdates (Updater& u, bool isAutomatic, std::function<void (bool)> onAutomatic, std::function<void()> onUpdate)
+{
+    updater = &u;
+    update = std::move (onUpdate);
+    automatic.setToggleState (isAutomatic, juce::dontSendNotification);
+    automatic.onClick = [this, f = std::move (onAutomatic)] { f (automatic.getToggleState()); };
+    checkNow.onClick = [this]
+    {
+        if (updater->available())
+            update();
+        else
+            updater->check();
+        timerCallback();
+    };
+    startTimerHz (5);
+    retranslate();
+}
+
+void AboutPanel::timerCallback()
+{
+    const auto state = updater->state();
+    const auto& found = updater->available();
+    checkNow.setEnabled (state == Updater::State::idle);
+    checkNow.setButtonText (found ? tr (u8"%1 업데이트", u8"Update to %1").replace ("%1", found->version) : tr (u8"지금 확인", u8"Check now"));
+    updateState.setText (state == Updater::State::checking      ? tr (u8"확인하는 중…", u8"Checking…")
+                         : state == Updater::State::downloading ? tr (u8"내려받는 중 ", u8"Downloading ") + juce::String (juce::roundToInt (100 * updater->progress())) + "%"
+                         : updater->error().isNotEmpty()        ? updater->error()
+                         : found                                ? tr (u8"새 버전이 있습니다.", u8"There is a new version.")
+                         : updater->hasChecked()                ? tr (u8"최신 버전입니다.", u8"This is the latest version.")
+                                                                : juce::String(),
+                         juce::dontSendNotification);
 }
 
 void AboutPanel::retranslate()
@@ -109,6 +148,9 @@ void AboutPanel::retranslate()
         languages[i].setButtonText (choices[i]);
         languages[i].setToggleState (i == (int) language::choice(), juce::dontSendNotification);
     }
+    automatic.setButtonText (tr (u8"시작할 때 새 버전 확인", u8"Look for a new version at start"));
+    if (updater != nullptr)
+        timerCallback();
     source.setButtonText (tr (u8"소스 코드: ", u8"Source code: ") + PEDALO_SOURCE_URL);
     show (page);
 }
@@ -119,6 +161,8 @@ void AboutPanel::show (Page p)
     for (int i = 0; i < tabs.size(); ++i)
         tabs[i]->setToggleState (i == p, juce::dontSendNotification);
     source.setVisible (p == about);
+    for (auto* c : std::initializer_list<juce::Component*> { &automatic, &checkNow, &updateState })
+        c->setVisible (p == about && updater != nullptr);
     for (auto& l : languages)
         l.setVisible (p == about);
    #if ! (JUCE_IOS || JUCE_ANDROID)
@@ -190,6 +234,14 @@ void AboutPanel::resized()
             row.removeFromLeft (6);
         }
         r.removeFromBottom (8);
+        if (updater != nullptr)
+        {
+            updateState.setBounds (r.removeFromBottom (24));
+            row = r.removeFromBottom (32);
+            checkNow.setBounds (row.removeFromRight (150));
+            automatic.setBounds (row);
+            r.removeFromBottom (8);
+        }
     }
    #if ! (JUCE_IOS || JUCE_ANDROID)
     if (page == support)

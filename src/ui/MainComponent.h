@@ -7,6 +7,7 @@
 #include "PracticePanel.h"
 #include "ToolsPanel.h"
 #include "session/PluginScanner.h"
+#include "session/Updater.h"
 
 /** Everything that lives in the app's data folder. */
 struct AppFolders
@@ -73,6 +74,12 @@ public:
     void zoomToFit(); // the whole chain in view
     static constexpr float minZoom = 0.5f, maxZoom = 2.0f;
 
+    /** Looks for a new version now if `automatic`; a button in the bottom bar appears when there is one. */
+    void setUpdater (Updater*, bool automatic);
+    bool checksForUpdates() const { return automaticUpdates; }
+    std::function<void()> onUpdateSettingChanged, onUpdateStarted; // the installer waits for the app to quit
+    void askToUpdate();
+
     void notify (const juce::String& message); // shown in the status bar for a while
 
     void paint (juce::Graphics&) override;
@@ -133,6 +140,11 @@ private:
     PracticeHost practiceHost; // lives on when the view and the window close
 
     juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, looperButton, recordingButton, toolsButton; // texts: retranslate()
+    juce::TextButton updateButton;
+    Updater* updater = nullptr;
+    bool automaticUpdates = true, updateStarted = false;
+    juce::String updateError; // the last one shown
+    void refreshUpdate();
     juce::ComboBox presetBox, inputBox;
     style::Knob inputKnob, outputKnob, bpmKnob;
     LevelMeter inputMeter, outputMeter;

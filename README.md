@@ -6,6 +6,12 @@
 
 기타리스트를 위한 이펙트 호스트(Windows, macOS). NAM(Neural Amp Modeler) 모델, 캐비닛 IR, VST3 이펙트를 한 체인에서 자유로운 순서로 씁니다.
 
+![Pedalo 메인 화면](docs/main-ko.png)
+
+| 녹음 타임라인 | 리듬 |
+| --- | --- |
+| ![녹음 타임라인](docs/recording-ko.png) | ![리듬](docs/rhythm-ko.png) |
+
 ### 다운로드
 
 **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/latest)** 에서 받습니다. 설치 방법은 릴리스 노트에 있습니다.
@@ -17,7 +23,9 @@
 | `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
 | `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
 
-0.3.2는 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1)에서 받으세요.
+0.3.2와 0.3.3은 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1)에서 받으세요.
+
+Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽 바의 `업데이트`를 누르면 내려받아 크기와 SHA-256을 확인한 뒤 설치하고 앱을 다시 엽니다. 확인은 `정보`에서 끌 수 있습니다.
 
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
@@ -256,6 +264,12 @@ Pedalo는 [GNU Affero General Public License v3.0](LICENSE)(AGPL-3.0-only)으로
 
 An effects host for guitarists (Windows, macOS). Combine NAM (Neural Amp Modeler) models, cabinet IRs and VST3 effects in one chain, in any order.
 
+![The main window of Pedalo](docs/main-en.png)
+
+| Recording | Rhythm |
+| --- | --- |
+| ![Recording](docs/recording-en.png) | ![Rhythm](docs/rhythm-en.png) |
+
 ### Download
 
 Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/latest)**. The release notes explain how to install it.
@@ -267,7 +281,9 @@ Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/la
 | `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
 | `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
 
-0.3.2 is for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1).
+0.3.2 and 0.3.3 are for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.1](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.1).
+
+From 0.3.3, the Windows app looks for a new version when it starts. Press `Update` in the bottom bar to download it, check its size and SHA-256, install it and open the app again. You can turn the check off under `About`.
 
 The previews have only been checked in the simulator and the emulator, not on real devices yet. They can't use plug-ins (VST3, Audio Unit).
 

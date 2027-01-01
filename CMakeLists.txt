@@ -4,7 +4,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(Pedalo VERSION 0.3.2 LANGUAGES C CXX)
+project(Pedalo VERSION 0.3.3 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
 
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -132,6 +132,7 @@ add_library(pedalo_core STATIC
   src/session/Session.h       src/session/Session.cpp
   src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
+  src/session/Updater.h       src/session/Updater.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Skin.h src/ui/Skin.cpp
   src/ui/Gear.h src/ui/Gear.cpp
@@ -151,7 +152,7 @@ target_include_directories(pedalo_core SYSTEM PRIVATE "${stretch_SOURCE_DIR}/inc
 set_source_files_properties(src/practice/Player.cpp PROPERTIES COMPILE_DEFINITIONS "$<$<BOOL:${APPLE}>:SIGNALSMITH_USE_ACCELERATE>")
 if(PEDALO_SEPARATION)
   target_sources(pedalo_core PRIVATE src/practice/Separator.h src/practice/Separator.cpp)
-  target_link_libraries(pedalo_core PRIVATE demucs_core juce::juce_cryptography)
+  target_link_libraries(pedalo_core PRIVATE demucs_core)
 endif()
 target_compile_definitions(pedalo_core PUBLIC PEDALO_SEPARATION=${PEDALO_SEPARATION})
 target_compile_definitions(pedalo_core PUBLIC
@@ -163,7 +164,7 @@ target_compile_definitions(pedalo_core PUBLIC
   JUCE_MODAL_LOOPS_PERMITTED=0
   PEDALO_VERSION="${PROJECT_VERSION}" PEDALO_SOURCE_URL="${PEDALO_SOURCE_URL}")
 target_link_libraries(pedalo_core
-  PRIVATE PedaloData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+  PRIVATE PedaloData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_cryptography
   PUBLIC juce::juce_recommended_config_flags)
 # JUCE modules are compiled once here; consumers only need their headers and definitions.
 target_include_directories(pedalo_core INTERFACE $<TARGET_PROPERTY:pedalo_core,INCLUDE_DIRECTORIES>)
@@ -226,7 +227,7 @@ if(PEDALO_BUILD_TESTS)
   target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
-  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/NamReference.cpp)
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/UpdaterTests.cpp tests/Screenshots.cpp tests/NamReference.cpp)
   target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
   set_source_files_properties(tests/NamReference.cpp PROPERTIES
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
@@ -236,7 +237,7 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice)
+  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice updater)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()

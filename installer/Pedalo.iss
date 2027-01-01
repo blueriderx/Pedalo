@@ -114,6 +114,23 @@ begin
     Result := CustomMessage('CloseFirst');
 end;
 
+// The app started this setup to update itself and has closed: open it again, also when the update failed.
+procedure DeinitializeSetup();
+var
+  App: String;
+  ResultCode: Integer;
+begin
+  if ExpandConstant('{param:relaunch|0}') <> '1' then
+    Exit;
+  try
+    App := ExpandConstant('{app}\{#AppName}.exe');
+    if FileExists(App) and (CloseRunning(False) = 0) then
+      ExecAsOriginalUser(App, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+  except
+    Log('Could not open the app again: ' + GetExceptionMessage);
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   Result := True;

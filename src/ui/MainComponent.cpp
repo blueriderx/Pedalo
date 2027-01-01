@@ -279,6 +279,9 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     canvas.setInterceptsMouseClicks (false, true);
     viewport.setViewedComponent (&canvas, false);
     viewport.setScrollBarsShown (false, true);
+    updateButton.onClick = [this] { askToUpdate(); };
+    updateButton.setColour (juce::TextButton::textColourOffId, accent);
+    addChildComponent (updateButton);
     zoomOut.onClick = [this] { stepZoom (-1); };
     zoomIn.onClick = [this] { stepZoom (1); };
     zoomButton.onClick = [this] { showZoomMenu(); };
@@ -433,7 +436,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setFont (font (13));
     const auto showingMessage = juce::Time::getMillisecondCounter() < messageUntil;
     g.setColour (showingMessage ? accent : dim);
-    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedLeft (11).withTrimmedRight (narrow ? 148 : 190), juce::Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText (showingMessage ? message : status, r.removeFromBottom (bottomHeight (narrow)).reduced (16, 0).withTrimmedLeft (11).withTrimmedRight ((narrow ? 148 : 190) + (updateButton.isVisible() && ! narrow ? updateButton.getWidth() + 8 : 0)), juce::Justification::centredLeft, 1, 0.75f);
 }
 
 /** The dark room behind the gear: cold light from above, a warm lamp to either side, and the floor. */
@@ -543,6 +546,8 @@ void MainComponent::resized()
     zoomIn.setBounds (bottom.removeFromRight (28));
     zoomButton.setBounds (bottom.removeFromRight (54).reduced (2, 0));
     zoomOut.setBounds (bottom.removeFromRight (28));
+    bottom.removeFromRight (8);
+    updateButton.setBounds (bottom.removeFromRight (150));
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
     top.removeFromLeft (124);
@@ -1200,6 +1205,13 @@ void MainComponent::showAbout()
         return;
     }
     auto panelToShow = std::make_unique<AboutPanel>();
+    if (updater != nullptr)
+        panelToShow->showUpdates (*updater, automaticUpdates, [this] (bool on)
+        {
+            automaticUpdates = on;
+            if (onUpdateSettingChanged != nullptr)
+                onUpdateSettingChanged();
+        }, [this] { askToUpdate(); });
     panelToShow->onLanguageChanged = [this]
     {
         retranslate();
@@ -1299,6 +1311,83 @@ void MainComponent::selectPreset (const juce::File& f)
     inputKnob.slider.setValue (session.engine.inputGainDb, juce::dontSendNotification);
     outputKnob.slider.setValue (session.engine.outputGainDb, juce::dontSendNotification);
     bpmKnob.slider.setValue (session.engine.bpm, juce::dontSendNotification);
+}
+
+void MainComponent::setUpdater (Updater* u, bool automatic)
+{
+    updater = u;
+    automaticUpdates = automatic;
+    if (updater != nullptr && automatic)
+        updater->check();
+}
+
+void MainComponent::refreshUpdate()
+{
+    if (updater == nullptr)
+        return;
+    const auto state = updater->state();
+    // A take in progress, or minutes of splitting a song, come first
+    const auto busy = session.engine.practice.recorder.isRecording() || practiceHost.separator.state() == Separator::State::separating;
+    if (state == Updater::State::ready && ! busy && ! updateStarted && updater->install())
+    {
+        updateStarted = true;
+        if (onUpdateStarted != nullptr)
+            onUpdateStarted();
+    }
+
+    juce::String label;
+    if (updateStarted)
+        label = tr (u8"설치하는 중…", u8"Installing…");
+    else if (state == Updater::State::ready)
+        label = tr (u8"녹음·분리 후 설치", u8"Waiting to install");
+    else if (state == Updater::State::downloading)
+        label = tr (u8"내려받는 중 ", u8"Downloading ") + juce::String (juce::roundToInt (100 * updater->progress())) + "%";
+    else if (updater->available())
+        label = tr (u8"%1 업데이트", u8"Update to %1").replace ("%1", updater->available()->version);
+    const auto visible = label.isNotEmpty() && ! isNarrow();
+    if (visible != updateButton.isVisible())
+    {
+        updateButton.setVisible (visible);
+        repaint (getLocalBounds().removeFromBottom (28));
+    }
+    updateButton.setButtonText (label);
+    updateButton.setTitle (label);
+    updateButton.setTooltip (state == Updater::State::downloading ? tr (u8"누르면 내려받기를 취소합니다.", u8"Press to cancel the download.") : juce::String());
+
+    // Trouble while updating is worth a word; being offline at the start isn't, and the About window tells who asks.
+    if (const auto& e = updater->error(); e != updateError)
+    {
+        updateError = e;
+        if (e.isNotEmpty() && updater->available())
+            notify (e);
+    }
+}
+
+void MainComponent::askToUpdate()
+{
+    if (updater == nullptr || ! updater->available() || updateStarted)
+        return;
+    if (updater->state() == Updater::State::downloading)
+        return updater->cancel();
+    if (updater->state() != Updater::State::idle)
+        return;
+    dialog = std::make_unique<juce::AlertWindow> (tr (u8"Pedalo %1 업데이트", u8"Update to Pedalo %1").replace ("%1", updater->available()->version),
+                                                  tr (u8"내려받아 확인한 뒤 앱을 닫고 설치합니다. 끝나면 다시 열립니다.\n지금 세션, 설정, 녹음 파일은 남고, 루퍼와 녹음 타임라인은 비워집니다.",
+                                                      u8"Downloads and checks the update, closes the app, installs and opens it again.\nYour session, settings and recorded files stay; the looper and the recording time line are emptied."),
+                                                  juce::MessageBoxIconType::NoIcon, this);
+    dialog->addButton (tr (u8"업데이트", u8"Update"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dialog->addButton (tr (u8"바뀐 점 보기", u8"What's new"), 2);
+    dialog->addButton (tr (u8"나중에", u8"Later"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this)] (int result)
+    {
+        if (safe == nullptr)
+            return;
+        safe->dialog->setVisible (false);
+        if (result == 1)
+            safe->updater->download();
+        else if (result == 2 && safe->updater->available())
+            juce::URL (safe->updater->available()->page()).launchInDefaultBrowser();
+    }), false);
 }
 
 void MainComponent::savePresetAs()
@@ -1416,6 +1505,7 @@ void MainComponent::timerCallback()
     recordingButton.setToggleState (isShowing (PracticePanel::recording) || recording, juce::dontSendNotification);
     rhythmButton.setToggleState (rhythmWindow != nullptr || e.practice.rhythm.isRunning(), juce::dontSendNotification);
     practiceHost.poll();
+    refreshUpdate();
     if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the rhythm window
         bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);
     for (auto* c : cards)
