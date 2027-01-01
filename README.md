@@ -29,7 +29,8 @@
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
 - **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 15종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
-- **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거. 밟아서 지정(CC, Note, PC)
+- **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거, 루퍼, 백킹트랙, 리듬, 녹음. 밟아서 지정(CC, Note, PC)
+- **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(느리게, 키 바꾸기, 구간 반복), 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
 - **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 14개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
@@ -117,11 +118,21 @@
 
 갈래가 있는 프리셋은 0.1.1 이하 버전에서 열리지 않습니다. 지연은 플러그인이 알려 주는 값으로 맞추므로, 값을 잘못 알려 주는 플러그인은 어긋날 수 있습니다.
 
+#### 연습
+
+위쪽 메트로놈 모양 버튼(`연습`)을 누르면 창이 열립니다. 창을 닫아도 소리는 계속되고, 무엇이든 켜져 있는 동안 버튼에 표시가 납니다.
+
+- **리듬**: 메트로놈 9종과 드럼 패턴 13종. 드럼 소리는 코드로 합성합니다. 칸을 눌러 고칠 수 있고(고친 패턴은 저장됨), 카운트인, 탭 템포, N마디마다 빠르기를 올리는 연습이 있습니다.
+- **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기.
+- **트랙 분리**(Windows, macOS): 곡을 드럼, 베이스, 기타, 보컬, 피아노, 그 밖의 소리로 나누고 기타를 꺼 둡니다. [Demucs](https://github.com/sevagh/demucs.cpp)의 `htdemucs_6s` 모델(약 55MB)을 씁니다. 모델은 앱에 들어 있지 않으며, 처음 쓸 때 안내를 보고 `내려받기`를 누르면 Hugging Face에서 한 번 받습니다. 모델 제작자는 학습 자료 일부가 연구용이어서 가중치의 라이선스가 불분명하다고 밝혔습니다. 몇 분 걸리고, 느린 컴퓨터에서는 곡 길이보다 오래 걸립니다.
+- **루퍼**: 최대 2분. 누를 때마다 녹음, 재생, 겹쳐 녹음. 마지막 겹쳐 녹음 되돌리기. 리듬이 켜져 있으면 첫 녹음을 마디에 맞춥니다.
+- **녹음**: 폴더 하나에 `Guitar.wav`(이펙트를 거친 소리), `DI.wav`(이펙트 전 입력), 반주가 있으면 `Backing.wav`, 멈춘 뒤 `Mix.wav`를 24비트로 저장합니다. 위치는 음악 폴더의 `Pedalo`, iPhone·iPad는 파일 앱의 `Pedalo › Recordings`, Android는 문서 폴더의 `Pedalo`. 기타는 왕복 지연만큼 당겨 반주와 맞춥니다.
+
 #### MIDI 풋스위치
 
 1. 위쪽 `MIDI`를 누르고 풋스위치가 연결된 입력을 켭니다.
 2. 원하는 기능의 `지정`을 누르고 풋스위치를 밟습니다.
-3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거 지정은 모든 프리셋에 공통입니다.
+3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거와 연습 기능의 지정은 모든 프리셋에 공통입니다.
 
 - 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다. 목록은 기본 프리셋 14개가 먼저라 직접 저장한 프리셋은 15번(PC 14)부터입니다. 0.3.0에서는 11번(PC 10)부터였으므로, 직접 저장한 프리셋을 PC로 고르던 경우 번호를 4만큼 올려 주세요. 0.2.0에서 PC로 프리셋을 고르던 경우에는 14만큼 올리세요.
 - 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
@@ -203,6 +214,7 @@ NAM 출력은 NeuralAmpModelerCore와, IR은 시간 영역 직접 컨볼루션�
 
 - `src/engine`: 오디오 스레드에서 도는 코드. 체인 교체는 원자적 포인터로 하며 락과 메모리 할당이 없음
 - `src/session`: 블록 목록, 백그라운드 로딩, 프리셋(기본 프리셋은 `FactoryPresets.cpp`), 플러그인 스캐너
+- `src/practice`: 리듬, 백킹트랙, 루퍼, 녹음, 트랙 분리
 - `src/ui`: 화면
 - `src/Language.h`: 한국어와 영어 문구를 `tr (u8"…", u8"…")`로 나란히 적음
 
@@ -265,7 +277,8 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
 - **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [fifteen effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
-- **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute. Assign by pressing the switch (CC, Note, PC)
+- **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute, looper, backing track, rhythm, recording. Assign by pressing the switch (CC, Note, PC)
+- **[Practice](#practice)**: metronome and drum machine, backing tracks (slower, in another key, looping a part), looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
 - **Presets**: fourteen built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
@@ -353,11 +366,21 @@ None of them has been compared with measurements of a real pedal. The four drive
 
 Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by the latency that plug-ins report, so a plug-in that reports it wrongly can be off.
 
+#### Practice
+
+The metronome button at the top (`Practice`) opens the window. The sound goes on when you close it, and the button is marked while anything is on.
+
+- **Rhythm**: nine metronomes and thirteen drum patterns, with drums synthesised in code. Press the cells to change a pattern (your changes are saved); count-in, tap tempo, and a trainer that speeds up every few bars.
+- **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export.
+- **Track separation** (Windows, macOS): splits a song into drums, bass, guitar, vocals, piano and the rest, and mutes the guitar. It uses the `htdemucs_6s` model of [Demucs](https://github.com/sevagh/demucs.cpp) (about 55 MB). The model isn't part of the app: the first time, the app explains it and fetches it once from Hugging Face when you press `Download`. Its authors say the licence of the weights is unclear, because part of the training data was for research use. It takes a few minutes, and longer than the song itself on slower computers.
+- **Looper**: up to two minutes. Each press records, plays or overdubs; the last overdub can be undone. With the rhythm running, the first take is fitted to whole bars.
+- **Recording**: each take goes into a folder with `Guitar.wav` (with the effects), `DI.wav` (the input before them), `Backing.wav` if anything played along, and `Mix.wav` once you stop, all 24 bit. They go to `Pedalo` in your music folder; on iPhone and iPad to `Pedalo › Recordings` in the Files app, on Android to `Pedalo` in Documents. The guitar is moved earlier by the round-trip latency, so that it lines up with the backing.
+
 #### MIDI footswitches
 
 1. Press `MIDI` at the top and turn on the input your footswitch is connected to.
 2. Press `Assign` next to a function, then press the footswitch.
-3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner and mute are shared by all presets.
+3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner, mute and the practice functions are shared by all presets.
 
 - Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers. The fourteen built-in presets come first, so your own start at 15 (PC 14). In 0.3.0 they started at 11 (PC 10): if you chose your own presets by PC there, add 4 to the numbers. If you chose presets by PC in 0.2.0, add 14 to the numbers.
 - If you have to press twice for each reaction, turn on `Latching switch`.
@@ -434,6 +457,7 @@ NAM output is compared with NeuralAmpModelerCore, and IRs with direct time-domai
 
 - `src/engine`: the code that runs on the audio thread. Chains are swapped through an atomic pointer, without locks or memory allocation
 - `src/session`: the list of blocks, background loading, presets (the built-in ones are in `FactoryPresets.cpp`), the plug-in scanner
+- `src/practice`: rhythm, backing tracks, looper, recording, track separation
 - `src/ui`: the screen
 - `src/Language.h`: Korean and English texts sit side by side as `tr (u8"…", u8"…")`
 

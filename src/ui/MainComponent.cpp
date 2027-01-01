@@ -238,7 +238,7 @@ void MainComponent::ChainStrip::paint (juce::Graphics& g)
 }
 
 MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::KnownPluginList& l, PluginScanner& sc, MidiController& mc, AppFolders f)
-    : session (s), devices (d), plugins (l), scanner (sc), midi (mc), folders (std::move (f)),
+    : session (s), devices (d), plugins (l), scanner (sc), midi (mc), folders (std::move (f)), practiceHost (s, folders.root),
       inputKnob ("Input", -24, 24, 0, s.engine.inputGainDb, "dB", accent),
       outputKnob ("Output", -60, 12, 0, s.engine.outputGainDb, "dB", accent, -12),
       bpmKnob ("Tempo", 30, 300, 120, s.engine.bpm, "BPM", dim)
@@ -249,7 +249,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     bpmKnob.onChange = [&e] (float v) { e.bpm = v; };
 
     muteButton.setColour (juce::TextButton::buttonOnColourId, danger);
-    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton })
+    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &practiceButton })
         b->getProperties().set ("bar", true);
     previousPreset.onClick = [this] { stepPreset (-1); };
     nextPreset.onClick = [this] { stepPreset (1); };
@@ -257,13 +257,15 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     tunerButton.onClick = [this] { setTunerVisible (! tuner.isVisible()); };
     audioButton.onClick = [this] { showAudioSettings(); };
     midiButton.onClick = [this] { showMidiSettings(); };
+    practiceButton.onClick = [this] { showPractice(); };
+    practiceHost.notify = [this] (const juce::String& m) { notify (m); };
     aboutButton.onClick = [this] { showAbout(); };
     saveButton.onClick = [this] { savePresetAs(); };
     muteButton.onClick = [this] { setMuted (! session.engine.muted); };
     presetBox.onChange = [this] { if (const auto i = presetBox.getSelectedId() - 1; juce::isPositiveAndBelow (i, presetFiles.size())) selectPreset (presetFiles[i]); };
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &presetBox, &inputBox,
+    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &practiceButton, &presetBox, &inputBox,
                                                             &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
     addChildComponent (tuner);
@@ -296,6 +298,34 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
             case MidiController::previousPreset: stepPreset (-1); break;
             case MidiController::tuner:          setTunerVisible (state.value_or (! tuner.isVisible())); break;
             case MidiController::mute:           setMuted (state.value_or (! session.engine.muted)); break;
+            case MidiController::looperPress:    practiceHost.practice.looper.press(); break;
+            case MidiController::looperStop:     practiceHost.practice.looper.stop(); break;
+            case MidiController::backingPlay:
+            {
+                auto& p = practiceHost.practice.player;
+                if (! p.isLoaded())
+                    notify (tr (u8"불러온 백킹트랙이 없습니다.", u8"No backing track is loaded."));
+                else if (state.value_or (! p.isPlaying()))
+                    p.play();
+                else
+                    p.pause();
+                break;
+            }
+            case MidiController::rhythmPlay:
+                if (state.value_or (! practiceHost.practice.rhythm.isRunning()))
+                    practiceHost.startRhythm();
+                else
+                    practiceHost.practice.rhythm.stop();
+                break;
+            case MidiController::record:
+                if (state.value_or (! practiceHost.practice.recorder.isRecording()))
+                {
+                    if (! practiceHost.practice.recorder.isRecording())
+                        practiceHost.startRecording();
+                }
+                else
+                    practiceHost.stopRecording();
+                break;
             case MidiController::numActions:     break;
         }
     };
@@ -333,6 +363,8 @@ MainComponent::~MainComponent()
     audioWindow.deleteAndZero();
     midiWindow.deleteAndZero();
     aboutWindow.deleteAndZero();
+    practiceWindow.deleteAndZero();
+    practiceHost.notify = nullptr;
 }
 
 void MainComponent::closeEditor (int uid)
@@ -436,11 +468,11 @@ void MainComponent::resized()
     const auto narrow = isNarrow();
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
         k->setBeside (! narrow);
-    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute } })
+    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &practiceButton, Icon::practice } })
         b->getProperties().set ("icon", (int) (narrow && b == &saveButton ? Icon::none : icon));
     insets = safeInsets();
     auto r = insets.subtractedFrom (getLocalBounds());
-    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent() })
+    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), practiceWindow.getComponent() })
         if (w != nullptr && w->getParentComponent() == this)
             w->setBounds (r);
 
@@ -450,6 +482,8 @@ void MainComponent::resized()
         auto row = top.removeFromTop (48).reduced (0, 4);
         row.removeFromLeft (112); // the title
         muteButton.setBounds (row.removeFromRight (40));
+        row.removeFromRight (8);
+        practiceButton.setBounds (row.removeFromRight (40));
         row.removeFromRight (8);
         inputBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
@@ -501,7 +535,7 @@ void MainComponent::resized()
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
     top.removeFromLeft (124);
-    for (auto* b : { &audioButton, &midiButton, &tunerButton })
+    for (auto* b : { &audioButton, &midiButton, &tunerButton, &practiceButton })
     {
         b->setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
@@ -1016,6 +1050,9 @@ void MainComponent::retranslate()
         b->setTooltip (title);
     }
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
+    practiceButton.setButtonText (tr (u8"연습", u8"Practice"));
+    practiceButton.setTitle (practiceButton.getButtonText());
+    practiceButton.setTooltip (tr (u8"연습: 리듬, 백킹트랙, 루퍼, 녹음", u8"Practice: rhythm, backing track, looper, recording"));
     saveButton.setButtonText (tr (u8"저장", u8"Save"));
     for (auto [b, key] : { std::pair { &tunerButton, " (T)" }, { &midiButton, "" }, { &audioButton, "" }, { &saveButton, juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? " (Cmd+S)" : " (Ctrl+S)" }, { &muteButton, " (M)" } })
         b->setTooltip ((b == &saveButton ? tr (u8"프리셋 저장", u8"Save preset") : b == &midiButton ? tr (u8"MIDI 풋스위치", u8"MIDI footswitch") : b->getButtonText()) + key);
@@ -1047,6 +1084,15 @@ void MainComponent::retranslate()
         midiWindow.deleteAndZero();
         showMidiSettings();
     }
+    if (practiceWindow != nullptr)
+    {
+        const auto* before = practicePanel();
+        const auto shown = before != nullptr ? before->currentTab() : PracticePanel::rhythm;
+        practiceWindow.deleteAndZero();
+        showPractice();
+        if (auto* p = practicePanel())
+            p->showTab (shown);
+    }
    #if JUCE_IOS || JUCE_ANDROID
     if (aboutWindow != nullptr)
         aboutWindow->toFront (false); // the language was changed there: the sheets made again must not cover it
@@ -1068,6 +1114,27 @@ void MainComponent::showAbout()
             onLanguageChanged();
     };
     aboutWindow = present (panelToShow.release(), aboutTitle());
+}
+
+void MainComponent::showPractice()
+{
+    if (practiceWindow != nullptr)
+    {
+        practiceWindow->toFront (true);
+        return;
+    }
+    practiceWindow = present (new PracticePanel (practiceHost), tr (u8"연습", u8"Practice"));
+}
+
+PracticePanel* MainComponent::practicePanel() const
+{
+    if (auto* w = dynamic_cast<juce::ResizableWindow*> (practiceWindow.getComponent()))
+        return dynamic_cast<PracticePanel*> (w->getContentComponent());
+   #if JUCE_IOS || JUCE_ANDROID
+    if (auto* sheet = dynamic_cast<Sheet*> (practiceWindow.getComponent()))
+        return dynamic_cast<PracticePanel*> (sheet->content.get());
+   #endif
+    return nullptr;
 }
 
 void MainComponent::stepPreset (int direction)
@@ -1241,6 +1308,10 @@ void MainComponent::timerCallback()
     outputMeter.update (e.outputPeak.exchange (0));
     audioButton.setToggleState (audioWindow != nullptr, juce::dontSendNotification);
     midiButton.setToggleState (midiWindow != nullptr, juce::dontSendNotification);
+    practiceButton.setToggleState (e.practice.isActive(), juce::dontSendNotification);
+    practiceHost.poll();
+    if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the practice window
+        bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);
     for (auto* c : cards)
         c->refresh();
 

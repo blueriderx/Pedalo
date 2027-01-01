@@ -112,9 +112,16 @@ void MidiPanel::rebuild()
     }
 
     heading (tr (u8"모든 프리셋 공통", u8"Shared by all presets"));
-    const juce::String names[] { tr (u8"다음 프리셋", u8"Next preset"), tr (u8"이전 프리셋", u8"Previous preset"), tr (u8"튜너", u8"Tuner"), tr (u8"음소거", u8"Mute") };
+    const juce::String names[] { tr (u8"다음 프리셋", u8"Next preset"), tr (u8"이전 프리셋", u8"Previous preset"), tr (u8"튜너", u8"Tuner"), tr (u8"음소거", u8"Mute"),
+                                 tr (u8"루퍼 누르기", u8"Looper: press"), tr (u8"루퍼 멈춤", u8"Looper: stop"), tr (u8"백킹트랙 재생/정지", u8"Backing track: play/pause"),
+                                 tr (u8"리듬 시작/정지", u8"Rhythm: start/stop"), tr (u8"녹음 시작/정지", u8"Recording: start/stop") };
+    static_assert (std::size (names) == MidiController::numActions);
     for (int a = 0; a < MidiController::numActions; ++a)
+    {
+        if (a == MidiController::looperPress)
+            heading (tr (u8"연습", u8"Practice"));
         place (new Row (*this, names[a], midi.getTrigger ((MidiController::Action) a), { false, a }), 36);
+    }
 
     heading (tr (u8"블록 켜기/끄기", u8"Blocks on/off"));
     note (tr (u8"지정은 프리셋과 함께 저장됩니다. 지정한 뒤 프리셋을 저장하세요.", u8"These are saved with the preset. Save it after assigning."), 24);

@@ -86,3 +86,8 @@ private:
     const style::Skin* faceSkin = nullptr;
     bool dragging = false, scrolling = false, gateOpen = false; // scrolling: this touch was left to the viewport
 };
+
+#if JUCE_ANDROID
+/** A copy, in the app's folder, of a document picked on Android (a content:// URL); none if it can't be read. */
+juce::File importCopy (const juce::URL&);
+#endif

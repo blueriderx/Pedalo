@@ -890,7 +890,7 @@ void BlockCard::showMenu()
 #if JUCE_ANDROID
 // Android picks documents as content:// URLs, which juce::File can't open and the session can't store.
 // shortcut: keeps a copy in the app (a changed original is not seen, files with the same name replace each other); store document URLs if that matters.
-static juce::File importCopy (const juce::URL& url)
+juce::File importCopy (const juce::URL& url)
 {
     const auto document = juce::AndroidDocument::fromDocument (url);
     juce::MemoryBlock data;

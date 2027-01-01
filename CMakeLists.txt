@@ -35,7 +35,12 @@ FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.
 # SOURCE_SUBDIR points at a folder without a CMakeLists: we only want the sources, not NAM's own tools.
 FetchContent_Declare(namcore GIT_REPOSITORY https://github.com/sdatkinson/NeuralAmpModelerCore.git GIT_TAG v0.6.2
                      GIT_SHALLOW ON SOURCE_SUBDIR NAM)
-FetchContent_MakeAvailable(JUCE namcore)
+# Header only: keep their own CMake projects out.
+FetchContent_Declare(stretch GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git GIT_TAG 1.4.0
+                     GIT_SHALLOW ON SOURCE_SUBDIR headers-only)
+FetchContent_Declare(linear GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git GIT_TAG 0.6.6
+                     GIT_SHALLOW ON SOURCE_SUBDIR headers-only)
+FetchContent_MakeAvailable(JUCE namcore stretch linear)
 
 if(MSVC)
   add_compile_options(/utf-8 /MP)
@@ -67,6 +72,35 @@ else()
   target_compile_options(nam_core PRIVATE ${NAM_ARCH_OPTIONS} $<$<CONFIG:Release>:-O3 -ffast-math -fno-finite-math-only>)
 endif()
 
+# ---- Splitting songs into stems: desktop only, it takes about 2.6 GB per worker ----
+if(IOS OR ANDROID)
+  set(PEDALO_SEPARATION 0)
+else()
+  set(PEDALO_SEPARATION 1)
+  find_package(Git REQUIRED)
+  # The patch makes group_norm walk memory in order, several times faster. Checking out first makes applying it again harmless.
+  FetchContent_Declare(demucs GIT_REPOSITORY https://github.com/sevagh/demucs.cpp.git GIT_TAG 4edae497a114de1ccb17ac9b4a2b8fc0144714d7
+                       GIT_SUBMODULES "" SOURCE_SUBDIR src
+                       PATCH_COMMAND "${GIT_EXECUTABLE}" checkout -- src/layers.cpp
+                             COMMAND "${GIT_EXECUTABLE}" apply "${CMAKE_SOURCE_DIR}/cmake/demucs-group-norm.patch")
+  FetchContent_MakeAvailable(demucs)
+  file(GLOB DEMUCS_SOURCES CONFIGURE_DEPENDS "${demucs_SOURCE_DIR}/src/*.cpp")
+  add_library(demucs_core STATIC ${DEMUCS_SOURCES} src/practice/Demucs.cpp src/practice/Demucs.h src/practice/DemucsQuiet.h)
+  target_include_directories(demucs_core SYSTEM PRIVATE "${demucs_SOURCE_DIR}/src" "${namcore_SOURCE_DIR}/Dependencies/eigen")
+  # Eigen's templates are inline: built with other settings than in nam_core (EIGEN_USE_BLAS replaces some), the linker would
+  # keep one copy for both. Renaming the namespace here gives these sources their own.
+  target_compile_definitions(demucs_core PRIVATE Eigen=PedaloDemucsEigen NDEBUG $<$<BOOL:${APPLE}>:EIGEN_USE_BLAS>)
+  if(MSVC)
+    target_compile_options(demucs_core PRIVATE ${NAM_ARCH_OPTIONS} "/FI${CMAKE_SOURCE_DIR}/src/practice/DemucsQuiet.h" $<$<CONFIG:Release>:/O2 /Ob3 /fp:fast>)
+  else()
+    # Optimised in every configuration: unoptimised Eigen would take hours per song.
+    target_compile_options(demucs_core PRIVATE ${NAM_ARCH_OPTIONS} "-include${CMAKE_SOURCE_DIR}/src/practice/DemucsQuiet.h" -O3 -ffast-math -fno-finite-math-only)
+  endif()
+  if(APPLE)
+    target_link_libraries(demucs_core PRIVATE "-framework Accelerate") # its BLAS: faster than Eigen's own matrix products
+  endif()
+endif()
+
 # ---- Documents and pictures inside the app ----
 include(cmake/Notices.cmake)
 # The support QR codes stay out of the phone and tablet apps: store payment rules.
@@ -90,6 +124,11 @@ add_library(pedalo_core STATIC
   src/engine/Engine.h      src/engine/Engine.cpp
   src/engine/DspUtils.h
   src/engine/PitchDetector.h
+  src/practice/Practice.h src/practice/Practice.cpp
+  src/practice/Rhythm.h   src/practice/Rhythm.cpp
+  src/practice/Player.h   src/practice/Player.cpp
+  src/practice/Looper.h   src/practice/Looper.cpp
+  src/practice/Recorder.h src/practice/Recorder.cpp
   src/session/Session.h       src/session/Session.cpp
   src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
@@ -102,11 +141,21 @@ add_library(pedalo_core STATIC
   src/ui/AudioPanel.h    src/ui/AudioPanel.cpp
   src/ui/BlockCard.h     src/ui/BlockCard.cpp
   src/ui/MidiPanel.h     src/ui/MidiPanel.cpp
+  src/ui/PracticePanel.h src/ui/PracticePanel.cpp
   src/ui/MainComponent.h src/ui/MainComponent.cpp)
 target_include_directories(pedalo_core PUBLIC src)
+target_include_directories(pedalo_core SYSTEM PRIVATE "${stretch_SOURCE_DIR}/include" "${linear_SOURCE_DIR}/include")
+# Apple's FFT for the stretcher; elsewhere its own
+set_source_files_properties(src/practice/Player.cpp PROPERTIES COMPILE_DEFINITIONS "$<$<BOOL:${APPLE}>:SIGNALSMITH_USE_ACCELERATE>")
+if(PEDALO_SEPARATION)
+  target_sources(pedalo_core PRIVATE src/practice/Separator.h src/practice/Separator.cpp)
+  target_link_libraries(pedalo_core PRIVATE demucs_core juce::juce_cryptography)
+endif()
+target_compile_definitions(pedalo_core PUBLIC PEDALO_SEPARATION=${PEDALO_SEPARATION})
 target_compile_definitions(pedalo_core PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
   JUCE_PLUGINHOST_VST3=1
+  JUCE_USE_MP3AUDIOFORMAT=1
   $<$<BOOL:${WIN32}>:JUCE_ASIO=1> $<$<BOOL:${WIN32}>:JUCE_WASAPI=1> $<$<BOOL:${WIN32}>:JUCE_DIRECTSOUND=1>
   $<$<BOOL:${APPLE}>:JUCE_PLUGINHOST_AU=1>
   JUCE_MODAL_LOOPS_PERMITTED=0
@@ -123,7 +172,7 @@ target_sources(pedalo_core INTERFACE $<TARGET_OBJECTS:nam_core>)
 juce_add_gui_app(Pedalo PRODUCT_NAME "Pedalo" COMPANY_NAME "Pedalo" VERSION ${PROJECT_VERSION}
   BUNDLE_ID io.github.blueriderx.pedalo
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "Pedalo plays your guitar through the audio input. Nothing is recorded."
+  MICROPHONE_PERMISSION_TEXT "Pedalo plays your guitar through the audio input. It is recorded only when you start a recording, and the recording stays on this device."
   # iOS only: the Documents folder shows up in the Files app, where NAM models and IRs are put
   FILE_SHARING_ENABLED TRUE DOCUMENT_BROWSER_ENABLED TRUE
   # iOS only: the phone layout is made for portrait; iPads keep every orientation
@@ -175,7 +224,7 @@ if(PEDALO_BUILD_TESTS)
   target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
-  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/NamReference.cpp)
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/NamReference.cpp)
   target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
   set_source_files_properties(tests/NamReference.cpp PROPERTIES
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
@@ -185,10 +234,15 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui)
+  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()
   add_test(NAME bench COMMAND PedaloTests bench)
   set_tests_properties(bench PROPERTIES RUN_SERIAL ON TIMEOUT 120)
+  if(PEDALO_SEPARATION)
+    target_sources(PedaloTests PRIVATE tests/SeparatorTests.cpp)
+    add_test(NAME separator COMMAND PedaloTests separator)
+    set_tests_properties(separator PROPERTIES TIMEOUT 120)
+  endif()
 endif()

@@ -59,7 +59,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, practice };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -125,6 +125,14 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.lineTo (at (0.98f, 0.65f));
             p.startNewSubPath (at (0.98f, 0.35f));
             p.lineTo (at (0.68f, 0.65f));
+            break;
+        case Icon::practice: // a metronome, its arm swung out
+            p.startNewSubPath (at (0.36f, 0.06f));
+            for (auto [x, y] : { std::pair { 0.64f, 0.06f }, { 0.88f, 0.94f }, { 0.12f, 0.94f } })
+                p.lineTo (at (x, y));
+            p.closeSubPath();
+            p.startNewSubPath (at (0.50f, 0.74f));
+            p.lineTo (at (0.80f, 0.20f));
             break;
         case Icon::audio: // three faders
             for (auto [x, y] : { std::pair { 0.16f, 0.66f }, { 0.50f, 0.30f }, { 0.84f, 0.56f } })

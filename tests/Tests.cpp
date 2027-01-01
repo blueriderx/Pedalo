@@ -916,6 +916,77 @@ static void testMidi()
             send ({ cc (50 + k, 127), cc (50 + k, 0) }, 2);
         }
         check (s.blocks()[0]->midi.number == 59, "The settings window follows along");
+
+        // Assignments saved before the practice actions existed still load, and the new ones stay free
+        {
+            juce::XmlElement old ("MIDI");
+            old.setAttribute ("next", MidiTrigger { Kind::cc, 1, 70 }.toString());
+            old.setAttribute ("previous", MidiTrigger { Kind::cc, 1, 71 }.toString());
+            old.setAttribute ("tuner", MidiTrigger { Kind::note, 2, 72 }.toString());
+            old.setAttribute ("mute", MidiTrigger { Kind::program, 1, 73 }.toString());
+            MidiController loaded (s);
+            loaded.fromXml (old);
+            auto free = true;
+            for (int a = MidiController::looperPress; a < MidiController::numActions; ++a)
+                free = free && ! loaded.getTrigger ((MidiController::Action) a);
+            check (loaded.getTrigger (MidiController::nextPreset) == MidiTrigger { Kind::cc, 1, 70 } && loaded.getTrigger (MidiController::previousPreset) == MidiTrigger { Kind::cc, 1, 71 }
+                       && loaded.getTrigger (MidiController::tuner) == MidiTrigger { Kind::note, 2, 72 } && loaded.getTrigger (MidiController::mute) == MidiTrigger { Kind::program, 1, 73 } && free,
+                   "Old saved assignments still load");
+            loaded.setTrigger (MidiController::record, { Kind::cc, 3, 9 });
+            MidiController again (s);
+            again.fromXml (*loaded.toXml());
+            check (again.getTrigger (MidiController::record) == MidiTrigger { Kind::cc, 3, 9 } && again.getTrigger (MidiController::nextPreset) == MidiTrigger { Kind::cc, 1, 70 }, "... and the new ones are saved too");
+        }
+
+        // The practice actions
+        {
+            auto& p = e.practice;
+            int takes = 0;
+            withFactory.practice().newTake = [&] { return t.folder.getChildFile ("take " + juce::String (++takes)); };
+            const auto process = [&] { run (e, std::vector<float> (640), 64); };
+            midi.setTrigger (MidiController::looperPress, { Kind::cc, 1, 60 });
+            midi.setTrigger (MidiController::looperStop, { Kind::cc, 1, 61 });
+            midi.setTrigger (MidiController::rhythmPlay, { Kind::cc, 1, 62 });
+            midi.setTrigger (MidiController::backingPlay, { Kind::cc, 1, 63 });
+            midi.setTrigger (MidiController::record, { Kind::cc, 1, 64 });
+            send ({ cc (60, 127), cc (60, 0) });
+            process();
+            check (p.looper.state() == Looper::State::recording, "Looper press: records");
+            send ({ cc (60, 127), cc (60, 127), cc (60, 0) }, 5);
+            process();
+            check (p.looper.state() == Looper::State::playing, "... a bouncing press counts once");
+            send ({ cc (61, 127), cc (61, 0) });
+            process();
+            check (p.looper.state() == Looper::State::stopped, "Looper stop");
+            send ({ cc (62, 127), cc (62, 0) });
+            const auto started = p.rhythm.isRunning();
+            send ({ cc (62, 127), cc (62, 0) });
+            check (started && ! p.rhythm.isRunning(), "Rhythm start and stop");
+            send ({ cc (63, 127), cc (63, 0) });
+            check (! p.player.isPlaying(), "Backing play without a song does nothing");
+            send ({ cc (64, 127), cc (64, 0) });
+            const auto recording = p.recorder.isRecording();
+            process();
+            send ({ cc (64, 127), cc (64, 0) });
+            check (recording && pumpUntil ([&] { return ! p.recorder.isRecording() && ! withFactory.practice().isStopping(); }, 10000)
+                       && t.folder.getChildFile ("take 1").getChildFile ("Mix.wav").existsAsFile(), "Record start and stop");
+
+            midi.latching = true; // each message is a press for the looper; toggles follow the state
+            send ({ cc (60, 127) });
+            send ({ cc (60, 0) });
+            process();
+            check (p.looper.state() == Looper::State::overdubbing, "Latching: each message presses the looper (stopped, play, overdub)");
+            send ({ cc (62, 0) });
+            const auto stillStopped = ! p.rhythm.isRunning();
+            send ({ cc (62, 127) });
+            const auto on = p.rhythm.isRunning();
+            send ({ cc (62, 127) });
+            check (stillStopped && on && p.rhythm.isRunning(), "Latching: the rhythm follows the switch's state");
+            send ({ cc (62, 0) });
+            midi.latching = false;
+            p.looper.clear();
+            process();
+        }
     }
     pump (30);
     e.stop();
@@ -1085,6 +1156,235 @@ static void testTuner()
     }
     const auto hiss = noise (4096, 0.0005f);
     check (! PitchDetector::detect (hiss.data(), 4096, 48000), "Silence shows no note");
+}
+
+/** The practice window: both languages, a desktop window and a phone, and what its buttons do. */
+static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folder, const juce::File& snapshots)
+{
+    auto& host = m.practice();
+    auto& p = e.practice;
+    int takes = 0;
+    host.newTake = [&] { return folder.getChildFile ("Recordings").getChildFile ("take " + juce::String (++takes)); };
+    const auto block = [&] (int n = 1) { std::vector<float> silence ((size_t) n * 64); run (e, silence, 64); pump (60); }; // then the window catches up
+    const auto hangul = [] (const juce::String& t) { for (auto c : t) if (c >= 0xac00 && c <= 0xd7a3) return true; return false; };
+    std::function<void (juce::Component&, juce::StringArray&)> texts = [&] (juce::Component& c, juce::StringArray& found)
+    {
+        found.add (c.getTitle());
+        if (auto* b = dynamic_cast<juce::Button*> (&c)) { found.add (b->getButtonText()); found.add (b->getTooltip()); }
+        if (auto* x = dynamic_cast<juce::ComboBox*> (&c))
+            for (int i = 0; i < x->getNumItems(); ++i)
+                found.add (x->getItemText (i));
+        for (auto* child : c.getChildren())
+            texts (*child, found);
+    };
+    std::function<juce::Button* (juce::Component&, const juce::String&)> find = [&] (juce::Component& c, const juce::String& name) -> juce::Button*
+    {
+        if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && (b->getButtonText() == name || b->getTitle() == name))
+            return b;
+        for (auto* child : c.getChildren())
+            if (child->isVisible())
+                if (auto* b = find (*child, name))
+                    return b;
+        return nullptr;
+    };
+    const auto save = [&] (juce::Component& c, const juce::String& name)
+    {
+        if (snapshots == juce::File())
+            return;
+        const auto f = snapshots.getChildFile (name + ".png");
+        f.deleteFile();
+        juce::FileOutputStream stream (f);
+        juce::PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), stream);
+    };
+
+    // Something in every part, so that every row shows
+    const auto song = folder.getChildFile ("song.wav"), bass = folder.getChildFile ("bass.wav");
+    {
+        juce::AudioBuffer<float> b (2, 48000 * 4);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (ch, i, 0.3f * (float) std::sin (i * 0.02) * (float) std::exp (-(i % 12000) / 4000.0));
+        writeWav (song, b, 48000);
+        writeWav (bass, b, 44100);
+    }
+    const auto loaded = [&] { return pumpUntil ([&] { return p.player.isLoaded() && ! p.player.isLoading(); }, 10000); };
+
+    juce::StringArray problems, korean;
+    for (auto lang : { language::Choice::korean, language::Choice::english })
+    {
+        language::choose (lang);
+        const auto tag = lang == language::Choice::korean ? juce::String ("ko") : juce::String ("en");
+        for (auto [width, height] : { std::pair { 620, 700 }, { 360, 640 } })
+        {
+            host.load ({ song, bass });
+            loaded();
+            PracticePanel panel (host);
+            panel.setSize (width, height);
+            for (int tab = 0; tab < PracticePanel::numTabs; ++tab)
+            {
+                panel.showTab ((PracticePanel::Tab) tab);
+                pump (60);
+                for (auto& x : PracticePanel::cutOff (panel))
+                    problems.add (tag + " " + juce::String (width) + " tab " + juce::String (tab) + ": " + x);
+                juce::StringArray found;
+                texts (panel, found);
+                if (lang == language::Choice::english)
+                    for (auto& x : found)
+                        if (hangul (x.replace (folder.getFullPathName(), {})))
+                            korean.add (x);
+                const auto name = "practice-" + tag + "-" + juce::String (width) + "-" + juce::String (tab);
+                save (panel, name);
+                if (width == 360) // the whole page, as it scrolls
+                {
+                    panel.setSize (width, 1400);
+                    save (panel, name + "-all");
+                    panel.setSize (width, height);
+                }
+            }
+        }
+    }
+    check (problems.isEmpty(), "Practice: no text is cut off in either language, window or phone: " + problems.joinIntoString (" | "));
+    check (korean.isEmpty(), "Practice: no Korean is left in English: " + korean.joinIntoString (" | "));
+    language::choose (language::Choice::english);
+    m.retranslate();
+
+    PracticePanel panel (host);
+    panel.setSize (620, 700);
+    const auto click = [&] (const juce::String& name)
+    {
+        auto* b = find (panel, name);
+        if (b == nullptr || ! b->isEnabled())
+            return false;
+        b->triggerClick();
+        pump (40);
+        return true;
+    };
+
+    // Rhythm
+    panel.showTab (PracticePanel::rhythm);
+    pump (40);
+    check (click ("Start") && p.rhythm.isRunning() && click ("Stop") && ! p.rhythm.isRunning(), "Practice: Start and Stop run the rhythm");
+    const auto before = p.rhythm.pattern();
+    p.rhythm.setHit (Drum::click, 1, 0);
+    pump (60);
+    check (click ("Reset") && p.rhythm.pattern().hits == before.hits, "Practice: Reset undoes an edited pattern");
+    for (auto width : { 360, 620 })
+    {
+        p.rhythm.setPattern (Rhythm::builtIn()[9]); // rock: every drum has a row
+        PracticePanel drums (host);
+        drums.setSize (width, 700);
+        p.rhythm.start();
+        block (400);
+        check (PracticePanel::cutOff (drums).isEmpty() && p.rhythm.currentStep() >= 0, "Practice: the drum grid fits at " + juce::String (width) + " px, with the playing step");
+        save (drums, "practice-en-" + juce::String (width) + "-drums");
+        p.rhythm.stop();
+        p.rhythm.setPattern (Rhythm::builtIn()[0]);
+    }
+    e.bpm = 90;
+    for (int k = 0; k < 4; ++k)
+    {
+        click ("Tap");
+        juce::Thread::sleep (460);
+    }
+    checkNear (e.bpm, 120, 8, "Practice: tapping every 0.5 s gives about 120 BPM");
+    m.setSize (1240, 640);
+    pump (60);
+    check (click ("Start") && pumpUntil ([&] { return find (m, "Practice") != nullptr && find (m, "Practice")->getToggleState(); }, 1000), "Practice: the button in the top bar is lit while something plays");
+    click ("Stop");
+
+    // Backing track
+    panel.showTab (PracticePanel::backing);
+    host.load ({ song, bass });
+    loaded();
+    pump (60);
+    check (click ("Play") && p.player.isPlaying() && click ("Pause") && ! p.player.isPlaying(), "Practice: Play and Pause");
+    p.player.seek (1.0);
+    block();
+    click ("Set A");
+    p.player.seek (2.0);
+    block();
+    click ("Set B");
+    check (p.player.hasLoop() && std::abs (p.player.loopStartSeconds() - 1) < 0.01 && std::abs (p.player.loopEndSeconds() - 2) < 0.01, "Practice: A and B set the loop at the position");
+    check (click ("Clear loop") && ! p.player.hasLoop(), "Practice: Clear loop");
+    check (click ("Mute song") && p.player.tracks[0].muted && click ("Solo bass") && p.player.tracks[1].soloed, "Practice: each track mutes and solos");
+   #if PEDALO_SEPARATION
+    host.load ({ song });
+    loaded();
+    pump (60);
+    check (click ("Split into tracks") && find (panel, "Download") != nullptr && find (panel, "Cancel") != nullptr, "Practice: splitting first explains the model, with Download and Cancel");
+    check (click ("Cancel") && find (panel, "Download") == nullptr && host.separator.state() == Separator::State::idle && ! host.separator.modelFile().exists(), "... and Cancel downloads nothing");
+    {
+        juce::Array<juce::File> stems;
+        for (auto* name : Separator::stemNames)
+        {
+            stems.add (folder.getChildFile (juce::String (name) + ".wav"));
+            song.copyFileTo (stems.getLast());
+        }
+        host.separator.onFinished (stems, {});
+        loaded();
+        pump (60);
+        check (p.player.numTracks() == 6 && p.player.tracks[4].muted && ! p.player.tracks[0].muted, "Practice: the six tracks come in with the guitar muted");
+        save (panel, "practice-en-stems");
+    }
+   #endif
+    check (click ("Unload") && ! p.player.isLoaded(), "Practice: Unload");
+
+    // Looper
+    panel.showTab (PracticePanel::looper);
+    pump (40);
+    check (click ("Record"), "Practice: the looper's big button");
+    block();
+    check (p.looper.state() == Looper::State::recording, "... records");
+    block (100);
+    click ("Play");
+    block();
+    check (p.looper.state() == Looper::State::playing && click ("Stop"), "... plays, and stops");
+    block();
+    check (p.looper.state() == Looper::State::stopped && click ("Clear"), "... and clears");
+    block();
+    check (p.looper.state() == Looper::State::empty, "... to empty");
+
+    // Recording
+    panel.showTab (PracticePanel::recording);
+    pump (40);
+    check (click ("Start recording") && p.recorder.isRecording(), "Practice: Start recording");
+    block (200);
+    check (click ("Stop recording") && pumpUntil ([&] { return host.mixReady; }, 10000), "... and Stop writes Mix.wav");
+    check (host.lastTake.getChildFile ("Guitar.wav").existsAsFile() && host.lastTake.getChildFile ("DI.wav").existsAsFile() && host.lastTake.getParentDirectory() == folder.getChildFile ("Recordings"), "... in a folder of its own");
+    check (click ("Open as backing track") && loaded() && p.player.files()[0] == host.lastTake.getChildFile ("Mix.wav"), "Practice: the last Mix.wav opens as the backing track");
+    p.player.unload();
+    save (panel, "practice-en-after-take");
+
+    // The device changes its sample rate during a take: it ends, with the files kept and a message
+    click ("Start recording");
+    block (20);
+    e.start ({ 44100, 64 });
+    check (pumpUntil ([&] { return ! p.recorder.isRecording() && ! host.isStopping(); }, 10000) && host.messageIsError && host.message.isNotEmpty(), "Practice: a new sample rate ends the take, and says so: " + host.message);
+    e.start ({ 48000, 64 });
+
+    // The window itself, from the top bar
+    if (auto* b = find (m, "Practice"))
+        b->triggerClick();
+    pump (60);
+    check (m.practicePanel() != nullptr, "Practice: the top bar opens the window");
+    m.setSize (360, 740);
+    pump (60);
+    if (snapshots != juce::File())
+    {
+        const auto f = snapshots.getChildFile ("practice-main-phone.png");
+        f.deleteFile();
+        juce::FileOutputStream stream (f);
+        juce::PNGImageFormat().writeImageToStream (m.createComponentSnapshot (m.getLocalBounds()), stream);
+    }
+    if (auto* b = find (m, "Practice"))
+        check (m.getLocalBounds().contains (b->getBounds()) && b->getWidth() >= 34, "Practice: the button fits the phone's top bar");
+    m.setSize (1240, 640);
+    if (auto* shown = m.practicePanel())
+        delete shown->getTopLevelComponent();
+    pump (60);
+    check (m.practicePanel() == nullptr && ! p.isActive(), "... and closes, leaving the sound as it was");
+    language::choose (language::Choice::korean);
+    m.retranslate();
 }
 
 static void testUi (const juce::File& snapshots)
@@ -1825,6 +2125,7 @@ static void testUi (const juce::File& snapshots)
             pump (50);
             m.showAbout();
         }
+        testPracticeUi (e, m, t.folder, snapshots);
         e.stop();
     }
     language::choose (language::Choice::automatic);
@@ -2437,6 +2738,10 @@ int main (int argc, char* argv[])
         return deviceCheck (args[2].unquoted(), args[3].unquoted(), args[4].getIntValue(), args[5].unquoted());
     if (args.size() >= 3 && args[1] == "midi-monitor")
         return midiMonitor (args[2].getIntValue(), args.size() > 3 ? juce::File::getCurrentWorkingDirectory().getChildFile (args[3].unquoted()) : juce::File());
+   #if PEDALO_SEPARATION
+    if (args.size() >= 4 && args[1] == "separate")
+        return separateCommand (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), juce::File::getCurrentWorkingDirectory().getChildFile (args[3].unquoted()));
+   #endif
     if (args.size() >= 3 && args[1] == "scan-installed")
         return scanInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()));
     if (args.size() >= 4 && args[1] == "lifecycle")
@@ -2472,6 +2777,10 @@ int main (int argc, char* argv[])
     group ("plugin", testPlugin);
     group ("tuner", testTuner);
     group ("ui", [&] { testUi (snapshots); });
+    group ("practice", testPractice);
+   #if PEDALO_SEPARATION
+    group ("separator", testSeparator);
+   #endif
     group ("bench", bench);
     std::cout << checks - failures << "/" << checks << " passed" << std::endl;
     return failures == 0 && checks > 0 ? 0 : 1;

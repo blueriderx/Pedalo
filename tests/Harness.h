@@ -87,3 +87,6 @@ void loadFileChain (Session& s)
 
 void testEffects(); // EffectTests.cpp
 void testBuiltInRigs(); // AmpTests.cpp
+void testPractice(); // PracticeTests.cpp
+void testSeparator(); // SeparatorTests.cpp
+int separateCommand (const juce::File& data, const juce::File& song);

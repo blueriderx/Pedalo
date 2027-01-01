@@ -2,6 +2,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include "Block.h"
 #include "PitchDetector.h"
+#include "practice/Practice.h"
 
 /** Runs the chain: input gain -> blocks -> mute -> output gain. Blocks in lanes A and B run side by
     side, up to the MixBlock after them; the order in the list is shared, A, B, mix, shared.
@@ -32,6 +33,8 @@ public:
     // Peaks since the last read
     std::atomic<float> inputPeak { 0 }, outputPeak { 0 };
     std::atomic<int> deviceLatencySamples { 0 };
+
+    Practice practice { bpm }; // after the output level, before the ceiling
 
     /** The whole signal path; public so that tests can drive it without a sound card. */
     void process (const float* const* in, int numIn, float* const* out, int numOut, int numSamples) noexcept;

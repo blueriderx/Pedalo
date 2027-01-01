@@ -12,7 +12,7 @@ class MidiController : public juce::ChangeBroadcaster,
                        private juce::AsyncUpdater
 {
 public:
-    enum Action { nextPreset, previousPreset, tuner, mute, numActions };
+    enum Action { nextPreset, previousPreset, tuner, mute, looperPress, looperStop, backingPlay, rhythmPlay, record, numActions }; // new ones go last: saved by name, shown in this order
 
     explicit MidiController (Session&);
     ~MidiController() override;

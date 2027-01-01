@@ -4,6 +4,7 @@
 #include "AudioPanel.h"
 #include "BlockCard.h"
 #include "MidiPanel.h"
+#include "PracticePanel.h"
 #include "session/PluginScanner.h"
 
 /** Everything that lives in the app's data folder. */
@@ -15,6 +16,7 @@ struct AppFolders
     juce::File midi() const { return root.getChildFile ("midi.xml"); }
     juce::File audio() const { return root.getChildFile ("audio.xml"); }
     juce::File settings() const { return root.getChildFile ("settings.xml"); }
+    juce::File practice() const { return root.getChildFile ("practice.xml"); }
     juce::File loadingMarker() const { return root.getChildFile ("loading.marker"); }
     juce::File presets() const { return root.getChildFile ("Presets"); }
     juce::File factoryPresets() const { return root.getChildFile ("Factory Presets"); }
@@ -58,6 +60,10 @@ public:
     void showAudioSettings();
     void showMidiSettings();
     void showAbout();
+    void showPractice();
+    PracticeHost& practice() { return practiceHost; }
+    PracticePanel* practicePanel() const; // in the practice window, if it is open
+    void finishRecording (std::function<void()> then) { practiceHost.stopRecording (std::move (then)); }
     bool closeSheet(); // the one in front, if any (phones)
     void retranslate();
     std::function<void()> onLanguageChanged; // after everything has been translated
@@ -130,8 +136,9 @@ private:
     PluginScanner& scanner;
     MidiController& midi;
     const AppFolders folders;
+    PracticeHost practiceHost; // lives on when the window closes
 
-    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton; // texts: retranslate()
+    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, practiceButton; // texts: retranslate()
     juce::ComboBox presetBox, inputBox;
     style::Knob inputKnob, outputKnob, bpmKnob;
     LevelMeter inputMeter, outputMeter;
@@ -150,7 +157,7 @@ private:
     juce::Array<juce::File> presetFiles; // those that come with the app, then the player's
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
-    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow; // windows, or Sheets on phones
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, practiceWindow; // windows, or Sheets on phones
     juce::Image stage; // the backdrop
     juce::Rectangle<int> dock; // the plate behind the controls of the whole rig
     juce::BorderSize<int> insets; // what the notch and the home indicator cover

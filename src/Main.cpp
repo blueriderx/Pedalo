@@ -50,14 +50,23 @@ public:
         if (rig != nullptr)
             rig->save();
         exitWithin (10000);
-        quit();
+        if (rig != nullptr)
+            rig->main->finishRecording ([] { quit(); }); // the take's files closed and its Mix.wav written
+        else
+            quit();
     }
 
     void suspended() override
     {
         // Phones end background apps without asking: this is the last chance to save.
         if (rig != nullptr)
+        {
             rig->save();
+           #if JUCE_IOS || JUCE_ANDROID
+            if (auto* d = rig->devices.getCurrentAudioDevice(); d == nullptr || ! d->isPlaying() || ! rig->engine.isRunning())
+                rig->main->finishRecording ({});
+           #endif
+        }
     }
 
     void resumed() override
@@ -160,6 +169,8 @@ private:
 
             if (const auto xml = juce::parseXML (folders.midi()))
                 midi.fromXml (*xml);
+            if (const auto xml = juce::parseXML (folders.practice()))
+                engine.practice.fromTree (juce::ValueTree::fromXml (*xml));
             main = std::make_unique<MainComponent> (session, devices, plugins, scanner, midi, folders);
             main->setMuted (engine.muted);
             main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
@@ -215,6 +226,8 @@ private:
                 session.savePreset (folders.session());
             folders.loadingMarker().deleteFile();
             saveSettings();
+            if (const auto xml = engine.practice.toTree().createXml())
+                xml->writeTo (folders.practice());
         }
 
         void saveSettings()

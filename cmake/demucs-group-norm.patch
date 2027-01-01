@@ -1,0 +1,144 @@
+diff --git a/src/layers.cpp b/src/layers.cpp
+index c13d023..a01cac3 100644
+--- a/src/layers.cpp
++++ b/src/layers.cpp
+@@ -5,92 +5,69 @@
+ #include "tensor.hpp"
+ #include <Eigen/Dense>
+ #include <unsupported/Eigen/CXX11/Tensor>
+-
+-Eigen::Tensor3dXf demucscpp::group_norm(const Eigen::Tensor3dXf &x,
+-                                        const Eigen::Tensor1dXf &weight,
+-                                        const Eigen::Tensor1dXf &b,
+-                                        int num_groups, float eps)
++#include <unsupported/Eigen/SpecialFunctions> // Pedalo: erf() below
++
++// Pedalo: the same sums as before, but walked in memory order (several times faster).
++template <typename Activation>
++static Eigen::Tensor3dXf
++group_norm_in_order(const Eigen::Tensor3dXf &x, const Eigen::Tensor1dXf &weight,
++                    const Eigen::Tensor1dXf &bias, int num_groups, float eps,
++                    Activation activation)
+ {
+-    int freq = x.dimension(0);
+-    int channels = x.dimension(1);
+-    int width = x.dimension(2);
+-
++    const Eigen::Index freq = x.dimension(0), channels = x.dimension(1),
++                       width = x.dimension(2),
++                       group_size = channels / num_groups;
+     Eigen::Tensor3dXf y_out(freq, channels, width);
+     y_out.setZero();
++    const float count = (float)(group_size * width);
+ 
+-    int group_size = channels / num_groups;
+-
+-    for (int i = 0; i < freq; ++i)
++    for (int g = 0; g < num_groups; ++g)
+     {
+-        for (int g = 0; g < num_groups; ++g)
++        const Eigen::Index start = g * group_size, end = start + group_size;
++        Eigen::ArrayXf mean = Eigen::ArrayXf::Zero(freq), var = mean;
++        const auto column = [&](Eigen::Index c, Eigen::Index w)
+         {
+-            int start = g * group_size;
+-            int end = (g + 1) * group_size;
+-
+-            Eigen::Tensor3dXf slice =
+-                x.slice(Eigen::array<int, 3>{i, start, 0},
+-                        Eigen::array<int, 3>{1, group_size, width});
+-            Eigen::Tensor<float, 0> mean_tensor = slice.mean();
+-            float mean = mean_tensor(0);
+-            float var = demucscpp::calculate_variance(slice, mean);
+-
+-            for (int c = start; c < end; ++c)
+-            {
+-                for (int w = 0; w < width; ++w)
+-                {
+-                    float norm_val = (x(i, c, w) - mean) / std::sqrt(var + eps);
+-                    y_out(i, c, w) = norm_val * weight(c) + b(c);
+-                }
+-            }
+-        }
++            return Eigen::Map<const Eigen::ArrayXf>(
++                x.data() + freq * (c + channels * w), freq);
++        };
++        for (Eigen::Index w = 0; w < width; ++w)
++            for (Eigen::Index c = start; c < end; ++c)
++                mean += column(c, w);
++        mean /= count;
++        for (Eigen::Index w = 0; w < width; ++w)
++            for (Eigen::Index c = start; c < end; ++c)
++                var += (column(c, w) - mean).square();
++        const Eigen::ArrayXf scale = (var / (count - 1.0f) + eps).sqrt().inverse();
++        for (Eigen::Index w = 0; w < width; ++w)
++            for (Eigen::Index c = start; c < end; ++c)
++                activation(Eigen::Map<Eigen::ArrayXf>(
++                               y_out.data() + freq * (c + channels * w), freq),
++                           (column(c, w) - mean) * scale * weight(c) + bias(c));
+     }
+-
+     return y_out;
+ }
+ 
++Eigen::Tensor3dXf demucscpp::group_norm(const Eigen::Tensor3dXf &x,
++                                         const Eigen::Tensor1dXf &weight,
++                                         const Eigen::Tensor1dXf &b,
++                                         int num_groups, float eps)
++{
++    return group_norm_in_order(x, weight, b, num_groups, eps,
++                               [](auto out, const auto &v) { out = v; });
++}
++
+ Eigen::Tensor3dXf
+ demucscpp::group_norm_fused_gelu(const Eigen::Tensor3dXf &x,
+                                  const Eigen::Tensor1dXf &weight,
+                                  const Eigen::Tensor1dXf &bias, float eps)
+ {
+-    int freq = x.dimension(0);
+-    int channels = x.dimension(1);
+-    int width = x.dimension(2);
+-
+-    Eigen::Tensor3dXf y_out(freq, channels, width);
+-    y_out.setZero();
+-
+-    // Normalizing over the entire channel since num_groups is always 1
+-    for (int i = 0; i < freq; ++i)
+-    {
+-        // Calculate mean and variance for the entire channel
+-        Eigen::Tensor2dXf slice = x.chip<0>(i);
+-        Eigen::Tensor<float, 0> mean_tensor = slice.mean();
+-        float mean = mean_tensor(0);
+-        float var = demucscpp::calculate_variance(slice, mean);
+-
+-        for (int c = 0; c < channels; ++c)
++    return group_norm_in_order(
++        x, weight, bias, 1, eps,
++        [](auto out, const auto &v)
+         {
+-            for (int w = 0; w < width; ++w)
+-            {
+-                // Normalize
+-                float norm_val = (x(i, c, w) - mean) / std::sqrt(var + eps);
+-
+-                // Apply GroupNorm weight and bias
+-                norm_val = norm_val * weight(c) + bias(c);
+-
+-                // Apply GeLU activation
+-                float activated_val =
+-                    0.5f * norm_val *
+-                    (1.0f + std::erf(norm_val / std::sqrt(2.0f)));
+-
+-                // Assign the activated value back to the tensor
+-                y_out(i, c, w) = activated_val;
+-            }
+-        }
+-    }
+-
+-    return y_out;
++            out = v;
++            out = 0.5f * out * (1.0f + (out / std::sqrt(2.0f)).erf());
++        });
+ }
+ 
+ Eigen::Tensor3dXf demucscpp::glu(const Eigen::Tensor3dXf &x, const int dim)

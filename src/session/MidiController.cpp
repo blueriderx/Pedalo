@@ -1,6 +1,7 @@
 #include "MidiController.h"
 
-static const char* const actionIds[] { "next", "previous", "tuner", "mute" };
+static const char* const actionIds[] { "next", "previous", "tuner", "mute", "looperPress", "looperStop", "backingPlay", "rhythmPlay", "record" };
+static_assert (std::size (actionIds) == MidiController::numActions);
 
 MidiController::MidiController (Session& s) : session (s)
 {
@@ -91,7 +92,8 @@ void MidiController::process (const Event& e)
     for (int a = 0; a < numActions; ++a)
         if (actions[(size_t) a] == e.trigger)
         {
-            const auto isStep = a == nextPreset || a == previousPreset;
+            // Each press of these does something again, so a bounce must not count twice; toggles get a state to settle on.
+            const auto isStep = a == nextPreset || a == previousPreset || a == looperPress || a == looperStop;
             if (onAction && ! (isStep && bounced))
                 onAction ((Action) a, latch ? std::optional (e.pressed) : std::nullopt);
             return;

@@ -74,6 +74,7 @@ void Engine::start (AudioSpec s)
     inGain.setCurrentAndTargetValue (Decibels::decibelsToGain (inputGainDb.load()));
     outGain.setCurrentAndTargetValue (0.0f);
     fade = 1;
+    practice.prepare (s);
     running = true;
 }
 
@@ -89,7 +90,11 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     start ({ device->getCurrentSampleRate(), juce::jmax (16, device->getCurrentBufferSizeSamples()) });
 }
 
-void Engine::audioDeviceStopped() { stop(); }
+void Engine::audioDeviceStopped()
+{
+    practice.recorder.deviceStopped();
+    stop();
+}
 
 void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext&)
 {
@@ -133,12 +138,16 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
 
         const auto silent = muted.load (std::memory_order_relaxed) || tunerActive.load (std::memory_order_relaxed);
         outGain.setTargetValue (silent ? 0.0f : Decibels::decibelsToGain (outputGainDb.load (std::memory_order_relaxed)));
-        peak = 0;
         for (int i = 0; i < n; ++i)
         {
             const auto g = outGain.getNextValue();
             l[i] *= g;
             r[i] *= g;
+        }
+        practice.process (l, r, source != nullptr ? source + pos : nullptr, n);
+        peak = 0;
+        for (int i = 0; i < n; ++i)
+        {
             peak = juce::jmax (peak, std::abs (l[i]), std::abs (r[i]));
             // A hard ceiling, for the sake of ears and speakers.
             l[i] = juce::jlimit (-1.0f, 1.0f, l[i]);
