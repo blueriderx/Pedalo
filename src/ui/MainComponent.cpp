@@ -1327,7 +1327,10 @@ void MainComponent::refreshUpdate()
         return;
     const auto state = updater->state();
     // A take in progress, or minutes of splitting a song, come first
-    const auto busy = session.engine.practice.recorder.isRecording() || practiceHost.separator.state() == Separator::State::separating;
+    auto busy = session.engine.practice.recorder.isRecording();
+   #if PEDALO_SEPARATION
+    busy = busy || practiceHost.separator.state() == Separator::State::separating;
+   #endif
     if (state == Updater::State::ready && ! busy && ! updateStarted && updater->install())
     {
         updateStarted = true;
