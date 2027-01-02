@@ -279,6 +279,48 @@ static void testNam()
         checkNear (maxDifference (out, reference), 0, 2e-4, juce::String (name) + " is independent of the block size");
     }
 
+    // The smaller model inside an A2 file
+    for (auto* name : { "A2.nam", "slimmable_container.nam", "slimmable_wavenet.nam", "wavenet_a1_standard.nam" })
+    {
+        std::vector<float> outs[3];
+        double ms[3] {};
+        bool light = false, has = false;
+        for (int k = 0; k < 3; ++k) // full, light, light after another device was chosen
+        {
+            std::string error;
+            auto m = NamModel::load (toPath (models.getChildFile (name)), error);
+            if (m == nullptr)
+                break;
+            m->setLight (k > 0);
+            if (k == 2)
+                m->prepare (m->info().sampleRate, 512);
+            m->prepare (m->info().sampleRate, 64);
+            light = m->isLight();
+            has = m->info().hasLight;
+            outs[k].resize (in.size());
+            for (size_t pos = 0; pos < in.size(); pos += 64)
+                m->process (in.data() + pos, outs[k].data() + pos, 64);
+            ms[k] = 1e9;
+            std::vector<float> again (in.size());
+            for (int pass = 0; pass < 5; ++pass) // the quickest: other programs run as well
+            {
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+                for (size_t pos = 0; pos < in.size(); pos += 64)
+                    m->process (in.data() + pos, again.data() + pos, 64);
+                ms[k] = juce::jmin (ms[k], juce::Time::getMillisecondCounterHiRes() - start);
+            }
+        }
+        const auto finite = ! outs[1].empty() && std::all_of (outs[1].begin(), outs[1].end(), [] (float x) { return std::isfinite (x); });
+        const auto difference = maxDifference (outs[0], outs[1]);
+        if (juce::String (name) == "wavenet_a1_standard.nam")
+            check (! has && ! light && difference == 0, juce::String (name) + " has no light version and stays as it is");
+        else
+            check (has && light && finite && difference > 1e-5, juce::String (name) + " has a light version: " + juce::String (ms[0], 1) + " ms becomes " + juce::String (ms[1], 1));
+        checkNear (maxDifference (outs[1], outs[2]), 0, 1e-5, juce::String (name) + " light sounds the same after the device changed");
+        if (juce::String (name) == "A2.nam")
+            check (ms[1] < ms[0] * 0.7, "A2 LIGHT takes clearly less time than FULL");
+    }
+
     // At other device rates the model must still sound the same: compare harmonics against 48 kHz.
     const auto harmonics = [] (double sr)
     {
@@ -733,6 +775,18 @@ static void testSession()
         t.folder.getChildFile ("bad.pedalo").replaceWithText ("garbage");
         check (! s.loadPreset (t.folder.getChildFile ("bad.pedalo")) && s.blocks().size() == 1, "A damaged preset is refused and changes nothing");
 
+        {
+            const auto a2 = s.addFile (models.getChildFile ("A2.nam"));
+            const auto isLight = [&] { const auto b = std::dynamic_pointer_cast<NamBlock> (s.find (a2)); return b != nullptr && b->getModel() != nullptr && b->getModel()->isLight(); };
+            s.setLightNam (true); // while it is loading
+            pumpUntil ([&] { return ! s.isLoading() && isLight(); }, 20000);
+            check (isLight(), "NAM LIGHT reaches a model that was still loading");
+            s.find (a2)->param ("input")->set (3);
+            s.setLightNam (false);
+            pumpUntil ([&] { return ! s.isLoading(); }, 20000);
+            check (! isLight() && s.find (a2)->param ("input")->get() == 3.0f, "Back to FULL, with its settings kept");
+            s.remove (a2);
+        }
         s.addFile (models.getChildFile ("A2.nam")); // left loading on purpose: shutting down must cope
     }
     pump (50);
@@ -1092,6 +1146,106 @@ static void testPlugin()
         settle (e);
         checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.1, 1e-3, "The power button revives it");
 
+        {
+            // Another plug-in in the same place: a copy of the same file, which is another one to the host
+            auto other = list.getTypes()[0];
+            const auto copy = t.folder.getChildFile ("Other.vst3");
+            const juce::File original (other.fileOrIdentifier);
+            check (original.isDirectory() ? original.copyDirectoryTo (copy) : original.copyFileTo (copy), "Copies the fixture");
+            for (auto& f : copy.findChildFiles (juce::File::findFiles, true, original.getFileName()))
+                f.moveFileTo (f.getSiblingFile ("Other.vst3")); // the module in a bundle has the bundle's name
+            other.fileOrIdentifier = copy.getFullPathName();
+            auto gone = other;
+            gone.fileOrIdentifier = t.folder.getChildFile ("Gone.vst3").getFullPathName();
+            gone.name = "Gone";
+
+            const auto before = s.find (id);
+            const auto place = s.indexOf (id);
+            const auto count = s.blocks().size();
+            s.changePlugin (id, gone);
+            check (s.isLoading() && s.find (id) == before, "The old plug-in stays while another one loads");
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            settle (e);
+            checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.1, 1e-3, "... and plays on if that fails");
+            check (s.find (id) == before && before->error.startsWith ("Gone: "), "... which the card says: " + before->error);
+
+            s.changePlugin (id, list.getTypes()[0]);
+            check (! s.isLoading() && s.find (id) == before, "Choosing the same one leaves it and its settings alone");
+
+            s.changePlugin (id, other);
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            settle (e);
+            check (s.indexOf (id) == place && s.blocks().size() == count && dynamic_cast<PluginBlock&> (*s.find (id)).description.fileOrIdentifier == other.fileOrIdentifier && s.find (id)->error.isEmpty(), "Another plug-in takes its place " + s.find (id)->error);
+            checkNear (amplitude (run (e, in, 64), 1000, 48000, 12000), 0.2, 1e-3, "... with settings of its own, and is heard");
+
+            s.setBypassed (id, true);
+            s.changePlugin (id, list.getTypes()[0]);
+            pumpUntil ([&] { return ! s.isLoading(); }, 10000);
+            check (s.find (id)->bypassed && dynamic_cast<PluginBlock&> (*s.find (id)).description.fileOrIdentifier == list.getTypes()[0].fileOrIdentifier, "A block that is off stays off");
+            s.setBypassed (id, false);
+
+            // On the card: a click on the case or the arrow asks for another one, the wide button opens the editor
+            struct Host : BlockCard::Listener
+            {
+                void cardDragged (BlockCard&, const juce::MouseEvent&, bool) override {}
+                void openEditor (int) override { ++opened; }
+                void choosePlugin (BlockCard&) override { ++chosen; }
+                int opened = 0, chosen = 0;
+            } host;
+            BlockCard card (s, s.find (id), host);
+            card.setSize (BlockCard::widthFor (*card.block), BlockCard::heightFor (*card.block));
+            const auto press = [&] (juce::ModifierKeys mods)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                const juce::Point<float> p { 100, 120 };
+                card.mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, mods, 0, 0, 0, 0, 0, &card, &card, now, p, now, 1, false));
+            };
+            press (juce::ModifierKeys::leftButtonModifier);
+            check (host.chosen == 1 && host.opened == 0, "A click on a plug-in's card asks for another plug-in");
+            press (juce::ModifierKeys::rightButtonModifier);
+            check (host.chosen == 1, "... a right click doesn't");
+            juce::Array<juce::TextButton*> buttons;
+            for (auto* c : card.getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getY() > 30)
+                    buttons.add (b);
+            check (buttons.size() == 2 && ! buttons[0]->getBounds().intersects (buttons[1]->getBounds()) && card.getLocalBounds().contains (buttons[0]->getBounds().getUnion (buttons[1]->getBounds())), "Both of its buttons fit side by side");
+            for (auto* b : buttons)
+                b->onClick();
+            check (host.chosen == 2 && host.opened == 1, "One opens the editor, the other asks for another plug-in");
+
+            // The same for NAM and IR blocks, which list the files of their folder
+            const auto folder = t.folder.getChildFile ("IRs");
+            folder.createDirectory();
+            juce::AudioBuffer<float> impulse (1, 64);
+            impulse.clear();
+            impulse.setSample (0, 0, 1);
+            for (auto* name : { "10.wav", "2.wav", "1.wav" })
+                writeWav (folder.getChildFile (name), impulse, 48000);
+            folder.getChildFile ("notes.txt").replaceWithText ("x");
+            const auto ir = s.addFile (folder.getChildFile ("2.wav"));
+            const auto nam = s.addFile (models.getChildFile ("wavenet_a1_standard.nam"));
+            pumpUntil ([&] { return ! s.isLoading(); }, 20000);
+            juce::StringArray listed;
+            for (auto& f : Session::filesBeside (*s.find (ir)))
+                listed.add (f.getFileName());
+            check (listed.joinIntoString (" ") == "1.wav 2.wav 10.wav", "The files beside an IR are listed in order: " + listed.joinIntoString (" "));
+            check (Session::filesBeside (*s.find (nam)).contains (models.getChildFile ("wavenet_a1_standard.nam")), "... and those beside a NAM model");
+            for (auto other2 : { nam, ir })
+            {
+                BlockCard file (s, s.find (other2), host);
+                file.setSize (BlockCard::widthFor (*file.block), BlockCard::heightFor (*file.block));
+                file.addToDesktop (0);
+                file.setVisible (true);
+                const auto now = juce::Time::getCurrentTime();
+                file.mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 20, 90 }, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, &file, &file, now, { 20, 90 }, now, 1, false));
+                check (juce::PopupMenu::dismissAllActiveMenus(), "A click on its card offers them: " + s.find (other2)->displayName());
+                pump (50);
+            }
+            s.remove (ir);
+            s.remove (nam);
+            settle (e);
+        }
+
         // A plug-in in a modal loop of its own: others may be removed, but nothing may be deleted under it
         PluginReaper::graceMs = 200;
         pumpUntil ([] { return PluginReaper::numWaiting() == 0; }, 5000);
@@ -1242,6 +1396,42 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
                 }
             }
         }
+    }
+    // Tempo and key of a song: A minor chords at 120
+    {
+        const auto known = folder.getChildFile ("known.wav");
+        juce::AudioBuffer<float> b (2, 48000 * 16);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const auto root = (i / 96000) % 4 == 1 ? 146.83 : (i / 96000) % 4 == 3 ? 164.81 : 110.0; // i iv i v
+                float v = 0;
+                for (auto ratio : { 1.0, 1.18921, 1.49831 })
+                    v += 0.1f * (float) std::sin (juce::MathConstants<double>::twoPi * root * ratio * i / 48000);
+                b.setSample (ch, i, v * (float) std::exp (-(i % 24000) / 8000.0));
+            }
+        writeWav (known, b, 48000);
+        host.load ({ known });
+        check (loaded() && pumpUntil ([&] { return ! p.player.isAnalysing(); }, 10000), "Practice: the song is analysed after loading");
+        for (auto lang : { language::Choice::korean, language::Choice::english })
+            for (auto width : { 360, 1212 })
+            {
+                language::choose (lang);
+                PracticePanel panel (host, PracticePanel::backing);
+                panel.setSize (width, 640);
+                pump (60);
+                for (auto& x : PracticePanel::cutOff (panel))
+                    problems.add ("tempo " + juce::String (width) + ": " + x);
+                juce::StringArray shown;
+                texts (panel, shown);
+                if (! shown.joinIntoString ("\n").contains ("120 BPM") || ! shown.joinIntoString ("\n").contains ("Am"))
+                    problems.add ("no tempo or key at " + juce::String (width) + " (" + p.player.analysis().heard (1, 0) + ")");
+                if (find (panel, lang == language::Choice::korean ? juce::String (juce::CharPointer_UTF8 ("\xed\x85\x9c\xed\x8f\xac \xec\x93\xb0\xea\xb8\xb0 \xe2\x96\xbe")) : juce::String (juce::CharPointer_UTF8 ("Use tempo \xe2\x96\xbe"))) == nullptr)
+                    problems.add ("no tempo button at " + juce::String (width));
+                save (panel, "practice-tempo-" + juce::String (lang == language::Choice::korean ? "ko-" : "en-") + juce::String (width));
+            }
+        host.load ({ song, bass });
+        loaded();
     }
     check (problems.isEmpty(), "Practice: no text is cut off in either language, window or phone: " + problems.joinIntoString (" | "));
     check (korean.isEmpty(), "Practice: no Korean is left in English: " + korean.joinIntoString (" | "));
@@ -1578,6 +1768,177 @@ static void testUpdateUi (Engine& e, MainComponent& m, const juce::File& folder,
     check (launches == 1 && quits == 1, "... then starts the installer once and closes the app");
     m.setUpdater (nullptr, true);
     m.onUpdateStarted = {};
+}
+
+//==============================================================================
+/** Sound devices that only exist here: "Box A" (4 inputs, 6 outputs) and "Box B" (1 and 2), each for both directions. */
+struct FakeDevice : juce::AudioIODevice
+{
+    explicit FakeDevice (const juce::String& n) : AudioIODevice (n, "Fake"), big (n == "Box A") {}
+    static juce::StringArray numbered (const juce::String& word, int n)
+    {
+        juce::StringArray names;
+        for (int i = 0; i < n; ++i)
+            names.add (word + " " + juce::String (i + 1));
+        return names;
+    }
+    juce::StringArray getOutputChannelNames() override { return numbered ("OUT", big ? 6 : 2); }
+    juce::StringArray getInputChannelNames() override { return numbered ("IN", big ? 4 : 1); }
+    juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0, 96000.0 }; }
+    juce::Array<int> getAvailableBufferSizes() override { return { 64, 128, 256 }; }
+    int getDefaultBufferSize() override { return 128; }
+    juce::String open (const juce::BigInteger& i, const juce::BigInteger& o, double r, int b) override
+    {
+        ins = i;
+        outs = o;
+        ins.setRange (getInputChannelNames().size(), 64, false);
+        outs.setRange (getOutputChannelNames().size(), 64, false);
+        rate = r;
+        size = b;
+        opened = true;
+        return {};
+    }
+    void close() override { opened = playing = false; }
+    bool isOpen() override { return opened; }
+    void start (juce::AudioIODeviceCallback* c) override
+    {
+        callback = c;
+        if (c != nullptr)
+            c->audioDeviceAboutToStart (this);
+        playing = true;
+    }
+    void stop() override
+    {
+        if (std::exchange (playing, false) && callback != nullptr)
+            callback->audioDeviceStopped();
+    }
+    bool isPlaying() override { return playing; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return size; }
+    double getCurrentSampleRate() override { return rate; }
+    int getCurrentBitDepth() override { return 24; }
+    juce::BigInteger getActiveOutputChannels() const override { return outs; }
+    juce::BigInteger getActiveInputChannels() const override { return ins; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+    bool hasControlPanel() const override { return big; }
+
+    const bool big;
+    bool opened = false, playing = false;
+    juce::BigInteger ins, outs;
+    double rate = 48000;
+    int size = 128;
+    juce::AudioIODeviceCallback* callback = nullptr;
+};
+
+struct FakeDevices : juce::AudioDeviceManager
+{
+    struct Type : juce::AudioIODeviceType
+    {
+        Type() : AudioIODeviceType ("Fake") {}
+        void scanForDevices() override {}
+        juce::StringArray getDeviceNames (bool) const override { return { "Box A", "Box B" }; }
+        int getDefaultDeviceIndex (bool) const override { return 0; }
+        int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? getDeviceNames (false).indexOf (d->getName()) : -1; }
+        bool hasSeparateInputsAndOutputs() const override { return false; }
+        juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return new FakeDevice (o.isNotEmpty() ? o : i); }
+    };
+    void createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& types) override { types.add (new Type()); }
+};
+
+static void testAudioPanel (const std::function<void (juce::Component&, const juce::String&)>& save)
+{
+    Engine e;
+    FakeDevices devices;
+    {
+        Session s (e);
+        check (devices.initialise (2, 2, nullptr, true).isEmpty(), "The made-up sound device opens");
+        devices.addAudioCallback (&e);
+        AudioPanel panel (devices, s);
+        const auto box = [&] (const juce::String& title) -> juce::ComboBox&
+        {
+            for (auto* c : panel.getChildren())
+                if (auto* v = dynamic_cast<juce::Viewport*> (c))
+                    for (auto* x : v->getViewedComponent()->getChildren())
+                        if (auto* b = dynamic_cast<juce::ComboBox*> (x); b != nullptr && b->getTitle() == title)
+                            return *b;
+            std::abort();
+        };
+        const auto button = [&] (const juce::String& words) -> juce::TextButton&
+        {
+            for (auto* c : panel.getChildren())
+                if (auto* v = dynamic_cast<juce::Viewport*> (c))
+                    for (auto* x : v->getViewedComponent()->getChildren())
+                        if (auto* b = dynamic_cast<juce::TextButton*> (x); b != nullptr && b->getButtonText() == words)
+                            return *b;
+            std::abort();
+        };
+        const auto pick = [&] (const juce::String& title, int id) { box (title).setSelectedId (id, juce::sendNotificationSync); };
+        const auto device = [&] { return dynamic_cast<FakeDevice*> (devices.getCurrentAudioDevice()); };
+        const juce::String input ("Input (guitar)"), output ("Output");
+
+        check (box ("Device").getText() == "Box A" && box (input).getNumItems() == 4 && box (output).getNumItems() == 3, "Lists the device, each of its inputs, and its outputs in pairs");
+        check (box (input).getText().contains ("IN 1") && box (output).getText().contains ("OUT 1 / OUT 2"), "... and shows those in use: " + box (output).getText());
+        pick (input, 4);
+        check (device()->ins[3] && e.inputChannel == 1 && box (input).getSelectedId() == 4, "Choosing input 4 opens it, and the engine listens to it");
+        pick (input, 3);
+        check (device()->ins[2] && e.inputChannel == 0 && box (input).getSelectedId() == 3, "... and input 3, which was open already");
+        pick (output, 5);
+        check (device()->outs[4] && device()->outs[5] && device()->outs.countNumberOfSetBits() == 2 && box (output).getSelectedId() == 5, "Outputs 5 and 6 play instead of 1 and 2");
+        pick ("Sample rate", 96000);
+        pick ("Buffer", 64);
+        check (device()->rate == 96000 && device()->size == 64 && e.getSpec().sampleRate == 96000 && e.getSpec().maxBlock == 64, "Rate and buffer reach the engine");
+        check (box ("Buffer").getText() == "64 samples (0.7 ms)", "The buffer is shown in milliseconds too: " + box ("Buffer").getText());
+        check (device()->ins[2] && device()->outs[4], "... without losing the channels");
+
+        for (int i = 0; i < 3; ++i)
+            panel.showInput (0.1f);
+        save (panel, "en-audio-device");
+        button ("Audio engine ON").onClick();
+        check (devices.getCurrentAudioDevice() == nullptr && ! e.isRunning() && ! box (input).isEnabled(), "The engine can be switched off");
+        save (panel, "en-audio-off");
+        button ("Audio engine OFF").onClick();
+        check (device() != nullptr && e.isRunning() && device()->ins[2] && device()->outs[4] && device()->rate == 96000 && e.inputChannel == 0, "... and on again, as it was");
+        button ("Reset device").onClick();
+        check (device() != nullptr && device()->outs[4] && device()->size == 64, "Resetting the device keeps its settings");
+
+        button ("NAM A2 LIGHT").onClick();
+        check (s.isNamLight() && button ("NAM A2 LIGHT").getToggleState() && ! button ("NAM A2 FULL").getToggleState(), "NAM LIGHT can be chosen");
+        button ("NAM A2 FULL").onClick();
+        check (! s.isNamLight(), "... and FULL again");
+
+        pick ("Device", 2);
+        check (device()->getName() == "Box B" && box (input).getNumItems() == 1 && box (output).getText().contains ("OUT 1"), "Another device starts with its own channels");
+
+        // Everything inside, nothing on top of anything else; also on a phone
+        for (auto width : { 680, 360 })
+        {
+            panel.setSize (width, 620);
+            juce::StringArray bad;
+            for (auto* c : panel.getChildren())
+                if (auto* v = dynamic_cast<juce::Viewport*> (c))
+                {
+                    const auto& all = v->getViewedComponent()->getChildren();
+                    for (auto* a : all)
+                        for (auto* b : all)
+                            if (a->isVisible() && b->isVisible() && (! v->getViewedComponent()->getLocalBounds().contains (a->getBounds()) || (a != b && a->getBounds().intersects (b->getBounds()))))
+                                bad.addIfNotAlreadyThere (a->getBounds().toString());
+                }
+            check (bad.isEmpty(), "Audio settings fit " + juce::String (width) + " px: " + bad.joinIntoString (" | "));
+            save (panel, "en-audio-" + juce::String (width));
+        }
+        const auto was = language::choice();
+        language::choose (language::Choice::korean);
+        pick ("Device", 1);
+        {
+            AudioPanel korean (devices, s);
+            korean.showInput (0.05f);
+            save (korean, "ko-audio");
+        }
+        language::choose (was);
+    }
+    devices.removeAudioCallback (&e);
+    devices.closeAudioDevice();
 }
 
 static void testUi (const juce::File& snapshots)
@@ -2279,10 +2640,11 @@ static void testUi (const juce::File& snapshots)
             check (AudioPanel::advice ("ASIO", 1, true).contains ("Control Panel") && ! AudioPanel::advice ("ASIO", 8, true).contains ("Control Panel")
                        && AudioPanel::advice ("Windows Audio", 8, true).contains ("ASIO") && ! AudioPanel::advice ("CoreAudio", 8, false).contains ("ASIO"), "Buffer size advice fits the device");
             {
-                AudioPanel audio (devices);
+                AudioPanel audio (devices, s);
                 collect (audio, found);
                 save (audio, "en-audio");
             }
+            testAudioPanel (save);
             panel.setSize (560, 760);
             collect (panel, found);
             save (panel, "en-midi");

@@ -51,7 +51,12 @@ BlockPtr Session::makeBlock (BlockType type) const
     switch (type)
     {
         case BlockType::gate:   return std::make_shared<GateBlock>();
-        case BlockType::nam:    return std::make_shared<NamBlock>();
+        case BlockType::nam:
+        {
+            auto b = std::make_shared<NamBlock>();
+            b->light = lightNam;
+            return b;
+        }
         case BlockType::eq:     return std::make_shared<EqBlock>();
         case BlockType::ir:     return std::make_shared<IrBlock>();
         case BlockType::mix:    return std::make_shared<MixBlock>();
@@ -384,6 +389,8 @@ void Session::loadFile (int uid, const juce::File& f)
                 copySettings (*old, *next);
                 next->file = f;
                 s.replace (uid, next);
+                if (auto* nam = dynamic_cast<NamBlock*> (next.get()); nam != nullptr && nam->light != s.lightNam && nam->getModel()->info().hasLight)
+                    s.loadFile (uid, f); // the setting was changed meanwhile
                 return;
             }
 
@@ -396,21 +403,36 @@ void Session::loadFile (int uid, const juce::File& f)
     });
 }
 
-void Session::stepFile (int uid, int direction)
+void Session::setLightNam (bool light)
 {
-    auto block = find (uid);
-    if (block == nullptr || block->file == juce::File())
+    if (std::exchange (lightNam, light) == light)
         return;
+    for (auto& b : Engine::Blocks (chain))
+        if (auto* nam = dynamic_cast<NamBlock*> (b.get()); nam != nullptr && ! nam->loading && nam->getModel() != nullptr && nam->getModel()->info().hasLight)
+            loadFile (b->uid, b->file);
+}
 
-    auto files = block->file.getParentDirectory().findChildFiles (juce::File::findFiles, false, block->type == BlockType::nam ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
-    if (files.isEmpty())
-        return;
-
+juce::Array<juce::File> Session::filesBeside (const Block& block)
+{
+    if (block.file == juce::File())
+        return {};
+    auto files = block.file.getParentDirectory().findChildFiles (juce::File::findFiles, false, block.type == BlockType::nam ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
     struct Natural
     {
         static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); }
     } order;
     files.sort (order);
+    return files;
+}
+
+void Session::stepFile (int uid, int direction)
+{
+    auto block = find (uid);
+    if (block == nullptr)
+        return;
+    const auto files = filesBeside (*block);
+    if (files.isEmpty())
+        return;
 
     // While stepping quickly, continue from the newest request rather than from what's playing.
     const auto wanted = stepping.first == uid && block->loading ? stepping.second : block->file;
@@ -444,17 +466,34 @@ void Session::reload (int uid)
         loadFile (uid, next->file);
 }
 
-void Session::instantiate (int uid)
+void Session::changePlugin (int uid, const juce::PluginDescription& d)
+{
+    const auto old = std::dynamic_pointer_cast<PluginBlock> (find (uid));
+    if (old == nullptr)
+        return;
+    if (d.isDuplicateOf (old->description))
+    {
+        if (old->getInstance() == nullptr && ! old->loading) // choosing the one that failed is asking for another try
+            reload (uid);
+        return;
+    }
+    old->loading = true;
+    old->error.clear();
+    sendChangeMessage();
+    instantiate (uid, d);
+}
+
+void Session::instantiate (int uid, std::optional<juce::PluginDescription> other)
 {
     // Creating a plug-in can block the message thread for seconds: let "loading" be drawn first.
-    juce::Timer::callAfterDelay (40, [weak = juce::WeakReference<Session> (this), uid]
+    juce::Timer::callAfterDelay (40, [weak = juce::WeakReference<Session> (this), uid, other = std::move (other)]
     {
         if (weak != nullptr)
-            weak->instantiateNow (uid);
+            weak->instantiateNow (uid, other);
     });
 }
 
-void Session::instantiateNow (int uid)
+void Session::instantiateNow (int uid, const std::optional<juce::PluginDescription>& other)
 {
     auto block = std::dynamic_pointer_cast<PluginBlock> (find (uid));
     if (block == nullptr)
@@ -462,8 +501,8 @@ void Session::instantiateNow (int uid)
 
     const auto request = requests[uid] = ++nextRequest;
     const auto spec = engine.getSpec();
-    formats.createPluginInstanceAsync (block->description, spec.sampleRate, spec.maxBlock,
-        [weak = juce::WeakReference<Session> (this), uid, request] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
+    formats.createPluginInstanceAsync (other.value_or (block->description), spec.sampleRate, spec.maxBlock,
+        [weak = juce::WeakReference<Session> (this), uid, request, other] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
         {
             if (weak == nullptr)
                 return;
@@ -482,10 +521,13 @@ void Session::instantiateNow (int uid)
             {
                 old->loading = false;
                 old->error = problem.isNotEmpty() ? problem : tr (u8"플러그인을 불러올 수 없습니다", u8"The plug-in couldn't be loaded");
+                if (other.has_value())
+                    old->error = other->name + ": " + old->error; // the card still has the old name
                 s.changed (false);
                 return;
             }
-            auto next = std::make_shared<PluginBlock> (old->description, old->currentState(), std::move (instance));
+            auto next = other.has_value() ? std::make_shared<PluginBlock> (*other, juce::MemoryBlock(), std::move (instance))
+                                          : std::make_shared<PluginBlock> (old->description, old->currentState(), std::move (instance));
             copySettings (*old, *next);
             s.replace (uid, std::move (next));
         });

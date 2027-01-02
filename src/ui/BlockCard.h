@@ -12,11 +12,13 @@ public:
         virtual ~Listener() = default;
         virtual void cardDragged (BlockCard&, const juce::MouseEvent&, bool finished) = 0;
         virtual void openEditor (int uid) = 0;
+        virtual void choosePlugin (BlockCard&) {} // another one, for this place
     };
 
     BlockCard (Session&, BlockPtr, Listener&);
 
     juce::String details() const; // the lines under the title
+    static juce::String basis (BlockType, int model = 0); // the well-known pedal, amp or speaker behind it, if there is one
     static int widthFor (const Block&);
     static int heightFor (const Block&); // what its contents need; cards are never stretched beyond it
     void sync();    // after the block's state changed without the block being replaced
@@ -29,7 +31,7 @@ public:
     const style::Gear* picture() const { return gear; } // nullptr when the card is painted
     juce::Rectangle<int> panelArea() const; // around the knobs and buttons
 
-    juce::String getTooltip() override { return gear != nullptr || detailArea.getHeight() < 16 ? details() : juce::String(); } // otherwise it is on the case
+    juce::String getTooltip() override;
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
@@ -41,6 +43,9 @@ public:
 
 private:
     void chooseFile();
+    void showFiles();
+    void change();
+    bool canChange() const { return block->type == BlockType::plugin || isFileBlock(); } // by a click on the case
     void showMenu();
     juce::String title() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;

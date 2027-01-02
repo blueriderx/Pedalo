@@ -16,12 +16,17 @@ public:
         double sampleRate = 48000.0;
         bool hasLoudness = false;
         double loudness = 0.0;
+        bool hasLight = false; // the file holds smaller versions of the model as well
     };
 
     /** Returns nullptr and fills `error` if the file isn't a usable mono model. Never throws. */
     static std::unique_ptr<NamModel> load (const std::filesystem::path&, std::string& error);
 
     ~NamModel();
+
+    /** The smallest version in the file, for less work; the whole model where there is none. Before prepare(). */
+    void setLight (bool shouldBeLight) { light = shouldBeLight; }
+    bool isLight() const noexcept { return light && information.hasLight; }
 
     /** Allocates and prewarms: not for the audio thread. */
     void prepare (double sampleRate, int maxBlockSize);
@@ -37,4 +42,5 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
     Info information;
+    bool light = false;
 };

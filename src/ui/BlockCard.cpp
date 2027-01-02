@@ -82,6 +82,11 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         main.setEnabled (p->getInstance() != nullptr);
         main.onClick = [this, uid] { listener.openEditor (uid); };
         addAndMakeVisible (main);
+        next.setButtonText (juce::String (u8"▼"));
+        next.setTitle (tr (u8"다른 플러그인으로 바꾸기", u8"Change the plug-in"));
+        next.setTooltip (next.getTitle());
+        next.onClick = [this] { listener.choosePlugin (*this); };
+        addAndMakeVisible (next);
     }
 
     else if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
@@ -290,6 +295,43 @@ int BlockCard::widthFor (const Block& b)
     }
 }
 
+juce::String BlockCard::basis (BlockType type, int model)
+{
+    // In the order of the models in Amps.cpp
+    if (type == BlockType::amp)
+        return juce::StringArray { "Fender Twin Reverb", "Fender Bassman 5F6-A", "Marshall JCM800 2203", "Fender Deluxe Reverb", "Marshall 1959 Super Lead", "Vox AC30", "Soldano SLO-100" }[model];
+    if (type == BlockType::cabinet)
+        return juce::StringArray { "Jensen C12N", "Celestion Blue", "Celestion G12M", "Celestion Vintage 30", "", "", "", "", "Mesa" }[model];
+    switch (type)
+    {
+        case BlockType::compressor: return "MXR Dyna Comp";
+        case BlockType::wah:        return "Cry Baby";
+        case BlockType::overdrive:  return "Ibanez TS808";
+        case BlockType::distortion: return "ProCo RAT";
+        case BlockType::sustainer:  return "EHX Big Muff Pi";
+        case BlockType::fuzz:       return "Fuzz Face";
+        case BlockType::phaser:     return "MXR Phase 90";
+        case BlockType::chorus:     return "Boss CE-2";
+        case BlockType::delay:      return "Boss DM-2";
+        default:                    return {}; // no particular product
+    }
+}
+
+juce::String BlockCard::getTooltip()
+{
+    juce::StringArray lines;
+    if (gear != nullptr || detailArea.getHeight() < 16) // otherwise it is on the case
+        lines.add (details());
+    auto* m = block->param ("model");
+    const auto model = m != nullptr ? juce::roundToInt (m->get()) : 0;
+    if (const auto name = basis (block->type, model); name.isNotEmpty())
+        lines.add ((block->type != BlockType::cabinet ? tr (u8"%1의 회로를 바탕으로 만들었습니다", u8"Modelled on the circuit of the %1")
+                    : model < 4 ? tr (u8"%1 스피커의 자료를 참고해 그린 응답입니다. 실측은 아닙니다", u8"A response drawn after the data sheet of the %1 speaker, not measured")
+                                : tr (u8"Guitarix의 임펄스 응답입니다. 원본에 %1라고 적혀 있습니다", u8"An impulse response from Guitarix, which calls it %1")).replace ("%1", name));
+    lines.removeEmptyStrings();
+    return lines.joinIntoString ("\n");
+}
+
 juce::String BlockCard::title() const { return block->displayName(); }
 
 juce::String BlockCard::details() const
@@ -322,7 +364,7 @@ juce::String BlockCard::details() const
             for (auto& s : { i.name, i.gear, i.tone })
                 if (! s.empty())
                     lines.add (juce::String::fromUTF8 (s.c_str()));
-            lines.add (juce::String::fromUTF8 (i.architecture.c_str()) + juce::String (u8" · ") + juce::String (i.sampleRate / 1000.0, 1) + " kHz");
+            lines.add (juce::String::fromUTF8 (i.architecture.c_str()) + juce::String (u8" · ") + juce::String (i.sampleRate / 1000.0, 1) + " kHz" + (m->isLight() ? juce::String (u8" · ") + "LIGHT" : juce::String()));
             if (i.hasLoudness)
                 lines.add ("Loudness " + juce::String (i.loudness, 1) + " dB");
             if (m->latencySamples() > 0)
@@ -670,7 +712,10 @@ void BlockCard::resized()
     }
     else if (main.isVisible())
     {
-        main.setBounds (r.removeFromTop (32));
+        auto row = r.removeFromTop (32);
+        if (next.isVisible())
+            next.setBounds (row.removeFromRight (32).withTrimmedLeft (4));
+        main.setBounds (row);
         r.removeFromTop (8);
     }
 
@@ -850,6 +895,30 @@ void BlockCard::mouseUp (const juce::MouseEvent& e)
         repaint();
         listener.cardDragged (*this, e, true);
     }
+    else if (canChange() && ! scrolling && ! e.mods.isPopupMenu() && ! e.source.hasMovedSignificantlySincePressed()
+             && ! (e.source.isTouch() && e.getLengthOfMousePress() >= 500)) // that was the menu
+        change();
+}
+
+/** Offers something else to put in this block's place. */
+void BlockCard::change()
+{
+    if (block->type == BlockType::plugin)
+        listener.choosePlugin (*this);
+    else if (block->file == juce::File())
+        chooseFile(); // no folder to list yet
+    else
+        showFiles();
+}
+
+void BlockCard::showFiles()
+{
+    juce::PopupMenu m;
+    m.addItem (tr (u8"다른 파일 열기…", u8"Open another file…"), [s = juce::Component::SafePointer<BlockCard> (this)] { if (s != nullptr) s->chooseFile(); });
+    m.addSeparator();
+    for (auto& f : Session::filesBeside (*block))
+        m.addItem (f.getFileNameWithoutExtension(), true, f == block->file, [s = juce::Component::SafePointer<BlockCard> (this), f] { if (s != nullptr) s->session.loadFile (s->block->uid, f); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*this).withDeletionCheck (*this));
 }
 
 void BlockCard::showMenu()
@@ -877,6 +946,8 @@ void BlockCard::showMenu()
         for (auto [lane, label] : { std::pair { Lane::a, tr (u8"A 갈래로 옮기기", u8"Move to lane A") }, { Lane::b, tr (u8"B 갈래로 옮기기", u8"Move to lane B") } })
             if (block->lane != lane)
                 m.addItem (label, [this, uid, lane] { session.move (uid, std::numeric_limits<int>::max(), lane); });
+    if (block->type == BlockType::plugin)
+        m.addItem (tr (u8"다른 플러그인으로 바꾸기…", u8"Change the plug-in…"), [this] { listener.choosePlugin (*this); });
     m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });
    #if ! (JUCE_IOS || JUCE_ANDROID) // revealToUser() does nothing there
     if (block->file.exists())
@@ -913,7 +984,12 @@ void BlockCard::showModels()
     juce::PopupMenu m;
     const auto& p = *block->param ("model");
     for (int i = 0; i < p.choices.size(); ++i)
-        m.addItem (p.choices[i], true, i == juce::roundToInt (p.get()), [s = juce::Component::SafePointer<BlockCard> (this), i] { if (s != nullptr) s->chooseModel (i); });
+    {
+        juce::PopupMenu::Item item (p.choices[i]);
+        item.shortcutKeyDescription = basis (block->type, i);
+        item.action = [s = juce::Component::SafePointer<BlockCard> (this), i] { if (s != nullptr) s->chooseModel (i); };
+        m.addItem (std::move (item.setID (i + 1).setTicked (i == juce::roundToInt (p.get()))));
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (main).withDeletionCheck (*this));
 }
 

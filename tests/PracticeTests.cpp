@@ -296,6 +296,101 @@ void testPlayer (TempFolder& t)
     check (! player.isLoaded() && play (p, block)[0] == 0, "Unloaded");
 }
 
+/** A made-up song: drums, a bass and plucked chords with overtones, four chords to a round. */
+Signal madeUpSong (double bpm, int tonic, bool minor, double cents, double seconds, bool withDrums = true)
+{
+    Signal x ((size_t) (seconds * sr), 0.0f);
+    juce::Random random (11);
+    const auto beat = 60 * sr / bpm;
+    const auto note = [&] (double at, double midi, float gain, double length)
+    {
+        const auto hz = 440 * std::pow (2.0, (midi - 69 + cents / 100) / 12);
+        for (size_t i = 0; i < (size_t) length && (size_t) at + i < x.size(); ++i)
+            for (int h = 1; h <= 5; ++h)
+                x[(size_t) at + i] += gain / (float) (h * h) * (float) (std::exp (-3.0 * (double) i / sr) * std::sin (juce::MathConstants<double>::twoPi * hz * h * (double) i / sr));
+    };
+    constexpr int majorRound[] { 0, 7, 9, 5 }, minorRound[] { 0, 8, 5, 7 }; // I V vi IV; i VI iv v
+    constexpr bool majorMinor[] { false, false, true, false }, minorMinor[] { true, false, true, true };
+    for (int b = 0; b * beat < (double) x.size(); ++b)
+    {
+        const auto chord = b / 4 % 4;
+        const auto root = tonic + (minor ? minorRound : majorRound)[chord];
+        const auto third = (minor ? minorMinor : majorMinor)[chord] ? 3 : 4;
+        note (b * beat, 36 + root % 12, 0.25f, beat);
+        if (b % 2 == 0)
+            for (auto n : { 0, third, 7 })
+                note (b * beat, 60 + (root + n) % 12, 0.08f, beat * 2);
+        if (withDrums)
+            for (int half = 0; half < 2; ++half)
+                for (size_t i = 0, at = (size_t) ((b + half * 0.5) * beat); i < 6000 && at + i < x.size(); ++i)
+                {
+                    const auto t = (double) i / sr;
+                    if (half == 0 && b % 2 == 0)
+                        x[at + i] += 0.5f * (float) (std::exp (-25 * t) * std::sin (juce::MathConstants<double>::twoPi * (50 * t + 4 * (1 - std::exp (-30 * t)))));
+                    x[at + i] += (half == 0 && b % 2 == 1 ? 0.2f : 0.05f) * (random.nextFloat() * 2 - 1) * (float) std::exp (-(half == 0 && b % 2 == 1 ? 25 : 80) * t);
+                }
+    }
+    return x;
+}
+
+void testAnalysis (TempFolder& t)
+{
+    std::atomic<float> bpm { 120 };
+    Practice p (bpm);
+    p.prepare ({ sr, block });
+    auto& player = p.player;
+    const auto open = [&] (const Signal& x)
+    {
+        const auto f = t.folder.getChildFile ("song.wav");
+        player.unload();
+        writeWav (f, x, x);
+        loadSong (player, { f });
+        return pumpUntil ([&] { return ! player.isAnalysing(); });
+    };
+    struct Case { double bpm; int tonic; bool minor; double cents; };
+    int tempos = 0, keys = 0, n = 0;
+    juce::StringArray misses;
+    for (const auto& c : { Case { 72, 9, true, 0 }, { 84.5, 7, false, 0 }, { 96, 4, true, 20 }, { 100, 0, false, -30 }, { 120, 2, false, 0 }, { 128, 6, true, 0 }, { 133.3, 10, false, 35 }, { 150, 1, true, 0 } })
+    {
+        ++n;
+        open (madeUpSong (c.bpm, c.tonic, c.minor, c.cents, 40));
+        const auto& a = player.analysis();
+        const auto wanted = str (c.bpm) + " " + SongAnalysis::keyName (c.tonic, c.minor);
+        const auto good = std::abs (a.bpm - c.bpm) < 0.1, key = a.tonic == c.tonic && a.minor == c.minor;
+        tempos += good;
+        keys += key;
+        if (! good || ! key)
+            misses.add (wanted + " -> " + str (a.bpm, 2) + " " + SongAnalysis::keyName (a.tonic, a.minor));
+    }
+    check (tempos == n, "Tempo of " + juce::String (tempos) + " of " + juce::String (n) + " made-up songs within 0.1 BPM " + misses.joinIntoString ("; "));
+    check (keys == n, "Key of " + juce::String (keys) + " of " + juce::String (n) + " made-up songs, also when tuned off concert pitch " + misses.joinIntoString ("; "));
+
+    open (madeUpSong (110, 9, true, 0, 30));
+    check (player.analysis().heard (1, 0) == juce::String (juce::CharPointer_UTF8 ("110 BPM \xc2\xb7 Am")) && player.analysis().heard (0.5f, 3) == juce::String (juce::CharPointer_UTF8 ("55 BPM \xc2\xb7 Cm")),
+           "What is shown follows speed and transposition (" + player.analysis().heard (0.5f, 3) + ")");
+    player.countBeats (2);
+    checkNear (player.analysis().bpm, 220, 0.2, "... and can be counted at double");
+    open (Signal ((size_t) sr * 10, 0.0f));
+    check (player.analysis().bpm == 0 && player.analysis().tonic < 0, "Silence has neither");
+    open (noise ((int) sr * 20, 0.3f, 9));
+    check (player.analysis().bpm == 0, "Noise has no tempo (" + str (player.analysis().bpm) + ")");
+    open (sine (220, sr, (int) sr, 0.3f));
+    check (player.analysis().bpm == 0, "A second of sound is too short for a tempo");
+
+    // Drums in a file of their own don't disturb the key; unloading while it works is safe
+    const auto f = t.folder.getChildFile ("long.wav");
+    const auto song = madeUpSong (90, 5, false, 0, 180);
+    writeWav (f, song, song);
+    player.unload();
+    loadSong (player, { f });
+    const auto began = juce::Time::getMillisecondCounterHiRes();
+    pumpUntil ([&] { return ! player.isAnalysing(); });
+    check (player.analysis().tonic == 5, "Three minutes analysed in " + str ((juce::Time::getMillisecondCounterHiRes() - began) / 1000) + " s");
+    loadSong (player, { f });
+    player.unload();
+    check (! player.isAnalysing() && player.analysis().tonic < 0, "Unloading forgets what was found");
+}
+
 void testLooper()
 {
     std::atomic<float> bpm { 120 };
@@ -662,6 +757,7 @@ void testPractice()
     TempFolder t;
     testRhythm();
     testPlayer (t);
+    testAnalysis (t);
     testLooper();
     testRecorder (t);
     testTakes (t);

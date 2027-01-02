@@ -67,6 +67,7 @@ public:
     void setTunerVisible (bool);
     void setMuted (bool);
     void openEditor (int uid) override;
+    void choosePlugin (BlockCard&) override;
     void closeEditors();
     /** The size of the chain, 1 being the usual one. What is at the anchor (in this component) stays there; without one, the left edge does. */
     void setZoom (float, std::optional<juce::Point<int>> anchor = {});
@@ -119,6 +120,9 @@ private:
     Spot spotAt (juce::Point<int> inStrip, const BlockCard* ignore) const;
     juce::Rectangle<int> markFor (Spot, const BlockCard* ignore) const;
     void showAddMenu (Lane = Lane::main);
+    /** The scanned effects by maker, and how many there are. */
+    std::pair<juce::PopupMenu, int> pluginMenu (const juce::PluginDescription* current, std::function<void (const juce::PluginDescription&)> chosen) const;
+    void addScanItems (juce::PopupMenu&);
     void stepZoom (int direction, std::optional<juce::Point<int>> anchor = {});
     void showZoomMenu();
     void scanPlugins (bool all);
@@ -171,6 +175,7 @@ private:
     juce::Array<juce::File> presetFiles; // those that come with the app, then the player's
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
+    juce::Component::SafePointer<AudioPanel> audioPanel;
     juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow; // windows, or Sheets on phones
     juce::Rectangle<int> rhythmBounds; // where its window was last
     juce::Image stage; // the backdrop

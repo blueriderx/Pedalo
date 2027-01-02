@@ -59,7 +59,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools, guitar, phones, gauge, chip };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -161,6 +161,36 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.lineTo (at (0.90f, 0.72f));
             p.startNewSubPath (at (0.34f, 0.36f));
             p.lineTo (at (0.90f, 0.26f));
+            break;
+        case Icon::guitar: // body and neck
+            p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.52f, r.getHeight() * 0.52f).withCentre (at (0.30f, 0.70f)));
+            p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.16f, r.getHeight() * 0.16f).withCentre (at (0.30f, 0.70f)));
+            p.startNewSubPath (at (0.48f, 0.52f));
+            p.lineTo (at (0.84f, 0.16f));
+            p.startNewSubPath (at (0.76f, 0.08f));
+            p.lineTo (at (0.92f, 0.24f));
+            break;
+        case Icon::phones: // headphones
+            p.startNewSubPath (at (0.10f, 0.62f));
+            p.cubicTo (at (0.06f, -0.06f), at (0.94f, -0.06f), at (0.90f, 0.62f));
+            for (auto x : { 0.06f, 0.74f })
+                p.addRoundedRectangle (juce::Rectangle<float> (at (x, 0.56f), at (x + 0.20f, 0.94f)), 2);
+            break;
+        case Icon::gauge: // a dial with its needle
+            p.addCentredArc (r.getCentreX(), r.getCentreY(), r.getWidth() * 0.44f, r.getHeight() * 0.44f, 0, -2.3f, 2.3f, true);
+            p.startNewSubPath (at (0.50f, 0.58f));
+            p.lineTo (at (0.70f, 0.30f));
+            break;
+        case Icon::chip: // a processor and its legs
+            p.addRoundedRectangle (r.reduced (r.getWidth() * 0.20f), 2);
+            for (auto i : { 0.35f, 0.50f, 0.65f })
+                for (auto [from, to] : { std::pair { 0.04f, 0.20f }, { 0.80f, 0.96f } })
+                {
+                    p.startNewSubPath (at (i, from));
+                    p.lineTo (at (i, to));
+                    p.startNewSubPath (at (from, i));
+                    p.lineTo (at (to, i));
+                }
             break;
         case Icon::audio: // three faders
             for (auto [x, y] : { std::pair { 0.16f, 0.66f }, { 0.50f, 0.30f }, { 0.84f, 0.56f } })

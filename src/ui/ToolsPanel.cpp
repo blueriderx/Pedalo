@@ -216,7 +216,8 @@ void SongStrip::refresh()
     p.name.setText (p.player.isLoading() ? tr (u8"여는 중…", u8"Opening…") : p.player.numTracks() == 1 ? p.player.tracks[0].name
                     : p.player.isLoaded() ? tr (u8"트랙 %1개", u8"%1 tracks").replace ("%1", juce::String (p.player.numTracks())) : tr (u8"백킹트랙", u8"Backing track"));
     p.time.setInk (recording ? danger : dim);
-    p.time.setText ((recording ? tr (u8"녹음 중 ", u8"Recording ") : juce::String()) + clock (p.player.position()) + " / " + clock (p.player.totalLength()));
+    p.time.setText ((recording ? tr (u8"녹음 중 ", u8"Recording ") : juce::String()) + clock (p.player.position()) + " / " + clock (p.player.totalLength())
+                    + (recording || ! p.player.isLoaded() || p.player.isAnalysing() ? juce::String() : "   " + p.player.analysis().heard (p.player.speed, p.player.semitones)));
     p.open.setEnabled (! recording);
     p.speed.slider.setEnabled (! recording);
     follow (p.speed.slider, p.player.speed.load() * 100);

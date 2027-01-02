@@ -66,7 +66,7 @@ int screenshotsCommand (const juce::File& folder)
     {
         const AppFolders folders { data };
         factory::writePresets (folders.factoryPresets());
-        const auto song = data.getChildFile ("Blues in A.wav"), one = data.getChildFile ("Take 1/Guitar.wav"), two = data.getChildFile ("Take 2/Guitar.wav"); // named after the folder
+        const auto song = data.getChildFile ("Slow jam.wav"), one = data.getChildFile ("Take 1/Guitar.wav"), two = data.getChildFile ("Take 2/Guitar.wav"); // named after the folder
         one.getParentDirectory().createDirectory();
         two.getParentDirectory().createDirectory();
         write (song, notes (32, 0.25, 55, 3));

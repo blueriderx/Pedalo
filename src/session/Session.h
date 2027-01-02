@@ -41,10 +41,18 @@ public:
 
     /** Loads in the background. Whatever was playing keeps playing until it's ready, and if it fails. */
     void loadFile (int uid, const juce::File&);
+    /** The files of its kind in the folder of a NAM or IR block's file, in order. */
+    static juce::Array<juce::File> filesBeside (const Block&);
     /** Next/previous file in the same folder, wrapping round. */
     void stepFile (int uid, int direction);
+    /** Puts another plug-in in the place of this one. The old one keeps playing until it's ready, and if it fails. */
+    void changePlugin (int uid, const juce::PluginDescription&);
     /** Rebuilds a block that failed. */
     void reload (int uid);
+
+    /** NAM models that come with a smaller version of themselves use that one. Switches those in the chain. */
+    void setLightNam (bool);
+    bool isNamLight() const { return lightNam; }
 
     bool isLoading() const;
     int chainLatencySamples() const;
@@ -64,8 +72,8 @@ public:
 private:
     BlockPtr makeBlock (BlockType) const;
     BlockPtr makePluginPlaceholder (const juce::PluginDescription&, juce::MemoryBlock state) const;
-    void instantiate (int uid);
-    void instantiateNow (int uid);
+    void instantiate (int uid, std::optional<juce::PluginDescription> other = {});
+    void instantiateNow (int uid, const std::optional<juce::PluginDescription>& other);
     void replace (int uid, BlockPtr);
     void insert (BlockPtr, int index);
     void tidy();
@@ -78,6 +86,7 @@ private:
     std::map<int, int> requests; // uid -> newest load request, so stale results are dropped
     int nextRequest = 0;
     std::pair<int, juce::File> stepping;
+    bool lightNam = false;
     bool switching = false; // a preset is loading: keep the old sound until all of it is ready
     juce::ThreadPool loader { juce::ThreadPoolOptions {}.withNumberOfThreads (2) };
 

@@ -915,6 +915,53 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 }
 
 //==============================================================================
+std::pair<juce::PopupMenu, int> MainComponent::pluginMenu (const juce::PluginDescription* current, std::function<void (const juce::PluginDescription&)> chosen) const
+{
+    struct Vendor
+    {
+        juce::PopupMenu menu;
+        bool ticked = false;
+    };
+    std::map<juce::String, Vendor> vendors;
+    auto types = plugins.getTypes();
+    std::sort (types.begin(), types.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
+    int effects = 0;
+    for (auto& t : types)
+        if (! t.isInstrument)
+        {
+            auto& vendor = vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName];
+            const auto ticked = current != nullptr && t.isDuplicateOf (*current);
+            vendor.menu.addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), true, ticked, [t, chosen] { chosen (t); });
+            vendor.ticked = vendor.ticked || ticked;
+            ++effects;
+        }
+    juce::PopupMenu m;
+    for (auto& [name, vendor] : vendors)
+        m.addSubMenu (name, vendor.menu, true, nullptr, vendor.ticked);
+    return { m, effects };
+}
+
+void MainComponent::addScanItems (juce::PopupMenu& m)
+{
+    m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
+    m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
+}
+
+void MainComponent::choosePlugin (BlockCard& card)
+{
+   #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
+    const auto block = std::dynamic_pointer_cast<PluginBlock> (card.block);
+    if (block == nullptr)
+        return;
+    auto m = pluginMenu (&block->description, [this, uid = block->uid] (auto& d) { session.changePlugin (uid, d); }).first;
+    m.addSeparator();
+    addScanItems (m);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (card).withDeletionCheck (card));
+   #else
+    juce::ignoreUnused (card);
+   #endif
+}
+
 void MainComponent::showAddMenu (Lane lane)
 {
     juce::PopupMenu m;
@@ -922,11 +969,16 @@ void MainComponent::showAddMenu (Lane lane)
     {
         juce::PopupMenu sub;
         for (int i = 0; i < entries.size(); ++i)
-            sub.addItem (entries[i], [this, type, lane, i]
+        {
+            juce::PopupMenu::Item item (entries[i]);
+            item.shortcutKeyDescription = BlockCard::basis (type, i);
+            item.action = [this, type, lane, i]
             {
                 const auto uid = session.add (type, session.usualPlace (type, lane), lane);
                 session.find (uid)->param ("model")->set ((float) i);
-            });
+            };
+            sub.addItem (std::move (item.setID (i + 1)));
+        }
         m.addSubMenu (name, sub);
     };
     models (tr (u8"기본 앰프", u8"Built-in amp"), BlockType::amp, AmpBlock().param ("model")->choices);
@@ -944,7 +996,12 @@ void MainComponent::showAddMenu (Lane lane)
     {
         juce::PopupMenu sub;
         for (auto& [type, label] : entries)
-            sub.addItem (label, [this, type = type, lane] { session.add (type, session.usualPlace (type, lane), lane); });
+        {
+            juce::PopupMenu::Item item (label);
+            item.shortcutKeyDescription = BlockCard::basis (type); // dim, at the right
+            item.action = [this, type = type, lane] { session.add (type, session.usualPlace (type, lane), lane); };
+            sub.addItem (std::move (item.setID (sub.getNumItems() + 1)));
+        }
         m.addSubMenu (name, sub);
     };
     pedals (tr (u8"드라이브", u8"Drive"), { { BlockType::overdrive, tr (u8"오버드라이브 (808)", u8"Overdrive (808)") },
@@ -965,22 +1022,9 @@ void MainComponent::showAddMenu (Lane lane)
    #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
     m.addSeparator();
 
-    std::map<juce::String, juce::PopupMenu> vendors;
-    auto types = plugins.getTypes();
-    std::sort (types.begin(), types.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
-    int effects = 0;
-    for (auto& t : types)
-        if (! t.isInstrument)
-        {
-            vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName].addItem (t.name + (t.pluginFormatName == "AudioUnit" ? " (AU)" : ""), [this, t, lane] { session.addPlugin (t, -1, lane); });
-            ++effects;
-        }
-    juce::PopupMenu vst;
-    for (auto& [name, menu] : vendors)
-        vst.addSubMenu (name, menu);
+    const auto [vst, effects] = pluginMenu (nullptr, [this, lane] (auto& d) { session.addPlugin (d, -1, lane); });
     m.addSubMenu (pluginKind(), vst, effects > 0);
-    m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
-    m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
+    addScanItems (m);
    #endif
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lane == Lane::a ? addToA : lane == Lane::b ? addToB : addButton).withDeletionCheck (*this));
 }
@@ -1058,7 +1102,18 @@ void MainComponent::showAudioSettings()
         audioWindow->toFront (true);
         return;
     }
-    audioWindow = present (new AudioPanel (devices), audioTitle());
+    audioPanel = new AudioPanel (devices, session);
+    audioPanel->onDone = [this]
+    {
+        juce::MessageManager::callAsync ([window = audioWindow] // the button is in what goes away
+        {
+            if (auto* dialog = dynamic_cast<juce::DialogWindow*> (window.getComponent()))
+                dialog->closeButtonPressed();
+            else
+                delete window.getComponent();
+        });
+    };
+    audioWindow = present (audioPanel, audioTitle());
 }
 
 bool MainComponent::closeSheet()
@@ -1497,7 +1552,10 @@ void MainComponent::timerCallback()
    #endif
 
     auto& e = session.engine;
-    inputMeter.update (e.inputPeak.exchange (0));
+    const auto inputPeak = e.inputPeak.exchange (0);
+    inputMeter.update (inputPeak);
+    if (audioPanel != nullptr)
+        audioPanel->showInput (inputPeak);
     outputMeter.update (e.outputPeak.exchange (0));
     audioButton.setToggleState (audioWindow != nullptr, juce::dontSendNotification);
     midiButton.setToggleState (midiWindow != nullptr, juce::dontSendNotification);

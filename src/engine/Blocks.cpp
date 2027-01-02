@@ -127,6 +127,8 @@ bool NamBlock::loadFile (const juce::File& f, juce::String& err)
     model = NamModel::load (std::filesystem::path (f.getFullPathName().toWideCharPointer()), message);
     if (model == nullptr)
         err = juce::String::fromUTF8 (message.c_str());
+    else
+        model->setLight (light);
     return model != nullptr;
 }
 

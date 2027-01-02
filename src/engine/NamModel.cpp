@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <vector>
 
 #include "NAM/get_dsp.h"
+#include "NAM/slimmable.h"
 
 // The resampler comes from iPlug2 and still expects these two of its definitions.
 namespace iplug { static constexpr double PI = 3.14159265358979323846; }
@@ -55,6 +57,8 @@ std::unique_ptr<NamModel> NamModel::load (const std::filesystem::path& file, std
         info.sampleRate = rate > 0.0 ? rate : 48000.0;
         info.hasLoudness = dsp.HasLoudness();
         info.loudness = info.hasLoudness ? dsp.GetLoudness() : 0.0;
+        if (auto* slimmable = dynamic_cast<nam::SlimmableModel*> (&dsp))
+            info.hasLight = ! slimmable->GetSlimmableSizeBreakpoints().empty();
         info.name = metaString (data.metadata, "name");
         info.gear = metaString (data.metadata, "gear_make");
         if (const auto gearModel = metaString (data.metadata, "gear_model"); ! gearModel.empty())
@@ -87,6 +91,15 @@ void NamModel::prepare (double sampleRate, int maxBlockSize)
     }
 
     impl->dsp->Reset (information.sampleRate, modelBlock);
+    if (isLight())
+    {
+        dynamic_cast<nam::SlimmableModel&> (*impl->dsp).SetSlimmableSize (0.0);
+        // Some switch over in the next process(), and free the large model there: have that happen here
+        std::vector<float> silence ((size_t) modelBlock), ignored ((size_t) modelBlock);
+        auto *in = silence.data(), *out = ignored.data();
+        impl->dsp->process (&in, &out, modelBlock);
+        impl->dsp->Reset (information.sampleRate, modelBlock);
+    }
 }
 
 void NamModel::process (const float* in, float* out, int numSamples) noexcept

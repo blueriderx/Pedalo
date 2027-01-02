@@ -4,12 +4,35 @@
 #include "session/Updater.h"
 #include "ui/MainComponent.h"
 
+#if JUCE_WINDOWS
+extern "C" __declspec (dllimport) int __stdcall AllowSetForegroundWindow (unsigned long);
+#endif
+
 class PedaloApplication : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return "Pedalo"; }
     const juce::String getApplicationVersion() override { return PEDALO_VERSION; }
-    bool moreThanOneInstanceAllowed() override { return true; } // the plug-in scanner starts more
+    /** One at a time: two would fight over the audio device and overwrite each other's session. But the plug-in scanner
+        starts more, and a copy with a data folder of its own disturbs nobody. */
+    bool moreThanOneInstanceAllowed() override
+    {
+        if (getCommandLineParameterArray().contains (PluginScanner::childFlag) || hasOwnDataFolder())
+            return true;
+       #if JUCE_WINDOWS
+        AllowSetForegroundWindow (0xffffffff); // only the program just started may let the running one come to the front
+       #endif
+        return false;
+    }
+
+    void anotherInstanceStarted (const juce::String&) override
+    {
+        if (rig == nullptr || rig->window == nullptr)
+            return;
+        if (rig->window->isMinimised())
+            rig->window->setMinimised (false);
+        rig->window->toFront (true);
+    }
 
     void initialise (const juce::String&) override
     {
@@ -105,11 +128,12 @@ private:
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
     };
 
+    static juce::String customDataFolder() { return juce::SystemStats::getEnvironmentVariable ("PEDALO_DATA_DIR", {}); }
+    static bool hasOwnDataFolder() { return juce::File::isAbsolutePath (customDataFolder()); }
     static juce::File dataFolder()
     {
-        const auto custom = juce::SystemStats::getEnvironmentVariable ("PEDALO_DATA_DIR", {});
-        if (juce::File::isAbsolutePath (custom))
-            return juce::File (custom);
+        if (hasOwnDataFolder())
+            return juce::File (customDataFolder());
         const auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
        #if JUCE_MAC
         return base.getChildFile ("Application Support/Pedalo"); // base is ~/Library
@@ -139,6 +163,7 @@ private:
             const auto settings = juce::parseXML (folders.settings());
             const auto firstRun = settings == nullptr;
             language::choose (language::fromString (firstRun ? juce::String() : settings->getStringAttribute ("language")));
+            session.setLightNam (! firstRun && settings->getBoolAttribute ("lightNam")); // before anything is loaded
             session.loadDefault();
             // Nobody wants a surprise feedback loop between a laptop's microphone and its speakers.
             engine.muted = firstRun || settings->getBoolAttribute ("muted");
@@ -251,6 +276,7 @@ private:
             juce::XmlElement settings ("SETTINGS");
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
+            settings.setAttribute ("lightNam", session.isNamLight());
             settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
             settings.setAttribute ("tools", main == nullptr || main->areToolsVisible());
             settings.setAttribute ("checkForUpdates", main == nullptr || main->checksForUpdates());

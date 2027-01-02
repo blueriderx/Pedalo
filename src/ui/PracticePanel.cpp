@@ -559,7 +559,21 @@ struct BackingPage : Page
         {
             host.exportTo (player.files()[0].getFileNameWithoutExtension() + " mix.wav", [&p = player] (const juce::File& f, std::function<void (juce::String)> done) { p.exportMix (f, std::move (done)); });
         };
-        show (open, unload, info, play, time, wave, setA, setB, clearLoop, speed, key, level, exportMix);
+        useTempo.setButtonText (tr (u8"템포 쓰기 ▾", u8"Use tempo ▾"));
+        useTempo.setTooltip (tr (u8"리듬과 딜레이를 곡의 템포에 맞추거나, 템포를 절반이나 두 배로 셉니다", u8"Sets rhythm and delays to the song's tempo, or counts it at half or double"));
+        useTempo.onClick = [this]
+        {
+            const auto bpm = player.analysis().bpm;
+            const auto now = juce::jlimit (30.0, 300.0, bpm * player.speed);
+            const auto text = [] (double b) { return SongAnalysis::tempoText (b) + " BPM"; };
+            juce::PopupMenu m;
+            m.addItem (tr (u8"리듬과 딜레이를 %1으로", u8"Rhythm and delays to %1").replace ("%1", text (now)), [&e = host.session.engine, now] { e.bpm = (float) now; });
+            m.addSeparator();
+            m.addItem (tr (u8"절반으로 세기 (%1)", u8"Count at half (%1)").replace ("%1", text (bpm / 2)), bpm >= 60, false, [&p = player] { p.countBeats (0.5); });
+            m.addItem (tr (u8"두 배로 세기 (%1)", u8"Count at double (%1)").replace ("%1", text (bpm * 2)), bpm <= 150, false, [&p = player] { p.countBeats (2); });
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (useTempo).withDeletionCheck (*this));
+        };
+        show (open, unload, info, found, useTempo, play, time, wave, setA, setB, clearLoop, speed, key, level, exportMix);
 
        #if PEDALO_SEPARATION
         split.setButtonText (tr (u8"트랙 나누기", u8"Split into tracks"));
@@ -619,6 +633,15 @@ struct BackingPage : Page
         row.removeFromLeft (8);
         unload.setBounds (row);
         info.setBounds (c.take (info.heightFor (c.w), 10));
+        found.setVisible (player.isLoaded());
+        useTempo.setVisible (player.isLoaded() && player.analysis().bpm > 0);
+        if (player.isLoaded())
+        {
+            row = c.take (40, 10);
+            if (useTempo.isVisible())
+                useTempo.setBounds (row.removeFromRight (130));
+            found.setBounds (row);
+        }
         row = c.take (40);
         play.setBounds (row.removeFromLeft (120));
         row.removeFromLeft (10);
@@ -715,7 +738,16 @@ struct BackingPage : Page
         }
         for (auto* r : rows)
             r->refresh();
-        shape << info.text;
+        shape << info.text << (int) loaded << (int) (player.analysis().bpm > 0);
+        if (loaded)
+        {
+            const auto& a = player.analysis();
+            const auto shift = juce::roundToInt (player.semitones.load());
+            auto s = a.heard (player.speed, player.semitones);
+            if (a.otherTonic >= 0)
+                s << tr (u8" (또는 %1)", u8" (or %1)").replace ("%1", SongAnalysis::keyName (a.otherTonic, a.otherMinor, shift));
+            found.setText (player.isAnalysing() ? tr (u8"템포와 키를 찾는 중…", u8"Finding tempo and key…") : s.isEmpty() ? tr (u8"템포와 키를 찾지 못했습니다", u8"No tempo or key found") : s);
+        }
        #if PEDALO_SEPARATION
         const auto state = host.separator.state();
         split.setEnabled (player.numTracks() == 1 && ! player.isLoading() && state == Separator::State::idle);
@@ -733,8 +765,8 @@ struct BackingPage : Page
     }
 
     Player& player;
-    juce::TextButton open, unload, play, setA, setB, clearLoop, exportMix;
-    Note info, time { 14.0f, text };
+    juce::TextButton open, unload, play, setA, setB, clearLoop, exportMix, useTempo;
+    Note found { 16.0f, text, true }, info, time { 14.0f, text };
     Wave wave;
     SliderRow speed { 25, 150, 1, " %" }, key { -12, 12, 1, {} }, level { -60, 12, 0.1, " dB", -12 };
     juce::OwnedArray<TrackRow> rows;

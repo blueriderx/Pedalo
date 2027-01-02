@@ -227,6 +227,7 @@ void Player::load (const juce::Array<juce::File>& list, std::function<void (juce
                 {
                     clearLoop();
                     playing = false;
+                    analyse();
                 }
             }
             if (done)
@@ -240,11 +241,62 @@ void Player::unload()
     ++generation;
     playing = false;
     publish (nullptr);
+    ++analysisTicket;
+    analysing = false;
+    found = {};
     loadedFiles.clear();
     for (auto& t : tracks)
         t.name.clear();
     clearLoop();
     seek (0);
+}
+
+/** Tempo and key, in the background; the song can be played meanwhile. */
+void Player::analyse()
+{
+    found = {};
+    analysing = true;
+    std::vector<bool> drums;
+    for (int t = 0; t < numTracks(); ++t)
+        drums.push_back (tracks[(size_t) t].name.containsIgnoreCase ("drum") || tracks[(size_t) t].name.contains (juce::String (juce::CharPointer_UTF8 ("\xeb\x93\x9c\xeb\x9f\xbc")))); // "drum" in Korean
+    juce::Thread::launch ([this, s = song, drums, ticket = ++analysisTicket, weak = std::weak_ptr<bool> (alive)]
+    {
+        // Down to about 11 kHz, through a windowed sinc
+        const auto step = juce::jmax (1, juce::roundToInt (s->sampleRate / 11025));
+        std::vector<float> taps ((size_t) step * 16 + 1);
+        const auto middle = (double) (taps.size() - 1) / 2;
+        for (size_t i = 0; i < taps.size(); ++i)
+        {
+            const auto x = ((double) i - middle) * 0.9 / step * juce::MathConstants<double>::pi;
+            taps[i] = (float) ((x == 0 ? 1 : std::sin (x) / x) * (0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * ((double) i - middle) / (middle + 1))) * 0.9 / step);
+        }
+        const auto down = [&] (bool withDrums)
+        {
+            std::vector<float> whole ((size_t) s->length, 0.0f), x;
+            for (size_t t = 0; t < s->data.size(); ++t)
+                if (withDrums || ! drums[t])
+                    for (size_t f = 0; f < whole.size(); ++f)
+                        whole[f] += ((float) s->data[t][f * 2] + (float) s->data[t][f * 2 + 1]) / 65536.0f;
+            for (size_t at = 0; at + taps.size() <= whole.size(); at += (size_t) step)
+            {
+                float v = 0;
+                for (size_t i = 0; i < taps.size(); ++i)
+                    v += taps[i] * whole[at + i];
+                x.push_back (v);
+            }
+            return x;
+        };
+        const auto mix = down (true);
+        const auto someDrums = std::find (drums.begin(), drums.end(), true) != drums.end() && drums.size() > 1;
+        const auto result = SongAnalysis::of (mix, someDrums ? down (false) : mix, s->sampleRate / step);
+        juce::MessageManager::callAsync ([=, this]
+        {
+            if (weak.lock() == nullptr || ticket != analysisTicket)
+                return; // gone, or another song came
+            found = result;
+            analysing = false;
+        });
+    });
 }
 
 void Player::publish (std::shared_ptr<Song> next)

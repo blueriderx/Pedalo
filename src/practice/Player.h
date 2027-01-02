@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>
 #include <memory>
 #include <optional>
+#include "SongAnalysis.h"
 
 namespace signalsmith::stretch { template <typename Sample, class RandomEngine> struct SignalsmithStretch; }
 
@@ -48,6 +49,10 @@ public:
     double loopStartSeconds() const { return loopStart; }
     double loopEndSeconds() const { return loopEnd; }
     std::vector<float> overview (int points) const; // peaks of the mix, for drawing
+    bool isAnalysing() const { return analysing; }
+    /** Tempo and key at the original speed and pitch, once isAnalysing() is over. */
+    const SongAnalysis& analysis() const { return found; }
+    void countBeats (double factor) { found.bpm *= factor; } // 2 or 0.5, if it was found at half or double
     /** The whole song at its original speed and key, with the levels, mutes and solos as they are now. */
     void exportMix (const juce::File& wav, std::function<void (juce::String error)> done) const;
 
@@ -102,6 +107,7 @@ private:
 
     void handleAsyncUpdate() override; // the device's sample rate changed: read the files again
     void publish (std::shared_ptr<Song>);
+    void analyse();
     void publishTake (int lane, std::shared_ptr<Take>);
     juce::int64 endOfTakes (double sr) const noexcept;
     void addTakes (double at, float speedNow, float* l, float* r, int n) noexcept;
@@ -112,6 +118,9 @@ private:
     std::shared_ptr<Song> song; // message thread
     std::array<std::shared_ptr<Take>, numGuitars> takes; // message thread
     std::array<int, numGuitars> takeTickets {};
+    SongAnalysis found;
+    bool analysing = false;
+    int analysisTicket = 0;
     juce::Array<juce::File> loadedFiles;
     std::function<void (juce::String)> lastDone;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

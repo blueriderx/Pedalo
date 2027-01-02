@@ -23,22 +23,24 @@
 | `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
 | `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
 
+0.3.4는 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3)에서 받으세요.
+
 Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽 바의 `업데이트`를 누르면 내려받아 크기와 SHA-256을 확인한 뒤 설치하고 앱을 다시 엽니다. 확인은 `정보`에서 끌 수 있습니다.
 
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
 ### 기능
 
-- **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링
+- **NAM**: `.nam` 모델(A1, A2, LSTM 등). 장치 샘플레이트가 모델과 다르면 자동 리샘플링. 작은 모델이 함께 든 A2 파일은 `오디오 설정`의 `NAM A2 LIGHT`로 CPU를 덜 쓰게 할 수 있음
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
 - **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 7종과 캐비닛 9종](#기본-앰프와-캐비닛)
-- **실물 같은 장비 그림**: 페달 15종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
+- **실물 같은 장비 그림**: 페달 15종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 바탕이 된 실제 페달과 앰프를 알아볼 수 있게 색과 형태를 잡았고(로고와 상표는 넣지 않음), 추가 메뉴와 툴팁에 그 이름이 나옴. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
 - **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 15종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거, 루퍼, 백킹트랙, 리듬, 녹음. 밟아서 지정(CC, Note, PC)
-- **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(느리게, 키 바꾸기, 구간 반복), 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
+- **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(템포·키 찾기, 느리게, 키 바꾸기, 구간 반복), 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
 - **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 14개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
@@ -52,7 +54,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 
 1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 아래쪽 바의 빨간 스피커 버튼을 눌러 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
-3. `+ 블록` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다.
+3. `+ 블록` → `VST3 스캔`을 한 번 실행하면 `VST3` 메뉴에 플러그인이 나타납니다. 이미 넣은 VST3, NAM, IR 블록은 블록을 누르면 같은 자리에서 다른 플러그인이나 파일로 바꿀 수 있습니다.
 4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
 
 | 키 | 동작 |
@@ -131,7 +133,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 체인 왼쪽에 작은 튜너와 리듬이, 아래에 곡 재생 띠가 있습니다(위쪽 `도구` 버튼으로 숨기거나 보임, 휴대폰에는 없음). 각각의 화살표 버튼을 누르면 크게 열립니다. 튜너와 백킹트랙은 메인 창의 체인 자리에, 리듬은 따로 띄워 두는 창에 열립니다. 위쪽에는 튜너, 리듬, 백킹트랙, 루퍼, 녹음 버튼이 하나씩 있어 각각 바로 엽니다. 닫아도 소리는 계속되고, 켜져 있는 동안 버튼에 표시가 납니다. 작은 튜너는 소리를 끄지 않습니다.
 
 - **리듬**: 메트로놈 9종과 드럼 패턴 13종. 드럼 소리는 코드로 합성합니다. 칸을 눌러 고칠 수 있고(고친 패턴은 저장됨), 카운트인, 탭 템포, N마디마다 빠르기를 올리는 연습이 있습니다.
-- **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기.
+- **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기. 곡을 열면 템포(BPM)와 키를 찾아 보여 주고, 빠르기와 키를 바꾸면 함께 바뀝니다. `템포 쓰기`로 리듬과 딜레이를 곡에 맞출 수 있습니다. 추정값이라 템포가 절반이나 두 배로 나올 수 있으며, 같은 메뉴에서 고칩니다. 분석은 기기 안에서만 합니다.
 - **트랙 분리**(Windows, macOS): 곡을 드럼, 베이스, 기타, 보컬, 피아노, 그 밖의 소리로 나누고 기타를 꺼 둡니다. [Demucs](https://github.com/sevagh/demucs.cpp)의 `htdemucs_6s` 모델(약 55MB)을 씁니다. 모델은 앱에 들어 있지 않으며, 처음 쓸 때 안내를 보고 `내려받기`를 누르면 Hugging Face에서 한 번 받습니다. 모델 제작자는 학습 자료 일부가 연구용이어서 가중치의 라이선스가 불분명하다고 밝혔습니다. 몇 분 걸리고, 느린 컴퓨터에서는 곡 길이보다 오래 걸립니다.
 - **루퍼**: 최대 2분. 누를 때마다 녹음, 재생, 겹쳐 녹음. 마지막 겹쳐 녹음 되돌리기. 리듬이 켜져 있으면 첫 녹음을 마디에 맞춥니다.
 - **녹음**: 폴더 하나에 `Guitar.wav`(이펙트를 거친 소리), `DI.wav`(이펙트 전 입력), 반주가 있으면 `Backing.wav`, 멈춘 뒤 `Mix.wav`를 24비트로 저장합니다. 위치는 음악 폴더의 `Pedalo`, iPhone·iPad는 파일 앱의 `Pedalo › Recordings`, Android는 문서 폴더의 `Pedalo`. 기타는 왕복 지연만큼 당겨 반주와 맞춥니다. 타임라인에는 기타 레인 두 개와 백킹트랙이 있습니다. 기타 1이나 2를 고르고 녹음을 누르면 곡이 그 위치부터 함께 나오고, 멈추면 테이크가 레인에 놓입니다. 레인마다 볼륨과 음소거가 있고, 전체나 끌어서 고른 구간을 WAV로 내보냅니다. 레인에 다시 녹음하면 화면의 테이크만 바뀌고 이전 파일은 폴더에 남습니다. 느리게 녹음한 테이크는 그 빠르기에서만 들립니다. 앱을 닫으면 타임라인은 비워집니다(파일은 남음).
@@ -279,22 +281,24 @@ Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/la
 | `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
 | `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
 
+0.3.4 is for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3).
+
 From 0.3.3, the Windows app looks for a new version when it starts. Press `Update` in the bottom bar to download it, check its size and SHA-256, install it and open the app again. You can turn the check off under `About`.
 
 The previews have only been checked in the simulator and the emulator, not on real devices yet. They can't use plug-ins (VST3, Audio Unit).
 
 ### Features
 
-- **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate
+- **NAM**: `.nam` models (A1, A2, LSTM and so on), resampled automatically when the device runs at a different sample rate. A2 files that contain a smaller model can use less CPU with `NAM A2 LIGHT` in `Audio settings`
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
 - **Built-in amps and cabinets**: [seven amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
-- **Gear that looks real**: 15 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
+- **Gear that looks real**: 15 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Colour and shape tell which real pedal or amp a circuit comes from (without logos or trademarks), and the add menu and tooltips name it. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
 - **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [fifteen effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute, looper, backing track, rhythm, recording. Assign by pressing the switch (CC, Note, PC)
-- **[Practice](#practice)**: metronome and drum machine, backing tracks (slower, in another key, looping a part), looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
+- **[Practice](#practice)**: metronome and drum machine, backing tracks (finds tempo and key, plays slower or in another key, loops a part), looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
 - **Presets**: fourteen built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
@@ -308,7 +312,7 @@ The buttons at the top are, from the left: save, `+ Block` (adds a block), tuner
 
 1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn it off with the red speaker button in the lower bar.
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
-3. Run `+ Block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu.
+3. Run `+ Block` → `Scan for VST3` once, and your plug-ins appear in the `VST3` menu. Click a VST3, NAM or IR block to put another plug-in or file in its place.
 4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
 
 | Key | Action |
@@ -387,7 +391,7 @@ Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by t
 A small tuner and the rhythm sit to the left of the chain, and the song below it (the `Tools` button at the top hides or shows them; phones don't have them). The arrow button on each opens it large: the tuner and the backing track take the place of the chain in the main window, and the rhythm gets a window of its own to keep open. Tuner, rhythm, backing track, looper and recording each have a button at the top as well. The sound goes on when you close them, and the buttons are marked while anything is on. The small tuner leaves the output on.
 
 - **Rhythm**: nine metronomes and thirteen drum patterns, with drums synthesised in code. Press the cells to change a pattern (your changes are saved); count-in, tap tempo, and a trainer that speeds up every few bars.
-- **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export.
+- **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export. Opening a song finds its tempo (BPM) and key; what is shown follows the speed and key you set. `Use tempo` sets rhythm and delays to the song. These are estimates: a tempo can come out at half or double, which the same menu corrects. The analysis stays on your device.
 - **Track separation** (Windows, macOS): splits a song into drums, bass, guitar, vocals, piano and the rest, and mutes the guitar. It uses the `htdemucs_6s` model of [Demucs](https://github.com/sevagh/demucs.cpp) (about 55 MB). The model isn't part of the app: the first time, the app explains it and fetches it once from Hugging Face when you press `Download`. Its authors say the licence of the weights is unclear, because part of the training data was for research use. It takes a few minutes, and longer than the song itself on slower computers.
 - **Looper**: up to two minutes. Each press records, plays or overdubs; the last overdub can be undone. With the rhythm running, the first take is fitted to whole bars.
 - **Recording**: each take goes into a folder with `Guitar.wav` (with the effects), `DI.wav` (the input before them), `Backing.wav` if anything played along, and `Mix.wav` once you stop, all 24 bit. They go to `Pedalo` in your music folder; on iPhone and iPad to `Pedalo › Recordings` in the Files app, on Android to `Pedalo` in Documents. The guitar is moved earlier by the round-trip latency, so that it lines up with the backing. The time line has two guitar lanes and the backing track. Choose guitar 1 or 2 and press record: the song plays along from where it is, and the take is put on the lane when you stop. Each lane has a level and a mute, and everything, or a part marked by dragging, can be exported as WAV. Recording to a lane again replaces the take on screen; the files of the old one stay in their folder. A take recorded at another speed is heard only at that speed. The time line is empty again after the app closes (the files stay).

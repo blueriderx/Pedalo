@@ -53,6 +53,7 @@ public:
     int latencySamples() const override { return model != nullptr ? model->latencySamples() : 0; }
     bool loadFile (const juce::File&, juce::String& error) override;
     const NamModel* getModel() const { return model.get(); }
+    bool light = false; // before loadFile()
 
 protected:
     void prepare() override;
