@@ -89,7 +89,8 @@ void testEffects(); // EffectTests.cpp
 void testBuiltInRigs(); // AmpTests.cpp
 void testPractice(); // PracticeTests.cpp
 void testSeparator(); // SeparatorTests.cpp
-void testUpdater(); // UpdaterTests.cpp
+void testUpdater();
+void testRig (const juce::File& snapshots); // UpdaterTests.cpp
 int updateCommand (const juce::String& pretendedVersion);
 int screenshotsCommand (const juce::File& folder); // Screenshots.cpp
 int separateCommand (const juce::File& data, const juce::File& song);

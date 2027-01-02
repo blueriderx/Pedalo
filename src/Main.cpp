@@ -1,5 +1,6 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "engine/PluginReaper.h"
+#include "session/Backup.h"
 #include "session/FactoryPresets.h"
 #include "session/Updater.h"
 #include "ui/MainComponent.h"
@@ -148,6 +149,7 @@ private:
         Rig()
         {
             juce::LookAndFeel::setDefaultLookAndFeel (&look);
+            const auto restored = backup::applyPending (folders.root); // before anything is read
             folders.presets().createDirectory();
             factory::writePresets (folders.factoryPresets());
            #if JUCE_IOS
@@ -164,6 +166,8 @@ private:
             const auto firstRun = settings == nullptr;
             language::choose (language::fromString (firstRun ? juce::String() : settings->getStringAttribute ("language")));
             session.setLightNam (! firstRun && settings->getBoolAttribute ("lightNam")); // before anything is loaded
+            engine.limiterOn = firstRun || settings->getBoolAttribute ("limiter", true);
+            engine.standbyMinutes = firstRun ? 10.0f : (float) juce::jlimit (0, 120, settings->getIntAttribute ("standbyMinutes", 10));
             session.loadDefault();
             // Nobody wants a surprise feedback loop between a laptop's microphone and its speakers.
             engine.muted = firstRun || settings->getBoolAttribute ("muted");
@@ -209,6 +213,15 @@ private:
             main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
             main->setToolsVisible (firstRun || settings->getBoolAttribute ("tools", true));
             main->onLanguageChanged = [this] { saveSettings(); };
+            main->onSaveAll = [this] { write(); };
+            main->onQuitWanted = [] { JUCEApplication::getInstance()->systemRequestedQuit(); };
+            if (Packages::isSupported())
+            {
+                packages = std::make_unique<Packages> (juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("Plugins"), folders.packages());
+                scanner.ownFolders = packages->searchPath();
+                main->setPackages (packages.get());
+                scanner.startOwn(); // does nothing unless there are new ones
+            }
             if (Updater::isInstalledCopy())
             {
                 updater = std::make_unique<Updater> (folders.root.getChildFile ("Updates"), PEDALO_VERSION);
@@ -222,6 +235,8 @@ private:
                 main->notify (tr (u8"지난번에 플러그인을 불러오다 종료되어 기본 체인으로 시작했습니다. 이전 세션은 session-crashed.pedalo에 있습니다.", u8"Pedalo closed while loading a plug-in last time, so it started with the default chain. The previous session is in session-crashed.pedalo."));
             else if (audioError.isNotEmpty())
                 main->notify (audioError);
+            else if (restored)
+                main->notify (tr (u8"백업에서 복원했습니다. 이전 상태는 Backups 폴더에 있습니다.", u8"The backup is restored. What was there before is in the folder Backups."));
             if (firstRun)
                 main->showAudioSettings();
             startTimer (500);
@@ -260,12 +275,18 @@ private:
 
         void save()
         {
-            if (std::exchange (saved, true))
-                return;
+            if (! std::exchange (saved, true))
+            {
+                folders.loadingMarker().deleteFile(); // not in write(), which also runs while a start may still fail
+                write();
+            }
+        }
+
+        void write()
+        {
             // Still loading means the session file holds more than the chain does.
             if (! restoring)
                 session.savePreset (folders.session());
-            folders.loadingMarker().deleteFile();
             saveSettings();
             if (const auto xml = engine.practice.toTree().createXml())
                 xml->writeTo (folders.practice());
@@ -277,6 +298,8 @@ private:
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
             settings.setAttribute ("lightNam", session.isNamLight());
+            settings.setAttribute ("limiter", engine.limiterOn.load());
+            settings.setAttribute ("standbyMinutes", juce::roundToInt (engine.standbyMinutes.load()));
             settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
             settings.setAttribute ("tools", main == nullptr || main->areToolsVisible());
             settings.setAttribute ("checkForUpdates", main == nullptr || main->checksForUpdates());
@@ -302,6 +325,7 @@ private:
         Session session { engine };
         MidiController midi { session };
         std::unique_ptr<Updater> updater; // none in copies that weren't installed
+        std::unique_ptr<Packages> packages;
         std::unique_ptr<MainComponent> main;
         std::unique_ptr<Window> window;
         bool restoring = false, saved = false;

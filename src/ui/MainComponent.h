@@ -4,8 +4,12 @@
 #include "AudioPanel.h"
 #include "BlockCard.h"
 #include "MidiPanel.h"
+#include "KnobPicker.h"
+#include "PackagesPanel.h"
 #include "PracticePanel.h"
+#include "SetlistPanel.h"
 #include "ToolsPanel.h"
+#include "session/AutoLevel.h"
 #include "session/PluginScanner.h"
 #include "session/Updater.h"
 
@@ -19,6 +23,8 @@ struct AppFolders
     juce::File audio() const { return root.getChildFile ("audio.xml"); }
     juce::File settings() const { return root.getChildFile ("settings.xml"); }
     juce::File practice() const { return root.getChildFile ("practice.xml"); }
+    juce::File setlists() const { return root.getChildFile ("setlists.xml"); }
+    juce::File packages() const { return root.getChildFile ("Plugins"); }
     juce::File loadingMarker() const { return root.getChildFile ("loading.marker"); }
     juce::File presets() const { return root.getChildFile ("Presets"); }
     juce::File factoryPresets() const { return root.getChildFile ("Factory Presets"); }
@@ -34,6 +40,23 @@ public:
 private:
     float level = -100;
     bool clipped = false;
+};
+
+/** One of the scenes: a press plays it, or stores the present sound in an empty one. A right click or a long touch has the rest. */
+class SceneButton : public juce::TextButton
+{
+public:
+    std::function<void()> onPress, onMenu;
+    void mouseDown (const juce::MouseEvent& e) override { pressed = e.eventTime; TextButton::mouseDown (e); }
+
+private:
+    void clicked (const juce::ModifierKeys& mods) override
+    {
+        const auto held = juce::Desktop::getInstance().getMainMouseSource().isTouch() && (juce::Time::getCurrentTime() - pressed).inMilliseconds() >= 500;
+        if (const auto& f = mods.isPopupMenu() || held ? onMenu : onPress; f != nullptr)
+            f();
+    }
+    juce::Time pressed;
 };
 
 class MainComponent : public juce::Component,
@@ -65,6 +88,23 @@ public:
     void selectPresetNumber (int index); // 0-based
     juce::File getCurrentPreset() const { return currentPreset; }
     void setTunerVisible (bool);
+    void pressScene (int index); // plays it, or stores the present sound if it is empty
+    void storeScene (int index);
+    void toggleAutoLevel(); // listens to some playing and evens out the levels; pressed again, it stops
+    AutoLevel& levels() { return autoLevel; }
+    void showSetlists();
+    Setlists& getSetlists() { return setlists; }
+    void setlistChanged();
+    void playSong (int index); // of the active setlist
+    void showPackages();
+    void chooseKnobs (int uid) override;
+    void showKnobMenu (BlockCard&, const juce::String& id, juce::Component& knob) override;
+    /** Plug-ins that came with the app or are downloaded from it. */
+    void setPackages (Packages* p) { packages = p; }
+    std::function<void()> onSaveAll, onQuitWanted; // writes session and settings, for a backup; closes the app, for a restored one
+    void backUp();
+    void restoreBackup();
+    void goHome(); // the chain, from its start; what plays or records goes on
     void setMuted (bool);
     void openEditor (int uid) override;
     void choosePlugin (BlockCard&) override;
@@ -128,7 +168,7 @@ private:
     void scanPlugins (bool all);
     void refreshPresets();
     void savePresetAs();
-    void selectPreset (const juce::File&);
+    bool selectPreset (const juce::File&);
     void refreshInputChannels();
     void updateStatus();
     juce::Component* present (juce::Component* content, const juce::String& title);
@@ -143,13 +183,25 @@ private:
     const AppFolders folders;
     PracticeHost practiceHost; // lives on when the view and the window close
 
-    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, looperButton, recordingButton, toolsButton; // texts: retranslate()
+    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, looperButton, recordingButton, toolsButton, homeButton; // texts: retranslate()
     juce::TextButton updateButton;
     Updater* updater = nullptr;
     bool automaticUpdates = true, updateStarted = false;
     juce::String updateError; // the last one shown
     void refreshUpdate();
     juce::ComboBox presetBox, inputBox;
+    std::array<SceneButton, Block::numScenes> sceneButtons;
+    juce::TextButton levelButton;
+    AutoLevel autoLevel { session };
+    void refreshScenes();
+    void showSceneMenu (int index);
+    Setlists setlists;
+    int pendingScene = -1; // of the song that is still loading
+    void showPresetInBox();
+    Packages* packages = nullptr;
+    void packageInstalled (const juce::String& id, const juce::String& error);
+    std::weak_ptr<Block> knobBlock; // whose knobs are being chosen
+    std::unique_ptr<juce::FileChooser> chooser;
     style::Knob inputKnob, outputKnob, bpmKnob;
     LevelMeter inputMeter, outputMeter;
     TunerPanel tuner; // covers the practice view while it is on
@@ -176,7 +228,8 @@ private:
     juce::File currentPreset;
     std::unique_ptr<juce::AlertWindow> dialog;
     juce::Component::SafePointer<AudioPanel> audioPanel;
-    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow; // windows, or Sheets on phones
+    juce::Component::SafePointer<PackagesPanel> packagesPanel;
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow, setlistWindow, packagesWindow, knobWindow; // windows, or Sheets on phones
     juce::Rectangle<int> rhythmBounds; // where its window was last
     juce::Image stage; // the backdrop
     juce::Rectangle<int> dock; // the plate behind the controls of the whole rig

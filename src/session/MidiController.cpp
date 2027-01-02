@@ -1,6 +1,6 @@
 #include "MidiController.h"
 
-static const char* const actionIds[] { "next", "previous", "tuner", "mute", "looperPress", "looperStop", "backingPlay", "rhythmPlay", "record" };
+static const char* const actionIds[] { "next", "previous", "tuner", "mute", "looperPress", "looperStop", "backingPlay", "rhythmPlay", "record", "scene1", "scene2", "scene3", "scene4" };
 static_assert (std::size (actionIds) == MidiController::numActions);
 
 MidiController::MidiController (Session& s) : session (s)
@@ -24,6 +24,7 @@ void MidiController::handleIncomingMidiMessage (juce::MidiInput*, const juce::Mi
     {
         e.trigger = { Kind::cc, m.getChannel(), m.getControllerNumber() };
         e.pressed = m.getControllerValue() >= 64;
+        e.value = m.getControllerValue();
     }
     else if (m.isNoteOnOrOff())
     {
@@ -57,7 +58,32 @@ void MidiController::handleAsyncUpdate()
 
 void MidiController::process (const Event& e)
 {
-    last = e.trigger.describe() + (e.trigger.kind == MidiTrigger::Kind::program ? "" : e.pressed ? " (on)" : " (off)");
+    const auto isController = e.trigger.kind == MidiTrigger::Kind::cc;
+    last = e.trigger.describe() + (isController ? " = " + juce::String (e.value) : e.trigger.kind == MidiTrigger::Kind::program ? "" : e.pressed ? " (on)" : " (off)");
+
+    if (learnTarget && learnTarget->knob.isNotEmpty())
+    {
+        // A pedal at rest may send its place now and then: wait until one really moves
+        if (isController && std::abs (learnFrom.try_emplace (e.trigger.toString(), e.value).first->second - e.value) >= 10)
+        {
+            const auto target = *std::exchange (learnTarget, std::nullopt);
+            setKnobTrigger (target.id, target.knob, e.trigger);
+        }
+        return;
+    }
+    if (isController && ! learnTarget)
+    {
+        auto turned = false;
+        for (auto& b : session.blocks())
+            for (auto& [id, trigger] : b->knobMidi)
+                if (trigger == e.trigger)
+                {
+                    b->turnKnob (id, (float) e.value / 127.0f);
+                    turned = true;
+                }
+        if (turned)
+            return;
+    }
 
     // A program change has no "off", so it can't latch, and it comes from a pedal's logic, not from a bare contact.
     const auto isProgram = e.trigger.kind == MidiTrigger::Kind::program;
@@ -93,7 +119,7 @@ void MidiController::process (const Event& e)
         if (actions[(size_t) a] == e.trigger)
         {
             // Each press of these does something again, so a bounce must not count twice; toggles get a state to settle on.
-            const auto isStep = a == nextPreset || a == previousPreset || a == looperPress || a == looperStop;
+            const auto isStep = a == nextPreset || a == previousPreset || a == looperPress || a == looperStop || (a >= scene1 && a <= scene4);
             if (onAction && ! (isStep && bounced))
                 onAction ((Action) a, latch ? std::optional (e.pressed) : std::nullopt);
             return;
@@ -117,7 +143,7 @@ void MidiController::process (const Event& e)
 }
 
 //==============================================================================
-void MidiController::clearTrigger (const MidiTrigger& t)
+void MidiController::clearTrigger (const MidiTrigger& t, bool knobsToo)
 {
     if (! t)
         return;
@@ -125,8 +151,26 @@ void MidiController::clearTrigger (const MidiTrigger& t)
         if (a == t)
             a = {};
     for (auto& b : session.blocks())
+    {
         if (b->midi == t)
             b->midi = {};
+        if (knobsToo)
+            std::erase_if (b->knobMidi, [&t] (auto& k) { return k.second == t; });
+    }
+}
+
+void MidiController::setKnobTrigger (int uid, const juce::String& knob, MidiTrigger t)
+{
+    clearTrigger (t, false);
+    if (auto b = session.find (uid); b != nullptr && b->hasKnob (knob))
+    {
+        if (t)
+            b->knobMidi[knob] = t;
+        else
+            b->knobMidi.erase (knob);
+    }
+    session.sendChangeMessage();
+    sendChangeMessage();
 }
 
 void MidiController::setTrigger (Action a, MidiTrigger t)
@@ -149,6 +193,7 @@ void MidiController::setBlockTrigger (int uid, MidiTrigger t)
 void MidiController::learn (Target t)
 {
     learnTarget = t;
+    learnFrom.clear();
     sendChangeMessage();
 }
 

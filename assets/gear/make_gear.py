@@ -41,12 +41,12 @@ def compact(w, body, ink, knobs, big, small, knob, plate=232, **more):
     return pedal(w, body, ink, knobs, big, small, 'none', knob, **{**dict(r=21, plate=plate, pad=top, lamp=(w / 2, 22, 5), switch=(w / 2, (top + 336) / 2, 42), text=(22, plate - 21, w - 44, 16)), **more})
 
 def amp(body, finish, panel, ink, knob, cloth, name, script, top=False, front='cloth', logo='plate', pipe=(.75, .70, .58), corners=True, **more):
-    """top: the panel is above the cloth, as on combos made in the USA, or below it. front: cloth, vinyl or mesh."""
+    """A head: wide and low, on rubber feet. top: the panel is above the cloth or below it. front: cloth, vinyl or mesh."""
     ids = ['gain', 'bass', 'mid', 'treble', 'presence', 'master', 'level']
-    y = 78 if top else 230
-    g = dict(kind='amp', w=480, h=292, body=body, finish=finish, panel=panel, ink=ink, knob=knob, r=17, cloth=cloth, big=name, script=script, top=top, front=front, logo=logo, pipe=pipe, corners=corners,
-             knobs={i: (54 + 51 * k, y) for k, i in enumerate(ids)}, labels={}, toggles={},
-             lamp=(452 - 40, y - 25, 7), switch=(452 - 14, y, 17), text=(110, 228 if top else 148, 260, 16), badge=(110, 158, 260, 62) if top else (110, 72, 260, 62))
+    y = 86 if top else 196
+    g = dict(kind='amp', w=560, h=270, body=body, finish=finish, panel=panel, ink=ink, knob=knob, r=17, cloth=cloth, big=name, script=script, top=top, front=front, logo=logo, pipe=pipe, corners=corners,
+             knobs={i: (62 + 59 * k, y) for k, i in enumerate(ids)}, labels={}, toggles={},
+             lamp=(474, y, 8), switch=(514, y, 17), text=(150, 222 if top else 118, 260, 16), badge=(150, 164, 260, 58) if top else (150, 60, 260, 58))
     g.update(more); return g
 
 def cabinet(body, finish, cloth, rows, per_row, part, name, **more):
@@ -78,6 +78,19 @@ GEAR = {
     'highGain': pedal(256, 0x4a1012, WHITE, grid(['gain', 'tight', 'level', 'bass', 'mid', 'treble'], 256), 'HIGH GAIN', 'THREE STAGES', 'none', 'fluted-silver', r=21, big_y=226, size=24, finish='crinkle', lamp=(128, 280, 6), text=(22, 251, 212, 16)),
     'flanger': compact(212, 0x5f45a0, WHITE, square(['rate', 'depth', 'manual', 'feedback'], 212), 'FLANGER', 'BUCKET BRIGADE', 'capped-silver', size=18),
     'digitalDelay': compact(256, 0xdfe4e8, DARK, grid(['time', 'note', 'repeat', 'tone', 'mix'], 256), 'DELAY', 'DIGITAL', 'capped-silver', size=18, big_ink=0x1d4fa0, toggles={'pingPong': (202, 166)}),
+    'trebleBoost': pedal(232, 0x8d9194, DARK, {'boost': (74, 90), 'level': (158, 90)}, 'TREBLE', 'GERMANIUM BOOSTER', 'pinstripe', 'skirted-black', r=27, size=34, big_y=190, finish='crinkle'),
+    'transparentDrive': pedal(212, 0x3f5f98, WHITE, square(['gain', 'bass', 'treble', 'level'], 212), 'Clear', 'TRANSPARENT DRIVE', 'none', 'fluted-black', script=True, r=21, big_y=226, size=30, lamp=(106, 280, 6), text=(22, 251, 168, 16)),
+    'goldDrive': pedal(280, 0xd6a548, DARK, row(['gain', 'treble', 'level'], 280), 'Blend', 'CLEAN + GERMANIUM', 'none', 'pointer-brown', script=True, r=27, size=54, big_y=192, big_ink=0x5a1410),
+    'bluesDrive': compact(232, 0x1f57b0, WHITE, row(['gain', 'tone', 'level'], 232, 90), 'BLUES', 'TWO STAGE DRIVE', 'capped-silver', plate=172, size=26),
+    'orangeDistortion': compact(232, 0xff8c34, DARK, row(['distortion', 'tone', 'level'], 232, 90), 'DISTORTION', 'TRANSISTOR AND OP-AMP', 'fluted-black', plate=172, size=21),
+    'opAmpFuzz': pedal(252, 0xc9ccce, DARK, row(['sustain', 'tone', 'level'], 252), 'FUZZ', 'OP-AMP SUSTAINER', 'frame', 'skirted-black', r=27, size=36, big_y=192, finish='brushed', big_ink=0x1d3f94),
+    'cleanBoost': pedal(232, 0xe9e4d4, DARK, row(['level', 'bass', 'treble'], 232), 'Boost', 'CLEAN', 'none', 'fluted-black', script=True, size=52, big_y=192, big_ink=0xa8231c),
+    'graphicEq': pedal(372, 0x59616a, WHITE, {i: (186 + 84 * (k % 4 - 1.5), 76 + 86 * (k // 4)) for k, i in enumerate(['b100', 'b200', 'b400', 'b800', 'b1600', 'b3200', 'b6400', 'level'])}, 'GRAPHIC EQ', 'SEVEN BANDS', 'none', 'fluted-white', r=21, big_y=226, size=24, finish='brushed', lamp=(186, 280, 6), text=(22, 251, 328, 16)),
+    'acoustic': pedal(232, 0x7d4a22, WHITE, row(['body', 'top', 'level'], 232), 'Acoustic', 'BODY SIMULATOR', 'none', 'skirted-cream', script=True, size=40, big_y=192, big_ink=0xf0d9a8),
+    'vibrato': pedal(212, 0x17202c, WHITE, row(['rate', 'depth'], 212), 'Vibrato', 'PITCH MODULATION', 'pulse', 'pointer-black', script=True, size=40, big_y=182, big_ink=0x7fd0e8),
+    'octaver': pedal(232, 0x3b2f74, WHITE, row(['dry', 'sub', 'up'], 232), 'OCTAVE', 'POLYPHONIC', 'pinstripe', 'fluted-silver', size=34, big_y=190),
+    'pitch': pedal(232, 0xa9161e, WHITE, row(['position', 'interval', 'mix'], 232), 'PITCH', 'TWO OCTAVES', 'tread', 'fluted-black', lamp=(116, 151, 6), switch=(116, 262, 88), text=(30, 334, 172, 16)),
+    'volume': pedal(232, 0x6d747c, WHITE, row(['position', 'minimum'], 232), 'VOLUME', 'AUDIO TAPER', 'tread', 'fluted-black', finish='brushed', lamp=(116, 151, 6), switch=(116, 262, 88), text=(30, 334, 172, 16)),
     # In the order of AmpBlock's and CabinetBlock's models
     'amp-0': amp(0x17191b, 'tolex', 0x0d0f11, WHITE, 'skirted-black', 0xb4bcc2, 'US Clean', True, top=True, logo='raised', pipe=(.80, .81, .83)),
     'amp-1': amp(0xc79a4c, 'tweed', 0xd6dadd, DARK, 'pointer-black', 0x5d3a22, 'Tweed Crunch', True, top=True, pipe=(.12, .06, .03), corners=False),
@@ -89,17 +102,18 @@ GEAR = {
     'ir': {**cabinet(0x2a3034, 'crinkle', 0x4f5c60, 1, 1, 1, ''), 'knobs': {'lowCut': (52, 316), 'highCut': (116, 316), 'level': (180, 316)}, 'toggles': {'normalise': (246, 322)}},
     'cabinet-0': cabinet(0x191b1d, 'tolex', 0xb9c3cb, 1, 2, 1, '2x12 Open US'),
     'cabinet-1': cabinet(0x1b1c1e, 'crinkle', 0x7a4a2c, 1, 2, 1, '2x12 Open UK', pipe=(.80, .55, .20), diamonds=(0xd0a064, 19, 1.8), corners=False),
-    'cabinet-2': cabinet(0x161718, 'tolex', 0xd2cdbb, 2, 2, 1, '4x12 Closed Vintage', pipe=(.90, .88, .80), slant=True),
-    'cabinet-3': cabinet(0x141517, 'tolex', 0x34383c, 2, 2, 1, '4x12 Closed Modern', pipe=(.03, .03, .035)),
+    'cabinet-2': cabinet(0x161718, 'tolex', 0x6b4e33, 2, 2, 1, '4x12 Closed Vintage', pipe=(.80, .55, .20), corner='black'),
+    'cabinet-3': cabinet(0x141517, 'tolex', 0x34383c, 2, 2, 1, '4x12 Closed Modern', pipe=(.30, .31, .33), corner='black'),
     'cabinet-4': cabinet(0xc79a4c, 'tweed', 0x9b6a3c, 1, 1, .9, '1x12 IR'),
     'cabinet-5': cabinet(0x50351f, 'tolex', 0xc9ab78, 1, 1, 1, '1x15 IR'),
     'cabinet-6': cabinet(0xd9ccab, 'tolex', 0x8a3a34, 1, 2, .84, '2x10 IR'),
     'cabinet-7': cabinet(0x20323f, 'tolex', 0xc4c9cc, 2, 2, 1, '4x12 IR'),
-    'cabinet-8': cabinet(0x141416, 'crinkle', 0x2a2d31, 2, 2, 1, 'US Modern IR', pipe=(.46, .47, .49), diamonds=(0x8a8f96, 15, 2.2)),
+    'cabinet-8': cabinet(0x141416, 'crinkle', 0x2a2d31, 2, 2, 1, 'US Modern IR', pipe=(.46, .47, .49), diamonds=(0x8a8f96, 24, 2.2), bars=True),
 }
 KNOBS = ['fluted-black', 'fluted-silver', 'fluted-white', 'capped-silver', 'capped-gold', 'pointer-black', 'pointer-brown', 'skirted-cream', 'skirted-black']
 KNOB_FRAME = 160    # pixels; the knob's radius is a third of it, which leaves room for the shadow
-LABELS = {'preDelay': 'PRE-DELAY', 'mic': 'MIC EDGE', 'lowCut': 'LOW CUT', 'highCut': 'HIGH CUT', 'midFreq': 'MID FREQ', 'normalise': 'NORMALIZE', 'pingPong': 'PING-PONG'}
+LABELS = {'preDelay': 'PRE-DELAY', 'mic': 'MIC EDGE', 'lowCut': 'LOW CUT', 'highCut': 'HIGH CUT', 'midFreq': 'MID FREQ', 'normalise': 'NORMALIZE', 'pingPong': 'PING-PONG',
+          'b100': '100', 'b200': '200', 'b400': '400', 'b800': '800', 'b1600': '1.6K', 'b3200': '3.2K', 'b6400': '6.4K'}
 
 # -------------------------------------------------------------------------------------------------------------- In Blender
 def render(folder, names):
@@ -311,16 +325,17 @@ def render(folder, names):
                 t.slab(part[0] - 3, part[1] - 3, part[2] + 6, part[3] + 6, Z, 1.2, M['hole'], 7); t.slab(*part, Z + 1, 6, M['rubber'], 5, 2)
         lamp(t, *g['lamp'][:2], Z, g['lamp'][2])
 
-    def box(t, g, top, Z):
+    def box(t, g, top, Z, bottom=4):
         """The wooden case of an amp or a cabinet, with metal corners."""
         w, h = g['w'], g['h']
         cover = material('cover', srgb(g['body']), 0, .5, .08, g['finish'])
-        t.slab(4, top, w - 8, h - top - 4, 0, Z, cover, 13, 7)
+        t.slab(4, top, w - 8, h - top - bottom, 0, Z, cover, 13, 7)
         for x in (4, w - 4 - 24) if g.get('corners', True) else ():
-            for y in (top, h - 4 - 24):
-                o = t.slab(x - .8, y - .8, 25.6, 25.6, 1, Z, M['chrome'], 12, 6)
+            for y in (top, h - bottom - 24):
+                o = t.slab(x - .8, y - .8, 25.6, 25.6, 1, Z, material('corner', (.055, .055, .06), .3, .3, .2) if g.get('corner') == 'black' else M['chrome'], 12, 6)
                 # Only the outer half of it: the rest is under the cover
                 cut = t.slab(x + (9 if x < w / 2 else -40), y + (9 if y < h / 2 else -40), 55, 55, -5, Z + 20, M['hole'], 16)
+                if bottom > 4 or g.get('corner'): t.screw(x + (6.5 if x < w / 2 else 17.5), y + (6.5 if y < h / 2 else 17.5), Z + 1, x + y, 2.6)
                 cut.hide_render = True; b = o.modifiers.new('cut', 'BOOLEAN'); b.object = cut; b.operation = 'DIFFERENCE'
         return cover
 
@@ -354,10 +369,16 @@ def render(folder, names):
 
     def make_amp(g):
         t, Z = Table(g['w'], g['h']), 80
-        cover = box(t, g, 18, Z)
-        for x in (150, 306): t.slab(x, 9, 24, 14, 20, 30, M['gold' if not g['corners'] else 'chrome'], 3, 2)
-        t.slab(160, 4, 160, 11, 24, 24, material('leather', (.10, .045, .02), 0, .55) if g['finish'] == 'tweed' else M['rubber'], 5, 4)
-        x, y, w, h = 26, 138 if g['top'] else 40, g['w'] - 52, 132 if g['top'] else 128
+        for x in (44, 84, g['w'] - 118, g['w'] - 78): t.slab(x, 250, 34, 17, 10, 40, M['rubber'], 4, 3)
+        cover = box(t, g, 28, Z, 14)
+        # A leather strap that bows up between two metal ends
+        metal = M['gold' if not g['corners'] else 'chrome']; c = g['w'] / 2
+        leather = material('leather', (.16, .07, .03) if g['finish'] == 'tweed' else (.035, .022, .016), 0, .5, .15)
+        arc = [(c + 92 * s / 24, 24 - 13 * (1 - (s / 24) ** 4)) for s in range(-24, 25)]
+        for k in range(6): t.ribbon(arc, 13 - .35 * k * k, leather, 30 + 2.2 * k)
+        for off in (-4.2, 4.2): t.ribbon([(px, py + off) for px, py in arc[3:-3]], .8, material('seam', (.42, .30, .18), 0, .7), 41.5)
+        for s in (-1, 1): t.slab(c + s * 96 - 15, 14, 30, 17, 20, 30, metal, 4, 2.5); t.screw(c + s * 96, 22, 50, s, 3)
+        x, y, w, h = 26, 146 if g['top'] else 42, g['w'] - 52, 94
         if g.get('wide'): x, w = 18, g['w'] - 36
         frame(t, x - 4, y - 4, w + 8, h + 8, Z - 1, g['pipe'])
         if g['front'] == 'vinyl': t.slab(x, y, w, h, Z + 1, 2, cover, 4, .8)
@@ -370,34 +391,39 @@ def render(folder, names):
             m = material('letters', (.90, .90, .87) if light else (.012, .012, .014), 0, .3, .3)
             if light: t.text(g['big'], bx + bw / 2 + 1.6, by + bh / 2 + 1.6, size, M['hole'], Z + 3.4, font, 1.0, 1.2)
             t.text(g['big'], bx + bw / 2, by + bh / 2, size, m, Z + (6 if light else 3.6), font, 1.0, 1.2 if light else .4)
-        if g.get('wide'): plate(t, g, 14, 180, g['w'] - 28, 94, Z)
-        else: plate(t, g, 22, 30 if g['top'] else 180, g['w'] - 44, 94, Z)
+        if g.get('wide'): plate(t, g, 14, 148, g['w'] - 28, 96, Z)
+        else: plate(t, g, 22, 38 if g['top'] else 148, g['w'] - 44, 96, Z)
 
     def make_cabinet(g):
         t, Z = Table(g['w'], g['h']), 80
         box(t, g, 4, Z)
         x, y, w, h = g['grille']; frame(t, x - 4, y - 4, w + 8, h + 8, Z - 1, g.get('pipe') or ((.72, .68, .58) if g['finish'] != 'tweed' else (.12, .06, .03)))
-        cone, surround = material('cone', (.13, .125, .12), 0, .6), material('surround', (.03, .03, .03), 0, .4)
+        # The speakers stand in front of the cloth, or nothing of them could be seen at this size
+        t.slab(x, y, w, h, Z + 2.4, .6, material('cloth', srgb(g['cloth']), 0, .85, finish='cloth', alpha=.9), 4)
+        if 'diamonds' in g and not g.get('bars'): diamonds(t, x, y, w, h, Z + 3.2, *g['diamonds'])
+        cone, surround, ring = material('cone', (.050, .043, .037), 0, .55, finish='crinkle'), material('surround', (.014, .013, .013), 0, .5), material('ring', (.035, .034, .034), .4, .42)
         cell = min(h / g['rows'], w / g['per_row']); r = (cell - 6) / 2 * g['part']; pitch = min(w / g['per_row'], cell * 1.35)
         for a in range(g['rows']):
             for b in range(g['per_row']):
                 cx, cy = x + w / 2 + pitch * (b - (g['per_row'] - 1) / 2), y + h / 2 + cell * (a - (g['rows'] - 1) / 2)
-                t.disc(cx, cy, Z + 2, r, 3, M['steel'], 1, 96)
-                bpy.ops.mesh.primitive_torus_add(location=t.at(cx, cy, Z + 5), major_radius=r * .85 * U, minor_radius=r * .07 * U, major_segments=96); finish_object(bpy.context.object, surround)
+                t.disc(cx, cy, Z + 2, r, 11, ring, 1.6, 96); t.disc(cx, cy, Z + 13, r * .90, .4, surround, 0, 96)
+                bpy.ops.mesh.primitive_torus_add(location=t.at(cx, cy, Z + 13), major_radius=r * .84 * U, minor_radius=r * .045 * U, major_segments=96); finish_object(bpy.context.object, surround)
                 # The cone goes in; seen from the front it is the inside of a funnel
                 n = 96; v, f = [], []
-                for q, z in ((.80, 6.5), (.30, 5.2)):
+                for q, z in ((.80, 14.6), (.30, 13.6)):
                     v += [(r * q * math.cos(2 * math.pi * i / n) * U, r * q * math.sin(2 * math.pi * i / n) * U, z * U) for i in range(n)]
                 f = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
                 me = bpy.data.meshes.new('cone'); me.from_pydata(v, [], f); o = bpy.data.objects.new('cone', me); bpy.context.collection.objects.link(o); o.location = t.at(cx, cy, Z); finish_object(o, cone)
-                t.dome(cx, cy, Z + 4, r * .32, r * .13, material('cap', (.30, .30, .31), .5, .3))
+                for q in (.44, .54, .64, .74): # ribs pressed into the paper
+                    bpy.ops.mesh.primitive_torus_add(location=t.at(cx, cy, Z + 13.7 + .9 * (q - .3) / .5), major_radius=r * q * U, minor_radius=r * .009 * U, major_segments=96); finish_object(bpy.context.object, cone)
+                t.dome(cx, cy, Z + 13, r * .33, r * .20, material('cap', (.10, .088, .078), .1, .45))
                 for i in range(8):
-                    q = 2 * math.pi * (i + .5) / 8; t.disc(cx + r * .95 * math.cos(q), cy + r * .95 * math.sin(q), Z + 5, r * .03, 1, M['chrome'], 0, 16)
-        cloth = t.slab(x, y, w, h, Z + 24, .6, material('cloth', srgb(g['cloth']), 0, .85, finish='cloth', alpha=.04, weave=.30), 4)
-        cloth.visible_shadow = False
-        if 'diamonds' in g: diamonds(t, x, y, w, h, Z + 25, *g['diamonds'])
-        if g.get('slant'): t.slab(x, y + h / 2 - 1.6, w, 3.2, Z + 24, 3, material('bead', g['pipe'], .3, .4), 1, 1) # where the upper half leans back
-        badge(t, g, Z, 13, False)
+                    q = 2 * math.pi * (i + .5) / 8; t.disc(cx + r * .95 * math.cos(q), cy + r * .95 * math.sin(q), Z + 13, max(1.3, r * .028), 1, M['steel'], 0, 16)
+        if g.get('bars'): diamonds(t, x, y, w, h, Z + 25, *g['diamonds'])
+        bx, by, bw, bh = g['badge']; brass = material('brass', (.80, .55, .20), .9, .3)
+        t.slab(bx, by, bw, bh, Z, 4, brass, 5, 1.4); t.slab(bx + 1.6, by + 1.6, bw - 3.2, bh - 3.2, Z + 1, 3.4, M['hole'], 4, .5)
+        for sx in (bx + 9, bx + bw - 9): t.screw(sx, by + bh / 2, Z + 4, sx, 2.4)
+        t.text(g['big'], bx + bw / 2, by + bh / 2, 13.5, material('letters', (.95, .72, .36), 0, .5), Z + 4.6, BOLD, 1.0)
         plate(t, g, 20, 272, g['w'] - 40, 84, Z)
 
     def make_knob(name, t, x, y, angle):
@@ -494,7 +520,7 @@ def main():
         if n in KNOBS or n == 'toggle': image = fade_edges(image)
         image.save(os.path.join(HERE, n + '.webp'), quality=88, alpha_quality=95, method=6)
     keep = ('w', 'h', 'knobs', 'r', 'knob', 'toggles', 'lamp', 'switch', 'text', 'badge', 'grille', 'screen')
-    pieces = {n: {**{k: g[k] for k in keep if k in g}, 'pedal': g['kind'] == 'pedal', 'write': {'button': 'f0f1ec', 'screen': 'ffc774'}.get(g.get('badge_kind'), '' if g['big'] else '0a0707'), 'ink': '%02x%02x%02x' % tuple(round(255 * (12.92 * c if c <= .0031308 else 1.055 * c ** (1 / 2.4) - .055)) for c in ((.003, .002, .002) if g['ink'] == DARK else g['ink']))} for n, g in GEAR.items()}
+    pieces = {n: {**{k: g[k] for k in keep if k in g}, 'pedal': g['kind'] == 'pedal', 'write': {'button': 'f0f1ec', 'screen': 'ffc774'}.get(g.get('badge_kind'), '' if g['big'] else 'e6bd74' if g['kind'] == 'cabinet' else '0a0707'), 'ink': '%02x%02x%02x' % tuple(round(255 * (12.92 * c if c <= .0031308 else 1.055 * c ** (1 / 2.4) - .055)) for c in ((.003, .002, .002) if g['ink'] == DARK else g['ink']))} for n, g in GEAR.items()}
     with open(os.path.join(HERE, 'gear.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(dict(scale=SCALE, frames=FRAMES, columns=COLUMNS, frame=KNOB_FRAME, sweep=SWEEP, gear=pieces), f, indent=1)
 

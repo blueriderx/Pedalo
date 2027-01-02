@@ -12,7 +12,7 @@ class MidiController : public juce::ChangeBroadcaster,
                        private juce::AsyncUpdater
 {
 public:
-    enum Action { nextPreset, previousPreset, tuner, mute, looperPress, looperStop, backingPlay, rhythmPlay, record, numActions }; // new ones go last: saved by name, shown in this order
+    enum Action { nextPreset, previousPreset, tuner, mute, looperPress, looperStop, backingPlay, rhythmPlay, record, scene1, scene2, scene3, scene4, numActions }; // new ones go last: saved by name, shown in this order
 
     explicit MidiController (Session&);
     ~MidiController() override;
@@ -26,8 +26,10 @@ public:
     void setTrigger (Action, MidiTrigger);
     void setBlockTrigger (int uid, MidiTrigger);
 
-    struct Target { bool isBlock = false; int id = 0; bool operator== (const Target&) const = default; };
-    /** The next switch that is pressed gets assigned to `t`. */
+    struct Target { bool isBlock = false; int id = 0; juce::String knob = {}; bool operator== (const Target&) const = default; };
+    /** A controller for a knob of a block: an expression pedal, say. It may turn several knobs, but not be a switch as well. */
+    void setKnobTrigger (int uid, const juce::String& knob, MidiTrigger);
+    /** The next switch that is pressed gets assigned to `t`; for a knob, the next controller that moves. */
     void learn (Target t);
     void cancelLearn();
     std::optional<Target> learning() const { return learnTarget; }
@@ -52,10 +54,11 @@ public:
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override; // any thread
 
 private:
-    struct Event { MidiTrigger trigger; bool pressed; juce::uint32 time; };
+    struct Event { MidiTrigger trigger; bool pressed; juce::uint32 time; int value = 0; };
     void handleAsyncUpdate() override;
     void process (const Event&);
-    void clearTrigger (const MidiTrigger&);
+    void clearTrigger (const MidiTrigger&, bool knobsToo = true);
+    std::map<juce::String, int> learnFrom; // where controllers stood when learning a knob began
 
     Session& session;
     std::array<MidiTrigger, numActions> actions;

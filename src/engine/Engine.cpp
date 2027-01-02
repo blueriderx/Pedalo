@@ -52,6 +52,12 @@ void Engine::prepareAll (Chain& chain)
             p->getInstance()->setPlayHead (this);
         if (b->tempo != &bpm)
             b->tempo = &bpm;
+        if (b->metering != &measuring)
+        {
+            b->metering = &measuring;
+            b->wakeWanted = &wakeWanted;
+            b->standingBy = &standingBy;
+        }
         if (! b->isPrepared() || ! (b->spec() == spec))
             b->prepareBlock (spec);
     }
@@ -75,6 +81,10 @@ void Engine::start (AudioSpec s)
     outGain.setCurrentAndTargetValue (0.0f);
     fade = 1;
     practice.prepare (s);
+    limiter.prepare (s.sampleRate);
+    quietSamples = 0;
+    awake = 1;
+    standingBy = false;
     running = true;
 }
 
@@ -101,6 +111,24 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     process (in, numIn, out, numOut, n);
 }
 
+void Engine::startMeasuring()
+{
+    measureReset = true;
+    measuredSamples = 0;
+    measuring = true;
+}
+
+void Engine::updateStandby (float rawPeak, int n) noexcept
+{
+    const auto limit = (juce::int64) ((double) standbyMinutes.load (std::memory_order_relaxed) * 60.0 * spec.sampleRate);
+    if (rawPeak > standbyThreshold || limit <= 0 || measuring.load (std::memory_order_relaxed) || wakeWanted.exchange (false, std::memory_order_relaxed))
+        quietSamples = 0;
+    else
+        quietSamples += n;
+    if (const auto rest = limit > 0 && quietSamples >= limit; rest != standingBy.load (std::memory_order_relaxed))
+        standingBy.store (rest, std::memory_order_relaxed);
+}
+
 void Engine::process (const float* const* in, int numIn, float* const* out, int numOut, int numSamples) noexcept
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -114,12 +142,13 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
         auto *l = work.getWritePointer (0), *r = work.getWritePointer (1);
 
         inGain.setTargetValue (Decibels::decibelsToGain (inputGainDb.load (std::memory_order_relaxed)));
-        float peak = 0;
+        float peak = 0, rawPeak = 0;
         for (int i = 0; i < n; ++i)
         {
             auto x = source != nullptr ? source[pos + i] : 0.0f;
             if (! std::isfinite (x))
                 x = 0;
+            rawPeak = juce::jmax (rawPeak, std::abs (x));
             x *= inGain.getNextValue();
             l[i] = r[i] = x;
             peak = juce::jmax (peak, std::abs (x));
@@ -134,10 +163,36 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
             std::copy_n (l + scope.blockSize1, scope.blockSize2, tunerData.data() + scope.startIndex2);
         }
 
+        updateStandby (rawPeak, n);
         processChunk (n);
 
+        if (measuring.load (std::memory_order_relaxed))
+        {
+            if (measureReset.exchange (false, std::memory_order_relaxed))
+            {
+                measuredSamples.store (0, std::memory_order_relaxed);
+                measuredEnergy.store (0, std::memory_order_relaxed);
+                measuredPeak.store (0, std::memory_order_relaxed);
+                playing = 0;
+            }
+            playing = rawPeak > 0.01f ? (int) (0.25 * spec.sampleRate) : playing - n; // -40 dBFS: a string, not hum
+            if (playing > 0)
+            {
+                double energy = 0;
+                float loudest = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    energy += (double) l[i] * l[i] + (double) r[i] * r[i];
+                    loudest = juce::jmax (loudest, std::abs (l[i]), std::abs (r[i]));
+                }
+                measuredEnergy.store (measuredEnergy.load (std::memory_order_relaxed) + energy, std::memory_order_relaxed);
+                measuredPeak.store (juce::jmax (measuredPeak.load (std::memory_order_relaxed), loudest), std::memory_order_relaxed);
+                measuredSamples.store (measuredSamples.load (std::memory_order_relaxed) + n, std::memory_order_relaxed);
+            }
+        }
+
         const auto silent = muted.load (std::memory_order_relaxed) || tunerActive.load (std::memory_order_relaxed);
-        outGain.setTargetValue (silent ? 0.0f : Decibels::decibelsToGain (outputGainDb.load (std::memory_order_relaxed)));
+        outGain.setTargetValue (silent ? 0.0f : Decibels::decibelsToGain (outputGainDb.load (std::memory_order_relaxed)) * Decibels::decibelsToGain (chainLevelDb.load (std::memory_order_relaxed)));
         for (int i = 0; i < n; ++i)
         {
             const auto g = outGain.getNextValue();
@@ -147,8 +202,11 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
         practice.process (l, r, source != nullptr ? source + pos : nullptr, n);
         peak = 0;
         for (int i = 0; i < n; ++i)
-        {
             peak = juce::jmax (peak, std::abs (l[i]), std::abs (r[i]));
+        if (limiterOn.load (std::memory_order_relaxed))
+            limiter.process (l, r, n);
+        for (int i = 0; i < n; ++i)
+        {
             // A hard ceiling, for the sake of ears and speakers.
             l[i] = juce::jlimit (-1.0f, 1.0f, l[i]);
             r[i] = juce::jlimit (-1.0f, 1.0f, r[i]);
@@ -192,6 +250,10 @@ void Engine::processChunk (int n) noexcept
     juce::AudioBuffer<float> other (laneB.getArrayOfWritePointers(), 2, n);
     const auto& chain = *current;
     auto isSplit = false;
+    const auto resting = standingBy.load (std::memory_order_relaxed);
+    if (resting && awake == 0.0f)
+        view.clear();
+    else
     for (int i = 0; i < (int) chain.blocks.size(); ++i)
     {
         auto& block = *chain.blocks[(size_t) i];
@@ -205,6 +267,17 @@ void Engine::processChunk (int n) noexcept
         if (i == chain.mix)
             static_cast<MixBlock&> (block).feed (view, other);
         block.processBlock (lane == Lane::b ? other : view);
+    }
+
+    if (const auto wanted = resting ? 0.0f : 1.0f; awake != wanted)
+    {
+        const auto step = (float) (1.0 / ((resting ? 0.2 : 0.002) * spec.sampleRate)) * (resting ? -1.0f : 1.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            awake = juce::jlimit (0.0f, 1.0f, awake + step);
+            view.getWritePointer (0)[i] *= awake;
+            view.getWritePointer (1)[i] *= awake;
+        }
     }
 
     const auto target = swapWanted ? 0.0f : 1.0f;

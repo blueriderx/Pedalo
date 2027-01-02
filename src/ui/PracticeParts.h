@@ -144,8 +144,12 @@ struct Cursor
 };
 
 /** The song's peaks, where it is, and the loop. A click seeks; a drag sets the loop. */
+/** The song's peaks, filled up to where it is, and below them a bar whose handle can be dragged to go elsewhere.
+    Dragging over the peaks sets the loop. */
 struct Wave : juce::Component
 {
+    static constexpr int barHeight = 20;
+
     explicit Wave (Player& p) : player (p) { setViewportIgnoreDragFlag (true); }
 
     void refresh()
@@ -170,7 +174,8 @@ struct Wave : juce::Component
 
     void paint (juce::Graphics& g) override
     {
-        const auto r = getLocalBounds().toFloat();
+        auto r = getLocalBounds().toFloat();
+        const auto bar = shownLength > 0 ? r.removeFromBottom ((float) barHeight) : juce::Rectangle<float>();
         g.setColour (raised);
         g.fillRoundedRectangle (r, 6);
         if (shownLength <= 0)
@@ -185,11 +190,12 @@ struct Wave : juce::Component
             g.setColour (accent.withAlpha (0.18f));
             g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x (player.loopStartSeconds()), r.getY(), x (player.loopEndSeconds()), r.getBottom()));
         }
-        g.setColour (dim.withAlpha (0.8f));
+        const auto at = juce::jlimit (0.0f, r.getRight(), x (dragged >= 0 ? dragged : player.position()));
         const auto mid = r.getCentreY(), half = r.getHeight() / 2 - 4;
         for (int px = 0; px < getWidth(); ++px)
         {
             const auto peak = peaks.empty() ? 0.0f : juce::jmin (1.0f, peaks[(size_t) px * peaks.size() / (size_t) getWidth()]);
+            g.setColour ((float) px < at ? accent : dim.withAlpha (0.8f));
             g.fillRect ((float) px, mid - peak * half, 1.0f, juce::jmax (1.0f, 2 * peak * half));
         }
         if (pendingA >= 0)
@@ -198,10 +204,35 @@ struct Wave : juce::Component
             g.fillRect (x (pendingA) - 1, r.getY(), 2.0f, r.getHeight());
         }
         g.setColour (text);
-        g.fillRect (x (player.position()) - 1, r.getY(), 2.0f, r.getHeight());
+        g.fillRect (at - 1, r.getY(), 2.0f, r.getHeight());
+
+        const auto line = bar.withSizeKeepingCentre (bar.getWidth(), 4);
+        g.setColour (outline);
+        g.fillRoundedRectangle (line, 2);
+        g.setColour (accent);
+        g.fillRoundedRectangle (line.withRight (at), 2);
+        const auto radius = dragged >= 0 ? 8.0f : 7.0f;
+        g.fillEllipse (juce::Rectangle<float> (radius * 2, radius * 2).withCentre ({ juce::jlimit (radius, juce::jmax (radius, r.getRight() - radius), at), bar.getCentreY() }));
+    }
+    bool isOnBar (const juce::MouseEvent& e) const { return shownLength > 0 && e.getMouseDownY() >= getHeight() - barHeight; }
+    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (shownLength > 0 && e.y >= getHeight() - barHeight ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (isOnBar (e))
+            dragTo (e);
+    }
+    /** The sound follows at once while paused, and when the handle is let go while playing: a jump per pixel would only crackle. */
+    void dragTo (const juce::MouseEvent& e)
+    {
+        dragged = secondsAt ((float) e.x);
+        if (! player.isPlaying())
+            player.seek (dragged);
+        repaint();
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (isOnBar (e))
+            return dragTo (e);
         if (shownLength <= 0 || std::abs (e.getDistanceFromDragStartX()) < 6)
             return;
         const auto a = secondsAt ((float) juce::jmin (e.getMouseDownX(), e.x)), b = secondsAt ((float) juce::jmax (e.getMouseDownX(), e.x));
@@ -211,6 +242,13 @@ struct Wave : juce::Component
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (isOnBar (e))
+        {
+            player.seek (secondsAt ((float) e.x));
+            dragged = -1;
+            repaint();
+            return;
+        }
         if (shownLength > 0 && std::abs (e.getDistanceFromDragStartX()) < 6)
             player.seek (secondsAt ((float) e.x));
         else if (shownLength <= 0 && onEmptyClick != nullptr)
@@ -222,6 +260,7 @@ struct Wave : juce::Component
     std::vector<float> peaks;
     juce::Array<juce::File> shownFiles;
     double shownLength = 0, pendingA = -1; // pendingA: a loop start waiting for its end
+    double dragged = -1; // where the handle is held, in seconds
     juce::String shown;
 };
 

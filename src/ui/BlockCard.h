@@ -13,6 +13,8 @@ public:
         virtual void cardDragged (BlockCard&, const juce::MouseEvent&, bool finished) = 0;
         virtual void openEditor (int uid) = 0;
         virtual void choosePlugin (BlockCard&) {} // another one, for this place
+        virtual void chooseKnobs (int /*uid*/) {} // those of a plug-in, for its card
+        virtual void showKnobMenu (BlockCard&, const juce::String& /*id*/, juce::Component& /*knob*/) {}
     };
 
     BlockCard (Session&, BlockPtr, Listener&);
@@ -77,6 +79,12 @@ private:
     juce::OwnedArray<style::Knob> knobs;
     juce::OwnedArray<juce::TextButton> toggles;
     std::unique_ptr<juce::FileChooser> chooser;
+    void makeKnob (const juce::String& id, std::unique_ptr<style::Knob>);
+    void makePluginKnobs (PluginBlock&);
+    void refreshKnobs(); // what turned without them: MIDI, scenes, the plug-in's own window
+    std::vector<PluginBlock::Shown> shownKnobs;
+    int knobTicks = 0;
+    std::map<juce::String, float> seen; // where each parameter stood last time
     void refreshLearning (GateBlock&);
     int learningProgress = 0;                  // the gate's, as last seen
     juce::uint32 learningSince = 0;            // when that, or the state, last changed

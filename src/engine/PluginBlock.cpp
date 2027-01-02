@@ -6,9 +6,16 @@ PluginBlock::PluginBlock (juce::PluginDescription d, juce::MemoryBlock s, std::u
 {
     if (instance != nullptr && ! state.isEmpty())
         instance->setStateInformation (state.getData(), (int) state.getSize());
+    if (instance != nullptr)
+        instance->addListener (this);
 }
 
-PluginBlock::~PluginBlock() { PluginReaper::add (std::move (instance)); }
+PluginBlock::~PluginBlock()
+{
+    if (instance != nullptr)
+        instance->removeListener (this);
+    PluginReaper::add (std::move (instance));
+}
 
 bool PluginBlock::configureLayout (juce::AudioPluginInstance& p)
 {
@@ -51,6 +58,62 @@ void PluginBlock::saveExtra (juce::ValueTree& tree)
     if (const auto xml = description.createXml())
         tree.setProperty ("plugin", xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), nullptr);
     tree.setProperty ("state", currentState().toBase64Encoding(), nullptr);
+    for (auto& s : shown)
+        tree.appendChild (juce::ValueTree ("SHOWN", { { "id", s.id }, { "name", s.name } }), nullptr);
+}
+
+void PluginBlock::loadExtra (const juce::ValueTree& tree)
+{
+    for (const auto t : tree)
+        if (const auto id = t["id"].toString(); t.hasType ("SHOWN") && id.startsWith (prefix) && ! hasKnob (id) && (int) shown.size() < maxShown)
+            shown.push_back ({ id, t["name"].toString() });
+}
+
+juce::String PluginBlock::idOf (const juce::AudioProcessorParameter& p)
+{
+    if (const auto* hosted = dynamic_cast<const juce::HostedAudioProcessorParameter*> (&p))
+        return prefix + hosted->getParameterID();
+    return prefix + juce::String (p.getParameterIndex());
+}
+
+juce::AudioProcessorParameter* PluginBlock::parameter (const juce::String& id) const
+{
+    if (instance != nullptr)
+        for (auto* p : instance->getParameters())
+            if (idOf (*p) == id)
+                return p;
+    return nullptr;
+}
+
+juce::String PluginBlock::knobName (const juce::String& id) const
+{
+    for (auto& s : shown)
+        if (s.id == id)
+            return s.name;
+    return id;
+}
+
+void PluginBlock::turnKnob (const juce::String& id, float position)
+{
+    if (auto* p = parameter (id); p != nullptr && hasKnob (id))
+        p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, position));
+}
+
+BlockScene PluginBlock::capture() const
+{
+    BlockScene s { bypassed, {} };
+    for (auto& k : shown)
+        if (const auto* p = parameter (k.id))
+            s.values[k.id] = p->getValue();
+    return s;
+}
+
+void PluginBlock::recall (const BlockScene& s)
+{
+    bypassed = s.bypassed;
+    for (auto& [id, position] : s.values)
+        if (auto* p = parameter (id); p != nullptr && hasKnob (id) && std::abs (p->getValue() - position) > 1e-6f)
+            turnKnob (id, position);
 }
 
 void PluginBlock::prepare()

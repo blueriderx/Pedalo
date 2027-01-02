@@ -5,7 +5,9 @@
 static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix",
                                        "compressor", "wah", "fuzz", "overdrive", "distortion", "sustainer", "phaser", "chorus", "tremolo", "delay", "reverb",
                                        "amp", "cabinet",
-                                       "studioCompressor", "highGain", "flanger", "digitalDelay" };
+                                       "studioCompressor", "highGain", "flanger", "digitalDelay",
+                                       "trebleBoost", "transparentDrive", "goldDrive", "bluesDrive", "orangeDistortion", "opAmpFuzz", "cleanBoost",
+                                       "graphicEq", "acoustic", "vibrato", "octaver", "pitch", "volume" };
 static constexpr int numTypes = (int) std::size (typeIds);
 static const char* const laneIds[] { "", "a", "b" };
 
@@ -17,6 +19,24 @@ static void copySettings (const Block& from, Block& to)
     to.bypassed = from.bypassed.load();
     to.midi = from.midi;
     to.lane = from.lane;
+    to.trimDb = from.trimDb.load();
+    to.knobMidi = from.knobMidi;
+    to.scenes = from.scenes;
+    const auto* was = dynamic_cast<const PluginBlock*> (&from);
+    auto* is = dynamic_cast<PluginBlock*> (&to);
+    if (was == nullptr || is == nullptr)
+        return;
+    if (was->description.isDuplicateOf (is->description))
+    {
+        is->shown = was->shown;
+        return;
+    }
+    // Another plug-in: its knobs are other knobs
+    is->trimDb = 0.0f;
+    is->knobMidi.clear();
+    for (auto& s : is->scenes)
+        if (s)
+            s->values.clear();
 }
 
 Session::Session (Engine& e) : engine (e)
@@ -78,6 +98,19 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::highGain:         return std::make_shared<HighGainBlock>();
         case BlockType::flanger:          return std::make_shared<FlangerBlock>();
         case BlockType::digitalDelay:     return std::make_shared<DigitalDelayBlock>();
+        case BlockType::trebleBoost:      return std::make_shared<TrebleBoostBlock>();
+        case BlockType::transparentDrive: return std::make_shared<TransparentDriveBlock>();
+        case BlockType::goldDrive:        return std::make_shared<GoldDriveBlock>();
+        case BlockType::bluesDrive:       return std::make_shared<BluesDriveBlock>();
+        case BlockType::orangeDistortion: return std::make_shared<OrangeDistortionBlock>();
+        case BlockType::opAmpFuzz:        return std::make_shared<OpAmpFuzzBlock>();
+        case BlockType::cleanBoost:       return std::make_shared<CleanBoostBlock>();
+        case BlockType::graphicEq:        return std::make_shared<GraphicEqBlock>();
+        case BlockType::acoustic:         return std::make_shared<AcousticBlock>();
+        case BlockType::vibrato:          return std::make_shared<VibratoBlock>();
+        case BlockType::octaver:          return std::make_shared<OctaverBlock>();
+        case BlockType::pitch:            return std::make_shared<PitchBlock>();
+        case BlockType::volume:           return std::make_shared<VolumeBlock>();
     }
     jassertfalse;
     return std::make_shared<EqBlock>();
@@ -144,6 +177,7 @@ void Session::changed (bool structure)
     }
     if (structure && ! switching)
         engine.setChain (chain);
+    engine.wake();
     alignLanes(); // last: a plug-in only knows its latency once setChain has prepared it
     sendChangeMessage();
 }
@@ -229,6 +263,9 @@ int Session::usualPlace (BlockType type, Lane lane) const
             return 0;
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion: case BlockType::sustainer:
         case BlockType::studioCompressor: case BlockType::highGain:
+        case BlockType::trebleBoost: case BlockType::transparentDrive: case BlockType::goldDrive: case BlockType::bluesDrive: case BlockType::orangeDistortion:
+        case BlockType::opAmpFuzz: case BlockType::cleanBoost: case BlockType::acoustic: case BlockType::octaver: case BlockType::pitch:
+        case BlockType::volume:
             // In front of the amp. From the shared path, that is in front of an amp in a lane as well.
             for (auto matches : { isAmp, isCabinet })
                 for (size_t i = 0; i < chain.size(); ++i)
@@ -350,9 +387,82 @@ void Session::setBypassed (int uid, bool shouldBypass)
             return;
         }
         b->bypassed = shouldBypass;
+        engine.wake();
         alignLanes();
         sendChangeMessage();
     }
+}
+
+void Session::setShown (int uid, std::vector<PluginBlock::Shown> shown)
+{
+    const auto b = std::dynamic_pointer_cast<PluginBlock> (find (uid));
+    if (b == nullptr)
+        return;
+    shown.resize (juce::jmin (shown.size(), (size_t) PluginBlock::maxShown));
+    b->shown = std::move (shown);
+    std::erase_if (b->knobMidi, [&] (auto& k) { return ! b->hasKnob (k.first); });
+    for (auto& s : b->scenes)
+        if (s)
+            std::erase_if (s->values, [&] (auto& v) { return ! b->hasKnob (v.first); });
+    sendChangeMessage();
+}
+
+//==============================================================================
+bool Session::hasScene (int i) const
+{
+    return juce::isPositiveAndBelow (i, Block::numScenes) && std::any_of (chain.begin(), chain.end(), [i] (auto& b) { return b->scenes[(size_t) i].has_value(); });
+}
+
+void Session::storeScene (int i)
+{
+    if (! juce::isPositiveAndBelow (i, Block::numScenes))
+        return;
+    for (auto& b : chain)
+        b->scenes[(size_t) i] = b->capture();
+    scene = i;
+    sendChangeMessage();
+}
+
+void Session::recallScene (int i)
+{
+    if (! hasScene (i))
+        return;
+    for (auto& b : chain) // blocks added since it was stored stay as they are
+        if (const auto& s = b->scenes[(size_t) i])
+            b->recall (*s);
+    scene = i;
+    engine.wake();
+    alignLanes();
+    sendChangeMessage();
+}
+
+void Session::clearScene (int i)
+{
+    if (! hasScene (i))
+        return;
+    for (auto& b : chain)
+        b->scenes[(size_t) i].reset();
+    if (scene == i)
+        scene = -1;
+    sendChangeMessage();
+}
+
+bool Session::isSceneChanged() const
+{
+    return scene >= 0 && std::any_of (chain.begin(), chain.end(), [this] (auto& b)
+    {
+        const auto& s = b->scenes[(size_t) scene];
+        if (! s)
+            return true;
+        const auto now = b->capture();
+        if (now.bypassed != s->bypassed)
+            return true;
+        return std::any_of (now.values.begin(), now.values.end(), [&] (auto& v) // a plug-in may round what it is given
+        {
+            const auto it = s->values.find (v.first);
+            return it != s->values.end() && std::abs (it->second - v.second) > 1e-3f;
+        });
+    });
 }
 
 //==============================================================================
@@ -542,6 +652,10 @@ juce::ValueTree Session::toTree()
     tree.setProperty ("inputGain", engine.inputGainDb.load(), nullptr);
     tree.setProperty ("outputGain", engine.outputGainDb.load(), nullptr);
     tree.setProperty ("bpm", engine.bpm.load(), nullptr);
+    if (engine.chainLevelDb != 0.0f)
+        tree.setProperty ("chainLevel", engine.chainLevelDb.load(), nullptr);
+    if (scene >= 0)
+        tree.setProperty ("scene", scene, nullptr);
 
     for (auto& b : chain)
     {
@@ -556,6 +670,18 @@ juce::ValueTree Session::toTree()
             t.setProperty (p->id, p->get(), nullptr);
         if (b->midi)
             t.setProperty ("midi", b->midi.toString(), nullptr);
+        if (b->trimDb != 0.0f)
+            t.setProperty ("autoTrim", b->trimDb.load(), nullptr);
+        for (auto& [id, trigger] : b->knobMidi)
+            t.appendChild (juce::ValueTree ("KNOB", { { "id", id }, { "midi", trigger.toString() } }), nullptr);
+        for (size_t i = 0; i < b->scenes.size(); ++i)
+            if (const auto& s = b->scenes[i])
+            {
+                juce::ValueTree st ("SCENE", { { "index", (int) i }, { "bypassed", s->bypassed } });
+                for (auto& [id, value] : s->values)
+                    st.appendChild (juce::ValueTree ("VALUE", { { "id", id }, { "value", value } }), nullptr);
+                t.appendChild (st, nullptr);
+            }
         b->saveExtra (t);
         tree.appendChild (t, nullptr);
     }
@@ -576,6 +702,8 @@ bool Session::fromTree (const juce::ValueTree& tree)
     engine.inputGainDb = number ("inputGain", -24, 24, engine.inputGainDb);
     engine.outputGainDb = number ("outputGain", -60, 12, engine.outputGainDb);
     engine.bpm = number ("bpm", 30, 300, 120);
+    engine.chainLevelDb = number ("chainLevel", -40, 24, 0);
+    scene = juce::jlimit (-1, Block::numScenes - 1, (int) tree.getProperty ("scene", -1));
 
     chain.clear();
     requests.clear();
@@ -622,9 +750,32 @@ bool Session::fromTree (const juce::ValueTree& tree)
         b->bypassed = (bool) t["bypassed"];
         b->lane = t["lane"].toString() == "a" ? Lane::a : t["lane"].toString() == "b" ? Lane::b : Lane::main;
         b->midi = MidiTrigger::fromString (t["midi"].toString());
+        if (const auto trim = (float) t["autoTrim"]; std::isfinite (trim))
+            b->trimDb = juce::jlimit (-40.0f, 0.0f, trim);
+        if (auto* p = dynamic_cast<PluginBlock*> (b.get()))
+            p->loadExtra (t);
+        for (const auto c : t)
+        {
+            if (c.hasType ("KNOB"))
+            {
+                const auto id = c["id"].toString();
+                if (const auto trigger = MidiTrigger::fromString (c["midi"].toString()); trigger.kind == MidiTrigger::Kind::cc && b->hasKnob (id))
+                    b->knobMidi[id] = trigger;
+            }
+            else if (const auto i = (int) c["index"]; c.hasType ("SCENE") && juce::isPositiveAndBelow (i, Block::numScenes))
+            {
+                BlockScene s { (bool) c["bypassed"], {} };
+                for (const auto v : c)
+                    if (const auto value = (float) v["value"]; std::isfinite (value) && b->hasKnob (v["id"].toString()))
+                        s.values[v["id"].toString()] = value;
+                b->scenes[(size_t) i] = std::move (s);
+            }
+        }
         chain.push_back (std::move (b));
     }
 
+    if (! hasScene (scene))
+        scene = -1;
     tidy();
     switching = true;
     for (auto uid : files)
@@ -653,6 +804,8 @@ void Session::loadDefault()
     requests.clear();
     for (auto type : { BlockType::gate, BlockType::amp, BlockType::cabinet })
         chain.push_back (makeBlock (type));
+    scene = -1;
+    engine.chainLevelDb = 0.0f;
     changed (true);
 }
 

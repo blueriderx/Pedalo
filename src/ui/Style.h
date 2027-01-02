@@ -41,6 +41,19 @@ inline juce::Colour colourFor (BlockType t)
         case BlockType::delay:      return juce::Colour (0xff62c6dc);
         case BlockType::digitalDelay: return juce::Colour (0xff7fd0e8);
         case BlockType::reverb:     return juce::Colour (0xff8ac4e6);
+        case BlockType::trebleBoost:      return juce::Colour (0xffd9a06a);
+        case BlockType::transparentDrive: return juce::Colour (0xff9fb8d8);
+        case BlockType::goldDrive:        return juce::Colour (0xffe0b45a);
+        case BlockType::bluesDrive:       return juce::Colour (0xff5f9be0);
+        case BlockType::orangeDistortion: return juce::Colour (0xfff08a3a);
+        case BlockType::opAmpFuzz:        return juce::Colour (0xffd87a9a);
+        case BlockType::cleanBoost:       return juce::Colour (0xffe6c27a);
+        case BlockType::graphicEq:        return juce::Colour (0xffb9a8ee);
+        case BlockType::acoustic:         return juce::Colour (0xffc79a68);
+        case BlockType::vibrato:          return juce::Colour (0xff6fb0c8);
+        case BlockType::octaver:          return juce::Colour (0xff9a8fe8);
+        case BlockType::pitch:            return juce::Colour (0xffe06a78);
+        case BlockType::volume:           return juce::Colour (0xffb0b8c0);
     }
     return accent;
 }
@@ -59,7 +72,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools, guitar, phones, gauge, chip };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools, guitar, phones, gauge, chip, home };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -161,6 +174,19 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.lineTo (at (0.90f, 0.72f));
             p.startNewSubPath (at (0.34f, 0.36f));
             p.lineTo (at (0.90f, 0.26f));
+            break;
+        case Icon::home: // roof, walls and door
+            p.startNewSubPath (at (0.06f, 0.50f));
+            p.lineTo (at (0.50f, 0.10f));
+            p.lineTo (at (0.94f, 0.50f));
+            p.startNewSubPath (at (0.19f, 0.42f));
+            p.lineTo (at (0.19f, 0.90f));
+            p.lineTo (at (0.81f, 0.90f));
+            p.lineTo (at (0.81f, 0.42f));
+            p.startNewSubPath (at (0.40f, 0.90f));
+            p.lineTo (at (0.40f, 0.62f));
+            p.lineTo (at (0.60f, 0.62f));
+            p.lineTo (at (0.60f, 0.90f));
             break;
         case Icon::guitar: // body and neck
             p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.52f, r.getHeight() * 0.52f).withCentre (at (0.30f, 0.70f)));
@@ -461,6 +487,26 @@ public:
     }
 
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (gear == nullptr && ! beside ? 18 : 0)); }
+    /** A dot says that MIDI turns it. */
+    void setMapped (const juce::String& by)
+    {
+        if (mapped == by)
+            return;
+        mapped = by;
+        slider.setTooltip (by);
+        repaint();
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (mapped.isEmpty())
+            return;
+        const auto dot = juce::Rectangle<float> (7, 7).withCentre ({ (float) getWidth() - 9, gear == nullptr ? 24.0f : 8.0f });
+        g.setColour (background);
+        g.fillEllipse (dot.expanded (1.5f));
+        g.setColour (active);
+        g.fillEllipse (dot);
+    }
+
     void paint (juce::Graphics& g) override
     {
         if (gear != nullptr) // the caption is in the picture
@@ -494,6 +540,17 @@ public:
     struct Dial : juce::Slider
     {
         using Slider::Slider;
+        std::function<void()> onMenu; // a right click
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (inMenu = onMenu != nullptr && e.mods.isPopupMenu(); inMenu)
+                onMenu();
+            else
+                Slider::mouseDown (e);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override { if (! inMenu) Slider::mouseDrag (e); }
+        void mouseUp (const juce::MouseEvent& e) override { if (! std::exchange (inMenu, false)) Slider::mouseUp (e); }
+        bool inMenu = false;
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
             if (e.mods.isCommandDown() || e.mods.isCtrlDown()) // zooms the chain
@@ -506,7 +563,7 @@ public:
     Dial slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
 
 private:
-    juce::String caption;
+    juce::String caption, mapped;
     juce::Colour captionColour = dim;
     bool beside = false;
     const Gear* gear = nullptr;

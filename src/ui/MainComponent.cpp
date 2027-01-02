@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "engine/PluginReaper.h"
+#include "session/Backup.h"
 #include "session/FactoryPresets.h"
 
 using namespace style;
@@ -163,6 +164,7 @@ static juce::String pluginKind()
    #endif
 }
 
+static constexpr int firstSong = 20000, setlistItem = 100000; // ids in the preset box
 static constexpr int gap = 12, gutter = 40, cableY = 24, emptyRow = 170;
 
 void MainComponent::ChainStrip::paint (juce::Graphics& g)
@@ -241,8 +243,9 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     bpmKnob.onChange = [&e] (float v) { e.bpm = v; };
 
     muteButton.setColour (juce::TextButton::buttonOnColourId, danger);
-    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton })
+    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &homeButton })
         b->getProperties().set ("bar", true);
+    homeButton.onClick = [this] { goHome(); };
     previousPreset.onClick = [this] { stepPreset (-1); };
     nextPreset.onClick = [this] { stepPreset (1); };
     addButton.onClick = [this] { showAddMenu(); };
@@ -263,10 +266,45 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     aboutButton.onClick = [this] { showAbout(); };
     saveButton.onClick = [this] { savePresetAs(); };
     muteButton.onClick = [this] { setMuted (! session.engine.muted); };
-    presetBox.onChange = [this] { if (const auto i = presetBox.getSelectedId() - 1; juce::isPositiveAndBelow (i, presetFiles.size())) selectPreset (presetFiles[i]); };
+    presetBox.onChange = [this]
+    {
+        const auto id = presetBox.getSelectedId();
+        if (id == setlistItem)
+        {
+            showPresetInBox();
+            showSetlists();
+        }
+        else if (id >= firstSong)
+            playSong (id - firstSong);
+        else if (juce::isPositiveAndBelow (id - 1, presetFiles.size()))
+            selectPreset (presetFiles[id - 1]);
+    };
+    for (int i = 0; i < Block::numScenes; ++i)
+    {
+        auto& b = sceneButtons[(size_t) i];
+        b.setButtonText (juce::String (i + 1));
+        b.setColour (juce::TextButton::buttonOnColourId, accent);
+        b.setColour (juce::TextButton::textColourOnId, background);
+        b.onPress = [this, i] { pressScene (i); };
+        b.onMenu = [this, i] { showSceneMenu (i); };
+        addAndMakeVisible (b);
+    }
+    levelButton.getProperties().set ("bar", true);
+    levelButton.getProperties().set ("icon", (int) Icon::gauge);
+    levelButton.onClick = [this]
+    {
+        if (! autoLevel.canUndo())
+            return toggleAutoLevel();
+        juce::PopupMenu m;
+        m.addItem (tr (u8"레벨 다시 맞추기", u8"Even out the levels again"), [this] { toggleAutoLevel(); });
+        m.addItem (tr (u8"맞추기 전으로 되돌리기", u8"Back to the levels before"), [this] { autoLevel.undo(); notify (tr (u8"레벨을 되돌렸습니다.", u8"The levels are as before.")); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (levelButton).withDeletionCheck (*this));
+    };
+    addAndMakeVisible (levelButton);
+    setlists.load (folders.setlists());
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &presetBox, &inputBox,
+    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &homeButton, &presetBox, &inputBox,
                                                             &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
     addChildComponent (tuner);
@@ -325,6 +363,15 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
                 else
                     practiceHost.stopRecording();
                 break;
+            case MidiController::scene1:
+            case MidiController::scene2:
+            case MidiController::scene3:
+            case MidiController::scene4:
+                if (const auto i = a - MidiController::scene1; session.hasScene (i)) // a foot never stores one by mistake
+                    session.recallScene (i);
+                else
+                    notify (tr (u8"장면 %1이 비어 있습니다.", u8"Scene %1 is empty.").replace ("%1", juce::String (i + 1)));
+                break;
             case MidiController::numActions:     break;
         }
     };
@@ -363,6 +410,11 @@ MainComponent::~MainComponent()
     midiWindow.deleteAndZero();
     aboutWindow.deleteAndZero();
     rhythmWindow.deleteAndZero();
+    setlistWindow.deleteAndZero();
+    packagesWindow.deleteAndZero();
+    knobWindow.deleteAndZero();
+    if (packages != nullptr)
+        packages->onInstalled = nullptr;
     practiceView.reset();
     sideTools.reset();
     songStrip.reset();
@@ -470,7 +522,7 @@ void MainComponent::resized()
     const auto narrow = isNarrow();
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
         k->setBeside (! narrow);
-    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &rhythmButton, Icon::rhythm }, { &backingButton, Icon::backing }, { &looperButton, Icon::looper }, { &recordingButton, Icon::recording }, { &toolsButton, Icon::tools } })
+    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &rhythmButton, Icon::rhythm }, { &backingButton, Icon::backing }, { &looperButton, Icon::looper }, { &recordingButton, Icon::recording }, { &toolsButton, Icon::tools }, { &homeButton, Icon::home } })
         b->getProperties().set ("icon", (int) (narrow && b == &saveButton ? Icon::none : icon));
     toolsButton.setVisible (! narrow);
     for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &looperButton, &recordingButton })
@@ -480,7 +532,7 @@ void MainComponent::resized()
             b->getProperties().remove ("stacked");
     insets = safeInsets();
     auto r = insets.subtractedFrom (getLocalBounds());
-    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), rhythmWindow.getComponent() })
+    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), rhythmWindow.getComponent(), setlistWindow.getComponent(), packagesWindow.getComponent(), knobWindow.getComponent() })
         if (w != nullptr && w->getParentComponent() == this)
             w->setBounds (r);
 
@@ -489,6 +541,8 @@ void MainComponent::resized()
         auto top = r.removeFromTop (topHeight (true)).reduced (12, 0);
         auto row = top.removeFromTop (48).reduced (0, 4);
         row.removeFromLeft (112); // the title
+        homeButton.setBounds (row.removeFromLeft (40));
+        row.removeFromLeft (8);
         muteButton.setBounds (row.removeFromRight (40));
         row.removeFromRight (8);
         inputBox.setBounds (row);
@@ -522,6 +576,15 @@ void MainComponent::resized()
         if (practiceView != nullptr)
             practiceView->setBounds (r); // over the knobs too: it needs the height
         auto controls = r.removeFromBottom (124).reduced (12, 8);
+        auto scenes = r.removeFromBottom (42).reduced (12, 0).withTrimmedTop (4);
+        levelButton.setBounds (scenes.removeFromRight (44));
+        scenes.removeFromRight (10);
+        const auto quarter = (scenes.getWidth() - 3 * 6) / 4;
+        for (auto& b : sceneButtons)
+        {
+            b.setBounds (scenes.removeFromLeft (quarter));
+            scenes.removeFromLeft (6);
+        }
         inputMeter.setBounds (controls.removeFromLeft (16));
         controls.removeFromLeft (8);
         inputKnob.setBounds (controls.removeFromLeft (92));
@@ -551,6 +614,8 @@ void MainComponent::resized()
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
     top.removeFromLeft (124);
+    homeButton.setBounds (top.removeFromLeft (34));
+    top.removeFromLeft (6);
     for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton })
     {
         b->setBounds (top.removeFromRight (34));
@@ -572,18 +637,28 @@ void MainComponent::resized()
     // One low bar, so that the gear has the whole width: signal in, the knobs, signal out
     r.reduce (14, 0);
     r.removeFromBottom (6);
-    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (726, r.getWidth()), 58);
+    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (910, r.getWidth()), 58);
     auto controls = dock.reduced (10, 6);
-    auto in = controls.removeFromLeft (150);
+    const auto tight = dock.getWidth() < 880;
+    auto in = controls.removeFromLeft (tight ? 130 : 150);
     inputBox.setBounds (in.removeFromTop (30).reduced (0, 1));
     inputMeter.setBounds (in.removeFromBottom (12));
     muteButton.setBounds (controls.removeFromRight (34).withSizeKeepingCentre (34, 34));
     controls.removeFromRight (8);
-    outputMeter.setBounds (controls.removeFromRight (92).withSizeKeepingCentre (92, 12));
-    controls.reduce (10, 0);
+    const auto meterWidth = tight ? 64 : 92;
+    outputMeter.setBounds (controls.removeFromRight (meterWidth).withSizeKeepingCentre (meterWidth, 12));
+    controls.removeFromRight (8);
+    levelButton.setBounds (controls.removeFromRight (34).withSizeKeepingCentre (34, 34));
+    controls.removeFromRight (6);
+    for (int i = Block::numScenes; --i >= 0;)
+    {
+        sceneButtons[(size_t) i].setBounds (controls.removeFromRight (28).withSizeKeepingCentre (28, 34));
+        controls.removeFromRight (3);
+    }
+    controls.reduce (tight ? 4 : 10, 0);
     const auto each = controls.getWidth() / 3;
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
-        k->setBounds (controls.removeFromLeft (each).withSizeKeepingCentre (124, controls.getHeight()));
+        k->setBounds (controls.removeFromLeft (each).withSizeKeepingCentre (juce::jmin (124, each), controls.getHeight()));
     r.removeFromTop (12);
     r.removeFromBottom (6);
     tuner.setBounds (r);
@@ -611,6 +686,9 @@ void MainComponent::rebuildCards()
             stale.push_back (uid);
     for (auto uid : stale)
         closeEditor (uid);
+
+    if (knobWindow != nullptr && std::none_of (session.blocks().begin(), session.blocks().end(), [this] (auto& b) { return b == knobBlock.lock(); }))
+        knobWindow.deleteAndZero(); // its parameters are gone
 
     // Only the state of blocks changed: keep the cards, and with them any knob being turned.
     const auto& blocks = session.blocks();
@@ -924,10 +1002,18 @@ std::pair<juce::PopupMenu, int> MainComponent::pluginMenu (const juce::PluginDes
     };
     std::map<juce::String, Vendor> vendors;
     auto types = plugins.getTypes();
+    // Of a plug-in that came with us and that the player has installed as well, theirs is shown
+    const auto ours = packages != nullptr ? packages->searchPath() : juce::FileSearchPath();
+    const auto isCopy = [&] (const juce::PluginDescription& d)
+    {
+        return ours.getNumPaths() > 0 && ours.isFileInPath (juce::File::createFileWithoutCheckingPath (d.fileOrIdentifier), true)
+            && std::any_of (types.begin(), types.end(), [&] (auto& other) { return other.uniqueId == d.uniqueId && other.name == d.name && other.pluginFormatName == d.pluginFormatName
+                                                                                   && ! ours.isFileInPath (juce::File::createFileWithoutCheckingPath (other.fileOrIdentifier), true); });
+    };
     std::sort (types.begin(), types.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
     int effects = 0;
     for (auto& t : types)
-        if (! t.isInstrument)
+        if (! t.isInstrument && ! isCopy (t))
         {
             auto& vendor = vendors[t.manufacturerName.isEmpty() ? tr (u8"기타", u8"Other") : t.manufacturerName];
             const auto ticked = current != nullptr && t.isDuplicateOf (*current);
@@ -943,6 +1029,8 @@ std::pair<juce::PopupMenu, int> MainComponent::pluginMenu (const juce::PluginDes
 
 void MainComponent::addScanItems (juce::PopupMenu& m)
 {
+    if (packages != nullptr && Packages::isSupported())
+        m.addItem (tr (u8"무료 플러그인 받기…", u8"Get free plug-ins…"), [this] { showPackages(); });
     m.addItem ((scanner.isScanning() ? tr (u8"%1 스캔 중…", u8"Scanning %1…") : tr (u8"%1 스캔", u8"Scan for %1")).replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (false); });
     m.addItem (tr (u8"%1 전체 다시 스캔", u8"Rescan all %1").replace ("%1", pluginKind()), ! scanner.isScanning(), false, [this] { scanPlugins (true); });
 }
@@ -1008,14 +1096,27 @@ void MainComponent::showAddMenu (Lane lane)
                                            { BlockType::distortion, tr (u8"디스토션 (LM308)", u8"Distortion (LM308)") },
                                            { BlockType::fuzz, tr (u8"퍼즈 (실리콘 2석)", u8"Fuzz (two silicon transistors)") },
                                            { BlockType::sustainer, tr (u8"서스테이너 (4석)", u8"Sustainer (four transistors)") },
-                                           { BlockType::highGain, tr (u8"하이게인 드라이브 (3단)", u8"High-gain drive (three stages)") } });
+                                           { BlockType::highGain, tr (u8"하이게인 드라이브 (3단)", u8"High-gain drive (three stages)") },
+                                           { BlockType::transparentDrive, tr (u8"오버드라이브 (투명)", u8"Overdrive (transparent)") },
+                                           { BlockType::goldDrive, tr (u8"오버드라이브 (클린 블렌드)", u8"Overdrive (clean blend)") },
+                                           { BlockType::bluesDrive, tr (u8"오버드라이브 (블루스)", u8"Overdrive (blues)") },
+                                           { BlockType::orangeDistortion, tr (u8"디스토션 (오렌지)", u8"Distortion (orange)") },
+                                           { BlockType::opAmpFuzz, tr (u8"퍼즈 (OP앰프)", u8"Fuzz (op-amp)") },
+                                           { BlockType::trebleBoost, tr (u8"트레블 부스터 (게르마늄)", u8"Treble booster (germanium)") },
+                                           { BlockType::cleanBoost, tr (u8"클린 부스트", u8"Clean boost") } });
     pedals (tr (u8"다이내믹·필터", u8"Dynamics and filter"), { { BlockType::compressor, tr (u8"컴프레서 (OTA)", u8"Compressor (OTA)") },
                                                            { BlockType::wah, tr (u8"와우 (인덕터)", u8"Wah (inductor)") },
-                                                           { BlockType::studioCompressor, tr (u8"컴프레서 (스튜디오)", u8"Compressor (studio)") } });
+                                                           { BlockType::studioCompressor, tr (u8"컴프레서 (스튜디오)", u8"Compressor (studio)") },
+                                                           { BlockType::graphicEq, tr (u8"그래픽 EQ (7밴드)", u8"Graphic EQ (seven bands)") },
+                                                           { BlockType::acoustic, tr (u8"어쿠스틱 시뮬레이터", u8"Acoustic simulator") },
+                                                           { BlockType::volume, tr (u8"볼륨 페달", u8"Volume pedal") } });
     pedals (tr (u8"모듈레이션", u8"Modulation"), { { BlockType::chorus, tr (u8"코러스 (BBD)", u8"Chorus (BBD)") },
                                                  { BlockType::phaser, tr (u8"페이저 (4단)", u8"Phaser (four stages)") },
                                                  { BlockType::tremolo, tr (u8"트레몰로 (음량 변조)", u8"Tremolo (volume)") },
-                                                 { BlockType::flanger, tr (u8"플랜저 (BBD)", u8"Flanger (BBD)") } });
+                                                 { BlockType::flanger, tr (u8"플랜저 (BBD)", u8"Flanger (BBD)") },
+                                                 { BlockType::vibrato, tr (u8"비브라토", u8"Vibrato") } });
+    pedals (tr (u8"옥타브·피치", u8"Octave and pitch"), { { BlockType::octaver, tr (u8"옥타버 (코드 가능)", u8"Octaver (chords too)") },
+                                                        { BlockType::pitch, tr (u8"피치 페달", u8"Pitch pedal") } });
     pedals (tr (u8"딜레이·리버브", u8"Delay and reverb"), { { BlockType::delay, tr (u8"딜레이 (아날로그)", u8"Delay (analog)") },
                                                          { BlockType::reverb, tr (u8"리버브 (플레이트)", u8"Reverb (plate)") },
                                                          { BlockType::digitalDelay, tr (u8"딜레이 (디지털)", u8"Delay (digital)") } });
@@ -1033,6 +1134,13 @@ void MainComponent::scanPlugins (bool all)
 {
     scanner.start (all);
     updateStatus();
+}
+
+void MainComponent::goHome()
+{
+    showPractice ({});
+    setTunerVisible (false);
+    viewport.setViewPosition (0, 0);
 }
 
 void MainComponent::setTunerVisible (bool show)
@@ -1093,6 +1201,220 @@ void MainComponent::setMuted (bool mute)
 {
     session.engine.muted = mute;
     muteButton.setToggleState (mute, juce::dontSendNotification);
+}
+
+//==============================================================================
+void MainComponent::storeScene (int i)
+{
+    session.storeScene (i);
+    notify (tr (u8"지금 소리를 장면 %1에 담았습니다. 프리셋을 저장하면 함께 저장됩니다.", u8"Scene %1 is the present sound. Save the preset to keep it.").replace ("%1", juce::String (i + 1)));
+}
+
+void MainComponent::pressScene (int i)
+{
+    if (session.hasScene (i))
+        session.recallScene (i);
+    else
+        storeScene (i);
+    refreshScenes();
+}
+
+void MainComponent::showSceneMenu (int i)
+{
+    juce::PopupMenu m;
+    m.addItem (tr (u8"지금 소리를 장면 %1에 담기", u8"Store the present sound in scene %1").replace ("%1", juce::String (i + 1)), [this, i] { storeScene (i); refreshScenes(); });
+    m.addItem (tr (u8"비우기", u8"Clear"), session.hasScene (i), false, [this, i] { session.clearScene (i); refreshScenes(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sceneButtons[(size_t) i]).withDeletionCheck (*this));
+}
+
+void MainComponent::refreshScenes()
+{
+    const auto differs = session.isSceneChanged();
+    for (int i = 0; i < Block::numScenes; ++i)
+    {
+        auto& b = sceneButtons[(size_t) i];
+        const auto there = session.hasScene (i), current = there && session.currentScene() == i;
+        b.setColour (juce::TextButton::textColourOffId, there ? text : dim.withAlpha (0.55f));
+        b.setToggleState (current, juce::dontSendNotification);
+        b.setButtonText (juce::String (i + 1) + (current && differs ? "*" : ""));
+        const auto name = tr (u8"장면 %1", u8"Scene %1").replace ("%1", juce::String (i + 1));
+        b.setTitle (name);
+        b.setTooltip (name + ": " + (! there ? tr (u8"비어 있음. 누르면 지금 소리를 담습니다", u8"empty. A press stores the present sound")
+                                             : tr (u8"블록의 켜짐과 노브를 한 번에 바꿉니다. 오른쪽 클릭으로 다시 담거나 비웁니다", u8"sets the switches and knobs of all blocks at once. Right-click to store again or clear")));
+    }
+}
+
+void MainComponent::toggleAutoLevel()
+{
+    if (autoLevel.state() != AutoLevel::State::idle)
+    {
+        autoLevel.cancel();
+        notify (tr (u8"레벨 맞추기를 그만두었습니다.", u8"Stopped. The levels are as before."));
+    }
+    else if (! session.engine.isRunning())
+        notify (tr (u8"먼저 오디오 장치를 켜세요.", u8"Turn on an audio device first."));
+    else
+        autoLevel.start();
+    levelButton.setToggleState (autoLevel.state() != AutoLevel::State::idle, juce::dontSendNotification);
+}
+
+void MainComponent::showSetlists()
+{
+    if (setlistWindow != nullptr)
+    {
+        setlistWindow->toFront (true);
+        return;
+    }
+    auto* p = new SetlistPanel (setlists, folders.root, presetFiles, [this] { return std::pair { currentPreset, session.currentScene() }; });
+    p->onChange = [this] { setlistChanged(); };
+    p->onPlay = [this] (int i) { playSong (i); };
+    setlistWindow = present (p, tr (u8"곡 순서", u8"Setlists"));
+}
+
+void MainComponent::setlistChanged()
+{
+    if (! setlists.save (folders.setlists()))
+        notify (tr (u8"저장하지 못했습니다: ", u8"Couldn't save: ") + folders.setlists().getFullPathName());
+    refreshPresets();
+}
+
+void MainComponent::playSong (int i)
+{
+    const auto* list = setlists.current();
+    if (list == nullptr || ! juce::isPositiveAndBelow (i, (int) list->songs.size()))
+        return notify (tr (u8"%1번 곡이 없습니다.", u8"There is no song %1.").replace ("%1", juce::String (i + 1)));
+    const auto song = list->songs[(size_t) i];
+    setlists.position = i;
+    if (const auto f = Setlists::fileFor (song, folders.root); f == juce::File())
+        notify (tr (u8"이 곡에는 프리셋이 없습니다: ", u8"This song has no preset: ") + song.title);
+    else if (selectPreset (f))
+    {
+        pendingScene = song.scene; // its plug-ins may still be loading
+        notify (juce::String (i + 1) + "/" + juce::String (list->songs.size()) + "  " + song.title);
+    }
+    showPresetInBox();
+}
+
+void MainComponent::showPackages()
+{
+    if (packages == nullptr)
+        return;
+    if (packagesWindow != nullptr)
+    {
+        packagesWindow->toFront (true);
+        return;
+    }
+    packages->onInstalled = [this] (const juce::String& id, const juce::String& error) { packageInstalled (id, error); };
+    packagesPanel = new PackagesPanel (*packages);
+    packagesPanel->onInstall = [this] (const juce::String& id) { packages->install (id); };
+    packagesPanel->onRemove = [this] (const juce::String& id)
+    {
+        if (packages->remove (id))
+            packageInstalled ({}, {});
+        else
+            notify (tr (u8"쓰는 중이라 지울 수 없습니다. 체인에서 빼고 Pedalo를 다시 연 뒤 지우세요.", u8"It is in use. Take it out of the chain, open Pedalo again, and then remove it."));
+    };
+    packagesWindow = present (packagesPanel, tr (u8"무료 플러그인", u8"Free plug-ins"));
+}
+
+/** ...or removed, without an id. */
+void MainComponent::packageInstalled (const juce::String& id, const juce::String& error)
+{
+    scanner.ownFolders = packages->searchPath();
+    scanner.startOwn();
+    if (const auto xml = plugins.createXml()) // without what is gone
+        xml->writeTo (folders.plugins());
+    const auto p = std::find_if (packages->all().begin(), packages->all().end(), [&] (auto& x) { return x.id == id; });
+    if (error.isNotEmpty())
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (p != packages->all().end() ? p->name : juce::String()).withMessage (error).withButton (tr (u8"확인", u8"OK"), 0).withAssociatedComponent (packagesPanel != nullptr ? (juce::Component*) packagesPanel : this), nullptr);
+    else if (p != packages->all().end() && packages->placeOf (*p) != Packages::Place::none)
+        notify (tr (u8"설치했습니다: %1. ‘+ 블록’의 VST3에서 고르세요.", u8"Installed: %1. Choose it in ‘+ Block’ under VST3.").replace ("%1", p->name));
+    if (packagesPanel != nullptr)
+        packagesPanel->refresh();
+}
+
+void MainComponent::chooseKnobs (int uid)
+{
+    const auto b = session.find (uid);
+    if (b == nullptr || b->type != BlockType::plugin)
+        return;
+    knobWindow.deleteAndZero();
+    knobBlock = b;
+    knobWindow = present (new KnobPicker (session, uid), tr (u8"%1: 카드의 노브", u8"%1: knobs on the card").replace ("%1", b->displayName()));
+}
+
+void MainComponent::showKnobMenu (BlockCard& card, const juce::String& id, juce::Component& knob)
+{
+    const auto uid = card.block->uid;
+    const auto it = card.block->knobMidi.find (id);
+    juce::PopupMenu m;
+    m.addItem (tr (u8"MIDI 페달이나 노브로 움직이기…", u8"Turn it with a MIDI pedal or knob…"), [this, uid, id]
+    {
+        const auto inputs = midi.getDevices();
+        if (std::none_of (inputs.begin(), inputs.end(), [] (auto& d) { return d.connected; }))
+            showMidiSettings(); // nothing could be heard
+        midi.learn ({ true, uid, id });
+        notify (tr (u8"페달이나 컨트롤러의 노브를 끝까지 움직이세요.", u8"Move the pedal, or the controller's knob, all the way."));
+    });
+    if (it != card.block->knobMidi.end())
+        m.addItem (tr (u8"MIDI 지정 해제", u8"Clear the MIDI assignment") + " (" + it->second.describe() + ")", [this, uid, id] { midi.setKnobTrigger (uid, id, {}); });
+    if (card.block->type == BlockType::plugin)
+    {
+        m.addSeparator();
+        m.addItem (tr (u8"카드에서 빼기", u8"Take it off the card"), [this, uid, id]
+        {
+            if (const auto p = std::dynamic_pointer_cast<PluginBlock> (session.find (uid)))
+            {
+                auto shown = p->shown;
+                std::erase_if (shown, [&] (auto& s) { return s.id == id; });
+                session.setShown (uid, std::move (shown));
+            }
+        });
+        m.addItem (tr (u8"카드에 표시할 노브…", u8"Knobs on the card…"), [this, uid] { chooseKnobs (uid); });
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (knob).withDeletionCheck (card));
+}
+
+void MainComponent::backUp()
+{
+    chooser = std::make_unique<juce::FileChooser> (tr (u8"백업 저장", u8"Save the backup"), juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Pedalo " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d") + ".zip"), "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+    {
+        if (fc.getResult() == juce::File())
+            return;
+        if (onSaveAll != nullptr)
+            onSaveAll();
+        const auto error = backup::create (folders.root, fc.getResult().withFileExtension ("zip"));
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (tr (u8"백업", u8"Backup"))
+                                          .withMessage (error.isNotEmpty() ? error : tr (u8"저장했습니다. 설정, 프리셋, 곡 순서가 들어 있습니다.\nNAM·IR 파일, 곡과 녹음, 플러그인은 들어 있지 않으니 따로 보관하세요.", u8"Saved, with your settings, presets and setlists.\nNAM and IR files, songs, recordings and plug-ins are not in it: keep those separately."))
+                                          .withButton (tr (u8"확인", u8"OK"), 0).withAssociatedComponent (this), nullptr);
+    });
+}
+
+void MainComponent::restoreBackup()
+{
+    chooser = std::make_unique<juce::FileChooser> (tr (u8"복원할 백업 선택", u8"Choose the backup to restore"), juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+    {
+        if (fc.getResult() == juce::File())
+            return;
+        const auto error = backup::prepareRestore (fc.getResult(), folders.root);
+        if (error.isNotEmpty())
+            return juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (tr (u8"복원", u8"Restore")).withMessage (error).withButton (tr (u8"확인", u8"OK"), 0).withAssociatedComponent (this), nullptr);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (tr (u8"백업에서 복원", u8"Restore the backup"))
+                                          .withMessage (tr (u8"Pedalo를 닫았다가 다시 열면 백업의 설정과 프리셋으로 바뀝니다. 이름이 같은 프리셋은 백업의 것으로 바뀌고, 다른 프리셋은 남습니다.\n지금 상태는 먼저 Backups 폴더에 저장됩니다.",
+                                                            u8"Close Pedalo and open it again to change to the settings and presets of the backup. Presets with the same name are replaced, others stay.\nWhat you have now is saved to the folder Backups first."))
+                                          .withButton (tr (u8"지금 닫기", u8"Close now"), 1).withButton (tr (u8"취소", u8"Cancel"), 0).withAssociatedComponent (this),
+                                      [safe = SafePointer<MainComponent> (this)] (int button)
+        {
+            if (safe == nullptr)
+                return;
+            if (button != 1)
+                backup::cancelRestore (safe->folders.root);
+            else if (safe->onQuitWanted != nullptr)
+                safe->onQuitWanted();
+        });
+    });
 }
 
 void MainComponent::showAudioSettings()
@@ -1185,6 +1507,10 @@ void MainComponent::retranslate()
         b->setTooltip (title);
     }
     muteButton.setButtonText (tr (u8"음소거", u8"Mute"));
+    levelButton.setButtonText (tr (u8"자동 레벨", u8"Auto level"));
+    levelButton.setTitle (levelButton.getButtonText());
+    levelButton.setTooltip (tr (u8"자동 레벨: 8초쯤 연주하면 블록과 프리셋의 음량을 고르게 맞춥니다", u8"Auto level: play for about 8 seconds, and the levels of blocks and presets are evened out"));
+    refreshScenes();
     backingButton.setButtonText (tr (u8"백킹트랙", u8"Backing track"));
     looperButton.setButtonText (tr (u8"루퍼", u8"Looper"));
     recordingButton.setButtonText (tr (u8"녹음", u8"Recording"));
@@ -1194,6 +1520,9 @@ void MainComponent::retranslate()
         b->setTooltip (b->getButtonText());
     }
     toolsButton.setButtonText (tr (u8"도구", u8"Tools"));
+    homeButton.setButtonText (tr (u8"홈", u8"Home"));
+    homeButton.setTitle (homeButton.getButtonText());
+    homeButton.setTooltip (tr (u8"홈: 앰프와 이펙터가 있는 첫 화면", u8"Home: the amps and effects"));
     toolsButton.setTooltip (tr (u8"체인 옆에 튜너, 리듬, 곡 보이기", u8"Show the tuner, rhythm and song around the chain"));
     rhythmButton.setButtonText (tr (u8"리듬", u8"Rhythm"));
     rhythmButton.setTitle (rhythmButton.getButtonText());
@@ -1228,6 +1557,13 @@ void MainComponent::retranslate()
     {
         midiWindow.deleteAndZero();
         showMidiSettings();
+    }
+    setlistWindow.deleteAndZero();
+    knobWindow.deleteAndZero();
+    if (packagesWindow != nullptr)
+    {
+        packagesWindow.deleteAndZero();
+        showPackages();
     }
     if (sideTools != nullptr)
     {
@@ -1267,6 +1603,9 @@ void MainComponent::showAbout()
             if (onUpdateSettingChanged != nullptr)
                 onUpdateSettingChanged();
         }, [this] { askToUpdate(); });
+   #if ! (JUCE_IOS || JUCE_ANDROID) // shortcut: not on phones, whose file pickers give no plain files to write to
+    panelToShow->showBackup ([this] { backUp(); }, [this] { restoreBackup(); });
+   #endif
     panelToShow->onLanguageChanged = [this]
     {
         retranslate();
@@ -1307,6 +1646,11 @@ PracticePanel* MainComponent::rhythmPanel() const
 
 void MainComponent::stepPreset (int direction)
 {
+    if (const auto* list = setlists.current(); list != nullptr && ! list->songs.empty())
+    {
+        const auto count = (int) list->songs.size();
+        return playSong (setlists.position < 0 ? 0 : (setlists.position + direction + count) % count);
+    }
     if (presetFiles.isEmpty())
     {
         notify (tr (u8"저장된 프리셋이 없습니다.", u8"There are no saved presets."));
@@ -1318,6 +1662,8 @@ void MainComponent::stepPreset (int direction)
 
 void MainComponent::selectPresetNumber (int index)
 {
+    if (setlists.current() != nullptr)
+        return playSong (index);
     if (juce::isPositiveAndBelow (index, presetFiles.size()))
         selectPreset (presetFiles[index]);
     else
@@ -1343,6 +1689,12 @@ void MainComponent::refreshPresets()
     const auto builtIn = presetFiles.size();
     presetFiles.addArray (own);
     presetBox.clear (juce::dontSendNotification);
+    if (const auto* list = setlists.current())
+    {
+        presetBox.addSectionHeading (tr (u8"곡 순서: ", u8"Setlist: ") + list->name);
+        for (int i = 0; i < (int) list->songs.size(); ++i)
+            presetBox.addItem (juce::String (i + 1) + "  " + list->songs[(size_t) i].title, firstSong + i);
+    }
     for (int i = 0; i < presetFiles.size(); ++i)
     {
         if (builtIn > 0 && i == 0)
@@ -1351,21 +1703,36 @@ void MainComponent::refreshPresets()
             presetBox.addSectionHeading (tr (u8"내 프리셋", u8"My presets"));
         presetBox.addItem (juce::String (i + 1) + "  " + presetFiles[i].getFileNameWithoutExtension(), i + 1);
     }
-    presetBox.setSelectedId (presetFiles.indexOf (currentPreset) + 1, juce::dontSendNotification);
+    presetBox.addSeparator();
+    presetBox.addItem (tr (u8"곡 순서…", u8"Setlists…"), setlistItem);
+    showPresetInBox();
 }
 
-void MainComponent::selectPreset (const juce::File& f)
+void MainComponent::showPresetInBox()
 {
+    const auto* list = setlists.current();
+    const auto isSong = list != nullptr && juce::isPositiveAndBelow (setlists.position, (int) list->songs.size())
+                     && Setlists::fileFor (list->songs[(size_t) setlists.position], folders.root) == currentPreset;
+    presetBox.setSelectedId (isSong ? firstSong + setlists.position : presetFiles.indexOf (currentPreset) + 1, juce::dontSendNotification);
+}
+
+bool MainComponent::selectPreset (const juce::File& f)
+{
+    autoLevel.cancel();
+    pendingScene = -1;
     if (! session.loadPreset (f))
     {
         notify (tr (u8"프리셋을 읽을 수 없습니다: ", u8"Couldn't read the preset: ") + f.getFileName());
-        return;
+        return false;
     }
+    autoLevel.forget();
     currentPreset = f;
-    presetBox.setSelectedId (presetFiles.indexOf (f) + 1, juce::dontSendNotification);
+    showPresetInBox();
+    refreshScenes();
     inputKnob.slider.setValue (session.engine.inputGainDb, juce::dontSendNotification);
     outputKnob.slider.setValue (session.engine.outputGainDb, juce::dontSendNotification);
     bpmKnob.slider.setValue (session.engine.bpm, juce::dontSendNotification);
+    return true;
 }
 
 void MainComponent::setUpdater (Updater* u, bool automatic)
@@ -1498,7 +1865,10 @@ void MainComponent::refreshInputChannels()
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (source == &session)
+    {
         rebuildCards();
+        refreshScenes();
+    }
     else if (source == &midi)
         midi.toXml()->writeTo (folders.midi());
     else
@@ -1513,6 +1883,8 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 void MainComponent::updateStatus()
 {
     juce::StringArray parts;
+    if (session.engine.isStandingBy())
+        parts.add (tr (u8"대기 중: 연주하면 깨어납니다", u8"Standby: play to wake"));
     if (scanner.isScanning())
         parts.add (tr (u8"%1 스캔 중 ", u8"Scanning %1 ").replace ("%1", pluginKind()) + juce::String (scanner.numDone()) + "/" + juce::String (scanner.numTotal()));
 
@@ -1566,6 +1938,22 @@ void MainComponent::timerCallback()
     recordingButton.setToggleState (isShowing (PracticePanel::recording) || recording, juce::dontSendNotification);
     rhythmButton.setToggleState (rhythmWindow != nullptr || e.practice.rhythm.isRunning(), juce::dontSendNotification);
     practiceHost.poll();
+    if (! editors.empty())
+        e.wake(); // whoever turns things there wants to see them work
+    if (pendingScene >= 0 && ! session.isLoading())
+        session.recallScene (std::exchange (pendingScene, -1));
+    if (autoLevel.state() != AutoLevel::State::idle)
+    {
+        if (autoLevel.update())
+        {
+            levelButton.setToggleState (false, juce::dontSendNotification);
+            const auto level = e.chainLevelDb.load();
+            notify (tr (u8"레벨을 맞췄습니다 (전체 %1 dB). 프리셋을 저장하면 함께 저장되고, 단추를 다시 누르면 되돌릴 수 있습니다.", u8"Levels evened out (overall %1 dB). Save the preset to keep them; press the button again to go back.")
+                        .replace ("%1", (level > 0 ? "+" : "") + juce::String (level, 1)));
+        }
+        else if (ticks % 6 == 0)
+            notify (tr (u8"평소처럼 연주하세요: ", u8"Play as you usually do: ") + juce::String (juce::roundToInt (100 * autoLevel.progress())) + "%");
+    }
     refreshUpdate();
     if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the rhythm window
         bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);
@@ -1588,6 +1976,8 @@ void MainComponent::timerCallback()
     }
     if (ticks % 15 == 0)
     {
+        if (session.currentScene() >= 0)
+            refreshScenes(); // is it still what was stored?
         updateStatus();
         if (messageUntil != 0 && juce::Time::getMillisecondCounter() >= messageUntil)
         {

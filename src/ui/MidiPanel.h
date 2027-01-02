@@ -19,6 +19,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { rebuild(); }
     void timerCallback() override;
     void rebuild();
+    void chooseKnob (juce::Component& button);
 
     MidiController& midi;
     Session& session;

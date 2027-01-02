@@ -46,7 +46,22 @@ const Kind highGain   { BlockType::highGain, "High-Gain Drive", makeOf<HighGainB
 const Kind flanger    { BlockType::flanger, "BBD Flanger", makeOf<FlangerBlock>, { { "rate", 0.05f, 10, 0.25f }, { "depth", 0, 100, 80 }, { "manual", 0, 100, 50 }, { "feedback", 0, 90, 50 } } };
 const Kind digital    { BlockType::digitalDelay, "Digital Delay", makeOf<DigitalDelayBlock>, { { "time", 20, 2000, 400 }, { "note", 0, 8, 0 }, { "repeat", 0, 100, 35 }, { "tone", 1000, 16000, 12000 }, { "mix", 0, 100, 30 }, { "pingPong", 0, 1, 0, true } } };
 
-const Kind* const allKinds[] { &compressor, &wah, &fuzz, &overdrive, &distortion, &sustainer, &phaser, &chorus, &tremolo, &delay, &reverb, &studio, &highGain, &flanger, &digital };
+const Kind trebleBoost { BlockType::trebleBoost, "Treble Booster", makeOf<TrebleBoostBlock>, { { "boost", 0, 10, 7 }, levelSpec }, true };
+const Kind transparent { BlockType::transparentDrive, "Transparent Drive", makeOf<TransparentDriveBlock>, { { "gain", 0, 10, 4 }, { "bass", 0, 10, 7 }, { "treble", 0, 10, 7 }, levelSpec }, true };
+const Kind gold       { BlockType::goldDrive, "Clean Blend Drive", makeOf<GoldDriveBlock>, { { "gain", 0, 10, 4 }, { "treble", 0, 10, 5 }, levelSpec }, true };
+const Kind blues      { BlockType::bluesDrive, "Blues Drive", makeOf<BluesDriveBlock>, { { "gain", 0, 10, 4 }, { "tone", 0, 10, 5 }, levelSpec }, true };
+const Kind orange     { BlockType::orangeDistortion, "Transistor Distortion", makeOf<OrangeDistortionBlock>, { { "distortion", 0, 10, 5 }, { "tone", 0, 10, 4 }, levelSpec }, true };
+const Kind opAmpFuzz  { BlockType::opAmpFuzz, "Op-Amp Fuzz", makeOf<OpAmpFuzzBlock>, { { "sustain", 0, 10, 6 }, { "tone", 0, 10, 5 }, levelSpec }, true };
+const Kind boost      { BlockType::cleanBoost, "Clean Boost", makeOf<CleanBoostBlock>, { { "level", 0, 24, 6 }, { "bass", -12, 12, 0 }, { "treble", -12, 12, 0 } } };
+const Kind graphic    { BlockType::graphicEq, "Graphic EQ", makeOf<GraphicEqBlock>, { { "b100", -12, 12, 0 }, { "b200", -12, 12, 0 }, { "b400", -12, 12, 0 }, { "b800", -12, 12, 0 }, { "b1600", -12, 12, 0 }, { "b3200", -12, 12, 0 }, { "b6400", -12, 12, 0 }, levelSpec } };
+const Kind acoustic   { BlockType::acoustic, "Acoustic Simulator", makeOf<AcousticBlock>, { { "body", 0, 10, 5 }, { "top", 0, 10, 5 }, levelSpec } };
+const Kind vibrato    { BlockType::vibrato, "Vibrato", makeOf<VibratoBlock>, { { "rate", 1, 12, 5 }, { "depth", 0, 100, 25 } } };
+const Kind octaver    { BlockType::octaver, "Poly Octaver", makeOf<OctaverBlock>, { { "dry", 0, 100, 70 }, { "sub", 0, 100, 60 }, { "up", 0, 100, 0 } } };
+const Kind pitch      { BlockType::pitch, "Pitch Pedal", makeOf<PitchBlock>, { { "position", 0, 100, 100 }, { "interval", 0, 7, 6 }, { "mix", 0, 100, 100 } } };
+const Kind volume     { BlockType::volume, "Volume Pedal", makeOf<VolumeBlock>, { { "position", 0, 100, 100 }, { "minimum", 0, 100, 0 } } };
+
+const Kind* const allKinds[] { &compressor, &wah, &fuzz, &overdrive, &distortion, &sustainer, &phaser, &chorus, &tremolo, &delay, &reverb, &studio, &highGain, &flanger, &digital,
+                               &trebleBoost, &transparent, &gold, &blues, &orange, &opAmpFuzz, &boost, &graphic, &acoustic, &vibrato, &octaver, &pitch, &volume };
 
 //============================================================================== helpers
 juce::String str (double v, int places = 2) { return places > 0 ? juce::String (v, places) : juce::String (juce::roundToInt (v)); }
@@ -344,7 +359,7 @@ void testKnobJumps()
     for (const auto* k : allKinds)
         for (const auto& s : k->params)
         {
-            if (s.toggle || juce::String (s.id) == "note")
+            if (s.toggle || juce::String (s.id) == "note" || juce::String (s.id) == "interval")
                 continue;
 
             auto b = fresh (*k, sr, { { s.id, s.lo } });
@@ -471,7 +486,7 @@ void testFuzz()
 
 void testDriveCommon()
 {
-    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain })
+    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain, &trebleBoost, &transparent, &gold, &blues, &orange, &opAmpFuzz })
     {
         const juce::String n (k->name);
         // Mono: the sum of both sides / 2 on both outputs.
@@ -493,6 +508,7 @@ void testDriveCommon()
                                     : k == &overdrive ? Settings { { "drive", 10 }, { "tone", 10 } }
                                     : k == &distortion ? Settings { { "distortion", 10 }, { "filter", 0 } }
                                     : k == &highGain ? Settings { { "gain", 10 }, { "treble", 10 } }
+                                    : k->params.size() > 1 && k != &sustainer ? Settings { { k->params[0].id, 10 }, { k->params[k->params.size() - 2].id, 10 } }
                                     : Settings { { "sustain", 10 }, { "tone", 10 } };
             auto b = fresh (*k, 48000, settings);
             const auto out = render (*b, sine (f, 48000, 24000 + size, 0.5f));
@@ -563,12 +579,14 @@ double measuredDelay (const Kind& k, const Settings& settings, double sr, int& r
 
 void testDriveLatency()
 {
-    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain })
+    for (const auto* k : { &fuzz, &overdrive, &distortion, &sustainer, &highGain, &trebleBoost, &transparent, &gold, &blues, &orange, &opAmpFuzz })
     {
         const Settings settings = k == &fuzz ? Settings { { "fuzz", 5 } }
                                 : k == &overdrive ? Settings { { "drive", 0 }, { "tone", 10 } }
                                 : k == &distortion ? Settings { { "distortion", 0 }, { "filter", 0 } }
                                 : k == &highGain ? Settings { { "gain", 0 }, { "tight", 0 } }
+                                : k == &trebleBoost ? Settings {}
+                                : k != &sustainer ? Settings { { k->params[0].id, 0 }, { k->params[k->params.size() - 2].id, 10 } }
                                 : Settings { { "sustain", 2 }, { "tone", 0 } };
         // The circuit's own filters delay by a fixed time, the oversampling by the samples it reports.
         // What is left after subtracting the report must therefore be the same time at 48 and 192 kHz.
@@ -1030,6 +1048,238 @@ void testHighGain()
     check (std::abs (loud (highGain) - loud (distortion)) < 3, "High gain: about as loud as the distortion: " + str (loud (highGain), 1) + " / " + str (loud (distortion), 1) + " dB");
 }
 
+//============================================================================== The second set of pedals
+double distortionOf (const Signal& out, double f)
+{
+    double sum = 0;
+    for (int h = 2; h < 20 && h * f < 20000; ++h)
+        sum += juce::square (amplitude (out, f * h, 48000, 24000));
+    return 100 * std::sqrt (sum) / amplitude (out, f, 48000, 24000);
+}
+
+void testMoreDrives()
+{
+    const Cplx j (0, 1);
+    const auto parallel = [] (Cplx a, Cplx b) { return a * b / (a + b); };
+    {
+        // Gain from the part values: 1 + feedback / (3.3k + (39 nF || (bass + 1 uF)))
+        const auto expected = [&] (double rf, double bass, double f)
+        {
+            const auto s = j * twoPi * f;
+            return std::abs (1.0 + parallel (rf, 1.0 / (s * 100e-12)) / (3.3e3 + parallel (1.0 / (s * 39e-9), bass + 1.0 / (s * 1e-6))));
+        };
+        const auto at = [] (float gain, float bass, double f) { return gainDbAt (transparent, { { "gain", gain }, { "bass", bass }, { "treble", 10 } }, f, 1e-5f); };
+        checkNear (at (10, 10, 1000) - at (0, 10, 1000), dB (expected (1e6, 1, 1000) / expected (3289, 1, 1000)), 0.8, "Transparent: gain 10 versus 0 at 1 kHz, from the part values (dB)");
+        checkNear (at (10, 0, 100) - at (10, 10, 100), dB (expected (1e6, 50e3, 100) / expected (1e6, 1, 100)), 0.8, "Transparent: bass 0 versus 10 at 100 Hz, in front of the clipping (dB)");
+        const auto treble = [] (float t) { return gainDbAt (transparent, { { "gain", 0 }, { "treble", t } }, 4000, 1e-4f); };
+        checkNear (treble (0) - treble (10), dB (std::abs ((1.0 + j * twoPi * 4000.0 * 1e-5) / (1.0 + j * twoPi * 4000.0 * 51e3 * 1e-8))), 0.5, "Transparent: treble 0 versus 10 at 4 kHz (dB)");
+    }
+    {
+        // The tone stage's transfer function, worked out by hand
+        const auto tone = [&] (double t, double f)
+        {
+            const auto sc = j * twoPi * f * 3.9e-9;
+            const auto g1 = 1 / (1.8e3 + 10e3 * (1 - t)), g2 = 1 / (4.7e3 + 10e3 * t);
+            return dB (std::abs ((1e-5 + sc * g1 / (g1 + g2 + sc)) / (1e-5 + sc * g2 / (g1 + g2 + sc))));
+        };
+        const auto at = [] (float t, double f) { return gainDbAt (gold, { { "gain", 0 }, { "treble", t } }, f, 1e-4f); };
+        for (const auto f : { 200.0, 1000.0, 4000.0 })
+            checkNear (at (10, f) - at (0, f), tone (1, f) - tone (0, f), 0.5, "Clean blend: treble 10 versus 0 at " + str (f, 0) + " Hz (dB)");
+        const auto clean = distortionOf (steadySine (gold, { { "gain", 0 } }, 220, 0.2f), 220), dirty = distortionOf (steadySine (gold, { { "gain", 10 } }, 220, 0.2f), 220);
+        check (clean < 1 && dirty > 5, "Clean blend: clean at gain 0, distorted at 10: " + str (clean) + " / " + str (dirty, 1) + " %");
+        const auto loud = [] (float a) { return dB (amplitude (steadySine (gold, { { "gain", 5 } }, 220, a), 220, 48000, 24000)); };
+        check (loud (0.8f) - loud (0.4f) > 2, "Clean blend: the clean path keeps growing when the diodes have stopped: " + str (loud (0.8f) - loud (0.4f)) + " dB for 6");
+    }
+    {
+        double top = -200, where = 0;
+        for (double f = 80; f <= 200; f += 4)
+            if (const auto g = gainDbAt (blues, { { "gain", 0 } }, f, 1e-4f); g > top) { top = g; where = f; }
+        check (where >= 112 && where <= 132, "Blues: lifts the lows around 120 Hz: " + str (where, 0) + " Hz, " + str (top - gainDbAt (blues, { { "gain", 0 } }, 60, 1e-4f), 1) + " dB over 60 Hz");
+        const auto touch = [] (float a) { return distortionOf (steadySine (blues, { { "gain", 2 } }, 330, a), 330); };
+        check (touch (0.02f) < 3 && touch (0.4f) > 10, "Blues: cleans up when played softly: " + str (touch (0.02f)) + " / " + str (touch (0.4f), 1) + " %");
+        const auto dark = [] (float t) { return gainDbAt (blues, { { "gain", 0 }, { "tone", t } }, 4000, 1e-4f) - gainDbAt (blues, { { "gain", 0 }, { "tone", t } }, 300, 1e-4f); };
+        check (dark (10) - dark (0) > 4, "Blues: tone brightens by " + str (dark (10) - dark (0), 1) + " dB");
+    }
+    {
+        // 1 + 100 k / (4.7 k + 1 uF), 250 pF across
+        const auto s = j * twoPi * 1000.0;
+        const auto full = dB (std::abs (1.0 + parallel (1e5, 1.0 / (s * 250e-12)) / (4.7e3 + 1.0 / (s * 1e-6))));
+        const auto at = [] (float d) { return gainDbAt (orange, { { "distortion", d } }, 1000, 1e-5f); };
+        checkNear (at (10) - at (0), full, 0.8, "Transistor distortion: the knob's range at 1 kHz (dB)");
+        const auto tone = [] (float t, double f) { return gainDbAt (orange, { { "distortion", 0 }, { "tone", t } }, f, 1e-5f); };
+        check (tone (0, 4000) - tone (10, 4000) < -12 && tone (0, 100) - tone (10, 100) > 12, "Transistor distortion: tone goes from dark to bright: 4 kHz " + str (tone (0, 4000), 1) + " to " + str (tone (10, 4000), 1) + ", 100 Hz " + str (tone (0, 100), 1) + " to " + str (tone (10, 100), 1) + " dB");
+        const auto out = steadySine (orange, {}, 220, 0.1f);
+        check (distortionOf (out, 220) > 15, "Transistor distortion: distorts at the default: " + str (distortionOf (out, 220), 1) + " %");
+    }
+    {
+        const auto at = [] (float s, float t, double f) { return gainDbAt (opAmpFuzz, { { "sustain", s }, { "tone", t } }, f, 1e-5f); };
+        check (at (10, 5, 500) - at (0, 5, 500) > 35, "Op-amp fuzz: sustain adds " + str (at (10, 5, 500) - at (0, 5, 500), 1) + " dB");
+        const auto middle = at (3, 5, 800), sides = juce::jmin (at (3, 0, 800), at (3, 10, 800));
+        check (middle < sides, "Op-amp fuzz: the middle of the tone knob scoops: " + str (middle, 1) + " under " + str (sides, 1) + " dB");
+        const auto loud = [] (float a) { return dB (amplitude (steadySine (opAmpFuzz, { { "sustain", 10 } }, 200, a), 200, 48000, 24000)); };
+        check (std::abs (loud (0.3f) - loud (0.03f)) < 3, "Op-amp fuzz: at full sustain the level hardly follows the input (+20 dB in): " + str (loud (0.3f) - loud (0.03f)) + " dB out");
+    }
+    {
+        const auto at = [] (double f) { return gainDbAt (trebleBoost, { { "boost", 10 } }, f, 1e-5f); };
+        check (at (4000) - at (100) > 18, "Treble booster: 4 kHz is " + str (at (4000) - at (100), 1) + " dB over 100 Hz");
+        const auto volts = at (5000) + 7.96; // without the 0.4 that evens out the loudness
+        check (volts > 27 && volts < 40, "Treble booster: gain at 5 kHz behind a pickup's 10 k: " + str (volts, 1) + " dB");
+        const auto out = steadySine (trebleBoost, { { "boost", 10 } }, 1000, 0.05f);
+        const auto second = dB (amplitude (out, 2000, 48000, 24000) / amplitude (out, 1000, 48000, 24000));
+        check (second > -30, "Treble booster: clips unevenly, 2nd harmonic " + str (second, 1) + " dB");
+    }
+    const auto loud = [] (const Kind& k) { return dB (rms (steadySine (k, {}, 220, 0.2f))); };
+    for (const auto* k : { &transparent, &gold, &blues, &orange, &opAmpFuzz })
+        check (std::abs (loud (*k) - loud (distortion)) < 3, juce::String (k->name) + ": about as loud as the op-amp distortion: " + str (loud (*k), 1) + " / " + str (loud (distortion), 1) + " dB");
+    std::cout << "  treble booster " << loud (trebleBoost) << " dB, 808 " << loud (overdrive) << " dB\n";
+}
+
+void testTonePedals()
+{
+    checkNear (gainDbAt (boost, { { "level", 24 } }, 1000, 0.05f), 24, 0.05, "Clean boost: 24 is 24 dB");
+    check (distortionOf (steadySine (boost, { { "level", 24 }, { "bass", 12 } }, 220, 0.5f), 220) < 0.01, "Clean boost: does not distort");
+    check (gainDbAt (boost, { { "level", 0 }, { "bass", 12 } }, 60, 0.05f) > 10 && gainDbAt (boost, { { "level", 0 }, { "treble", -12 } }, 8000, 0.05f) < -10, "Clean boost: bass and treble work");
+    for (size_t i = 0; i < 7; ++i)
+    {
+        const auto f = GraphicEqBlock::centres[i];
+        const auto* id = graphic.params[i].id;
+        const auto up = gainDbAt (graphic, { { id, 12 } }, f, 0.05f), down = gainDbAt (graphic, { { id, -12 } }, f, 0.05f), aside = gainDbAt (graphic, { { id, 12 } }, i < 4 ? f * 8 : f / 8, 0.05f);
+        check (std::abs (up - 12) < 0.2 && std::abs (down + 12) < 0.2 && std::abs (aside) < 1, "Graphic EQ " + str (f, 0) + " Hz: " + str (up) + " / " + str (down) + " dB, three octaves away " + str (aside) + " dB");
+    }
+    const auto at = [] (float body, float top, double f) { return gainDbAt (acoustic, { { "body", body }, { "top", top } }, f, 0.05f); };
+    check (at (5, 5, 750) < at (5, 5, 105) - 8 && at (10, 5, 105) - at (0, 5, 105) > 6 && at (5, 10, 9000) - at (5, 0, 9000) > 10, "Acoustic: less middle, body and top lift the ends");
+    checkNear (gainDbAt (volume, {}, 1000, 0.1f), 0, 0.01, "Volume pedal: all the way down leaves the sound alone (dB)");
+    check (rms (steadySine (volume, { { "position", 0 } }, 1000, 0.5f)) < 1e-6, "Volume pedal: up is silence");
+    checkNear (gainDbAt (volume, { { "position", 50 } }, 1000, 0.1f), -18.06, 0.1, "Volume pedal: half way (dB)");
+}
+
+/** The strongest frequency near f, and how much is there. */
+std::pair<double, double> strongest (const Signal& x, double f, double range = 0.03)
+{
+    double best = f, top = 0;
+    for (double g = f * (1 - range); g <= f * (1 + range); g += 0.5)
+    {
+        Cplx sum = 0;
+        for (size_t i = 0; i < 24000; ++i)
+            sum += (double) x[i] * (0.5 - 0.5 * std::cos (twoPi * (double) i / 24000)) * std::polar (1.0, -twoPi * g * (double) i / 48000);
+        if (std::abs (sum) > top) { top = std::abs (sum); best = g; }
+    }
+    return { best, top / 6000 };
+}
+
+Signal chord (std::initializer_list<double> notes, int n, float a)
+{
+    Signal x ((size_t) n, 0.0f);
+    for (const auto f : notes)
+    {
+        const auto one = sine (f, 48000, n, a);
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] += one[i];
+    }
+    return x;
+}
+
+void testPitchPedals()
+{
+    {
+        // Count the instantaneous frequency from zero crossings of a 1 kHz sine
+        const auto out = steadySine (vibrato, { { "rate", 4 }, { "depth", 50 } }, 1000, 0.5f);
+        double low = 1e9, high = 0, last = -1;
+        std::vector<double> crossings;
+        for (size_t i = 1; i < out.size(); ++i)
+            if (out[i - 1] < 0 && out[i] >= 0)
+                crossings.push_back ((double) i - out[i] / (out[i] - out[i - 1]));
+        for (size_t i = 10; i < crossings.size(); ++i)
+        {
+            last = 10 * 48000 / (crossings[i] - crossings[i - 10]);
+            low = juce::jmin (low, last);
+            high = juce::jmax (high, last);
+        }
+        checkNear (1200 * std::log2 (high / 1000), 50, 3, "Vibrato: up by the depth (cents)");
+        checkNear (1200 * std::log2 (low / 1000), -50, 3, "Vibrato: and down (cents)");
+        check (rms (steadySine (vibrato, { { "depth", 0 } }, 1000, 0.5f)) > 0.35, "Vibrato: depth 0 leaves the sound");
+    }
+    for (const auto notes : { std::vector<double> { 110 }, { 330 }, { 880 }, { 110, 165, 220, 277 }, { 196, 247, 294, 392 } })
+    {
+        Signal in (72000, 0.0f);
+        for (const auto f : notes)
+        {
+            const auto one = sine (f, 48000, 72000, 0.1f);
+            for (size_t i = 0; i < in.size(); ++i) in[i] += one[i];
+        }
+        for (const auto* id : { "sub", "up" })
+        {
+            const auto factor = juce::String (id) == "sub" ? 0.5 : 2.0;
+            auto b = fresh (octaver, 48000, { { "dry", 0 }, { "sub", 0 }, { "up", 0 }, { id, 100 } });
+            const auto out = slice (render (*b, in), 24000, 48000);
+            juce::String found;
+            bool good = true;
+            double wanted = 0;
+            for (const auto f : notes)
+            {
+                const auto a = amplitude (out, f * factor, 48000, 48000);
+                found << " " << str (dB (a / 0.1), 1);
+                good = good && dB (a / 0.1) > -7 && dB (a / 0.1) < 5;
+                wanted += a * a / 2;
+            }
+            const auto rest = dB (std::sqrt (juce::jmax (1e-20, rms (out) * rms (out) - wanted)) / std::sqrt (wanted));
+            check (good && rest < (notes.size() == 1 ? -20 : -8), "Octaver " + juce::String (id) + ", " + juce::String ((int) notes.size()) + " notes from " + str (notes[0], 0) + " Hz: each an octave away at" + found + " dB, everything else " + str (rest, 1) + " dB");
+        }
+    }
+    {
+        // How soon the octave below is there
+        auto b = fresh (octaver, 48000, { { "dry", 0 }, { "sub", 100 } });
+        render (*b, silence (0.2, 48000));
+        const auto out = render (*b, sine (165, 48000, 24000, 0.2f));
+        const auto full = peak (out, 12000);
+        size_t at = 0;
+        while (at < out.size() && std::abs (out[at]) < full / 2) ++at;
+        check (at < 48 * 25, "Octaver: half as loud as it gets after " + str ((double) at / 48, 1) + " ms");
+    }
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto ratio = std::pow (2.0, PitchBlock::semitones[(size_t) i] / 12.0);
+        juce::String found;
+        bool good = true;
+        for (const auto f : { 110.0, 440.0, 1000.0 })
+        {
+            auto b = fresh (pitch, 48000, { { "interval", (float) i } });
+            const auto out = slice (render (*b, sine (f, 48000, 72000, 0.3f)), 24000, 48000);
+            const auto [g, a] = strongest (out, f * ratio);
+            const auto cents = 1200 * std::log2 (g / (f * ratio));
+            found << " " << str (cents, 0) << "c " << str (dB (a / 0.3), 1) << "dB";
+            good = good && std::abs (cents) < 15 && dB (a / 0.3) > -3;
+        }
+        check (good, "Pitch pedal " + PitchBlock().param ("interval")->choices[i] + ", 110/440/1000 Hz:" + found);
+    }
+    for (const auto interval : { 6.0f, 1.0f, 5.0f })
+    {
+        const auto ratio = std::pow (2.0, PitchBlock::semitones[(size_t) interval] / 12.0);
+        auto b = fresh (pitch, 48000, { { "interval", interval } });
+        const auto out = slice (render (*b, chord ({ 110, 165, 220, 277 }, 72000, 0.1f)), 24000, 48000);
+        juce::String found;
+        bool good = true;
+        for (const auto f : { 110.0, 165.0, 220.0, 277.0 })
+        {
+            const auto a = dB (strongest (out, f * ratio).second / 0.1);
+            found << " " << str (a, 1);
+            good = good && a > -9;
+        }
+        check (good, "Pitch pedal " + PitchBlock().param ("interval")->choices[(int) interval] + ", a chord: every note arrives," + found + " dB");
+    }
+    {
+        auto b = fresh (pitch, 48000, { { "position", 0 } });
+        const auto in = noise (4800, 0.3f, 9);
+        check (maxDifference (render (*b, in), in) < 1e-6, "Pitch pedal: at rest it is the sound itself, without delay");
+        auto c = fresh (pitch, 48000, {});
+        render (*c, silence (0.2, 48000));
+        const auto out = render (*c, sine (440, 48000, 9600, 0.3f));
+        size_t at = 0;
+        while (at < out.size() && std::abs (out[at]) < 0.15f) ++at;
+        check (at < 48 * 25, "Pitch pedal: an octave up starts after " + str ((double) at / 48, 1) + " ms");
+    }
+}
+
 void testFlanger()
 {
     constexpr double sr = 48000;
@@ -1241,7 +1491,7 @@ void testEffectSession()
         for (const auto* k : allKinds)
         {
             const auto place = s.usualPlace (k->type);
-            const auto inFront = k == &compressor || k == &studio || k == &wah || k->isDrive;
+            const auto inFront = k == &compressor || k == &studio || k == &wah || k->isDrive || k == &boost || k == &acoustic || k == &octaver || k == &pitch || k == &volume;
             check (place == (inFront ? amp : -1), juce::String (k->name) + ": usual place " + juce::String (place));
         }
 
@@ -1363,6 +1613,9 @@ void testEffects()
     testDelay();
     testStudioCompressor();
     testHighGain();
+    testMoreDrives();
+    testTonePedals();
+    testPitchPedals();
     testFlanger();
     testDigitalDelay();
     testReverb();

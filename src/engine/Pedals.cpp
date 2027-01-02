@@ -1,4 +1,5 @@
 #include "Pedals.h"
+#include "PedalMath.h"
 
 using juce::Decibels;
 
@@ -11,40 +12,10 @@ using juce::Decibels;
 //   High-Gain Drive                no source: its stages, filters and gains are our choice
 //   Cry Baby                       J. O. Smith's fit to a circuit simulation (crybaby in the Faust libraries, STK licence)
 
+using namespace pedals;
+
 namespace
 {
-constexpr double thermal = 0.02585; // V
-
-/** An audio-taper pot: a tenth of its resistance at noon. */
-double audioTaper (double x) noexcept { return (std::pow (81.0, x) - 1) / 80; }
-
-/** Two silicon diodes back to back (1N914/1N4148) next to a conductance g, fed with a current: the voltage across them.
-
-    Solves g v + 2 Is sinh (v / nVt) = i. Each half of the sum alone would need at least the voltage we look for,
-    so the smaller of the two is above it, and from there Newton's method comes down without overshooting. */
-constexpr double twoIs = 2 * 2.52e-9, nVt = 1.752 * thermal;
-double diodePair (double g, double i) noexcept
-{
-    const auto wanted = std::abs (i);
-    auto v = juce::jmin (wanted / g, nVt * std::asinh (wanted / twoIs));
-    for (int k = 0; k < 8; ++k)
-    {
-        const auto e = std::exp (v / nVt), inverse = 1 / e;
-        const auto change = (g * v + twoIs * 0.5 * (e - inverse) - wanted) / (g + twoIs / nVt * 0.5 * (e + inverse));
-        v -= change;
-        if (std::abs (change) < 1e-7)
-            break;
-    }
-    return i < 0 ? -v : v;
-}
-
-/** The mean of a curve while its input goes from one value to the next in a straight line: the integral's difference over the
-    distance. Sampling the curve itself instead would misplace every steep edge by up to a sample, which is heard as aliasing. */
-double meanBetween (double from, double to, double integralFrom, double integralTo, double middle) noexcept
-{
-    return std::abs (to - from) < 1e-5 ? middle : (integralTo - integralFrom) / (to - from);
-}
-
 void applyGain (juce::AudioBuffer<float>& b, juce::SmoothedValue<float>& g) noexcept
 {
     auto *l = b.getWritePointer (0), *r = b.getWritePointer (1);
@@ -221,6 +192,7 @@ void DriveBlock::prepare()
 
     a = first->get() / 10;
     b = second != nullptr ? second->get() / 10 : 0;
+    c = third != nullptr ? third->get() / 10 : 0;
     reset (sr * (1 << doublings));
     turn (a, b);
     outGain.reset (sr, 0.02);
@@ -239,16 +211,17 @@ void DriveBlock::process (juce::AudioBuffer<float>& buffer) noexcept
     auto* x = up.getChannelPointer (0);
     const auto ratio = (int) up.getNumSamples() / total;
 
-    const auto wantedA = first->get() / 10, wantedB = second != nullptr ? second->get() / 10 : 0.0f;
+    const auto wantedA = first->get() / 10, wantedB = second != nullptr ? second->get() / 10 : 0.0f, wantedC = third != nullptr ? third->get() / 10 : 0.0f;
     for (int start = 0; start < total; start += 8) // knobs glide in small steps
     {
         const auto n = juce::jmin (8, total - start);
-        if (a != wantedA || b != wantedB)
+        if (a != wantedA || b != wantedB || c != wantedC)
         {
             const auto k = 1.0f - std::exp (-(float) n / (0.015f * (float) currentSpec.sampleRate));
             const auto glide = [k] (float& now, float to) { now += (to - now) * k; if (std::abs (to - now) < 0.0005f) now = to; };
             glide (a, wantedA);
             glide (b, wantedB);
+            glide (c, wantedC);
             turn (a, b);
         }
         drive (x + start * ratio, n * ratio);

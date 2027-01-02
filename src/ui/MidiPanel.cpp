@@ -15,7 +15,10 @@ struct MidiPanel::Row : juce::Component
         learn.onClick = [&m, target, active = listening] { active ? m.cancelLearn() : m.learn (target); };
         clear.setEnabled ((bool) trigger);
         clear.setTitle (tr (u8"%1 지정 해제", u8"Clear the footswitch of %1").replace ("%1", name));
-        clear.onClick = [&m, target] { target.isBlock ? m.setBlockTrigger (target.id, {}) : m.setTrigger ((MidiController::Action) target.id, {}); };
+        if (isKnob = target.knob.isNotEmpty(); isKnob)
+            clear.onClick = [&m, target] { if (m.learning() == target) m.cancelLearn(); m.setKnobTrigger (target.id, target.knob, {}); };
+        else
+            clear.onClick = [&m, target] { target.isBlock ? m.setBlockTrigger (target.id, {}) : m.setTrigger ((MidiController::Action) target.id, {}); };
         addAndMakeVisible (learn);
         addAndMakeVisible (clear);
     }
@@ -31,14 +34,14 @@ struct MidiPanel::Row : juce::Component
         auto r = getLocalBounds().withTrimmedRight (136);
         g.setFont (font (15));
         g.setColour (listening ? accent : trigger ? text : dim);
-        g.drawFittedText (listening ? tr (u8"풋스위치를 밟으세요…", u8"Press the footswitch…") : trigger ? trigger.describe() : tr (u8"없음", u8"None"), r.removeFromRight (juce::jmin (170, r.getWidth() / 2)), juce::Justification::centredLeft, 1);
+        g.drawFittedText (listening ? isKnob ? tr (u8"페달을 움직이세요…", u8"Move the pedal…") : tr (u8"풋스위치를 밟으세요…", u8"Press the footswitch…") : trigger ? trigger.describe() : tr (u8"없음", u8"None"), r.removeFromRight (juce::jmin (170, r.getWidth() / 2)), juce::Justification::centredLeft, 1);
         g.setColour (text);
         g.drawFittedText (name, r, juce::Justification::centredLeft, 1);
     }
 
     const juce::String name;
     const MidiTrigger trigger;
-    bool listening = false;
+    bool listening = false, isKnob = false;
     juce::TextButton learn, clear { tr (u8"해제", u8"Clear") };
 };
 
@@ -114,12 +117,15 @@ void MidiPanel::rebuild()
     heading (tr (u8"모든 프리셋 공통", u8"Shared by all presets"));
     const juce::String names[] { tr (u8"다음 프리셋", u8"Next preset"), tr (u8"이전 프리셋", u8"Previous preset"), tr (u8"튜너", u8"Tuner"), tr (u8"음소거", u8"Mute"),
                                  tr (u8"루퍼 누르기", u8"Looper: press"), tr (u8"루퍼 멈춤", u8"Looper: stop"), tr (u8"백킹트랙 재생/정지", u8"Backing track: play/pause"),
-                                 tr (u8"리듬 시작/정지", u8"Rhythm: start/stop"), tr (u8"녹음 시작/정지", u8"Recording: start/stop") };
+                                 tr (u8"리듬 시작/정지", u8"Rhythm: start/stop"), tr (u8"녹음 시작/정지", u8"Recording: start/stop"),
+                                 tr (u8"장면 1", u8"Scene 1"), tr (u8"장면 2", u8"Scene 2"), tr (u8"장면 3", u8"Scene 3"), tr (u8"장면 4", u8"Scene 4") };
     static_assert (std::size (names) == MidiController::numActions);
     for (int a = 0; a < MidiController::numActions; ++a)
     {
         if (a == MidiController::looperPress)
             heading (tr (u8"연습", u8"Practice"));
+        if (a == MidiController::scene1)
+            heading (tr (u8"장면", u8"Scenes"));
         place (new Row (*this, names[a], midi.getTrigger ((MidiController::Action) a), { false, a }), 36);
     }
 
@@ -130,12 +136,50 @@ void MidiPanel::rebuild()
         place (new Row (*this, juce::String (++index) + ". " + b->displayName() + (b->file != juce::File() ? " - " + b->file.getFileNameWithoutExtension() : juce::String()),
                         b->midi, { true, b->uid }), 36);
 
+    heading (tr (u8"노브 움직이기", u8"Turning knobs"));
+    note (tr (u8"익스프레션 페달이나 컨트롤러의 노브로 블록의 노브를 돌립니다. 프리셋과 함께 저장됩니다.", u8"An expression pedal or a controller's knob turns a knob of a block. Saved with the preset."), 24);
+    index = 0;
+    for (auto& b : session.blocks())
+    {
+        const auto name = juce::String (++index) + ". " + b->displayName() + " - ";
+        for (auto& [id, trigger] : b->knobMidi)
+            place (new Row (*this, name + b->knobName (id), trigger, { true, b->uid, id }), 36);
+        if (const auto t = midi.learning(); t && t->isBlock && t->id == b->uid && t->knob.isNotEmpty() && ! b->knobMidi.contains (t->knob)) // new
+            place (new Row (*this, name + b->knobName (t->knob), {}, *t), 36);
+    }
+    auto* more = new juce::TextButton (tr (u8"노브 추가…", u8"Add a knob…"));
+    more->onClick = [this, more] { chooseKnob (*more); };
+    place (more, 30);
+
     heading (tr (u8"옵션", u8"Options"));
     toggle (tr (u8"프로그램 체인지(PC)로 프리셋 선택: PC 0이 1번 프리셋", u8"Program changes (PC) choose presets: PC 0 is preset 1"), midi.programSelectsPreset, [this] (bool on) { midi.programSelectsPreset = on; midi.optionsChanged(); });
     toggle (tr (u8"래치 스위치: 밟을 때마다 켜짐(127)과 꺼짐(0)을 번갈아 보냄", u8"Latching switch: alternates between on (127) and off (0)"), midi.latching, [this] (bool on) { midi.latching = on; midi.optionsChanged(); });
     note (tr (u8"두 번 밟아야 한 번 반응하면 래치 스위치 옵션을 켜세요.", u8"Turn this on if you have to press twice for each reaction."), 24);
 
     content.setSize (width, y + 8);
+}
+
+void MidiPanel::chooseKnob (juce::Component& button)
+{
+    juce::PopupMenu m;
+    int index = 0;
+    for (auto& b : session.blocks())
+    {
+        juce::PopupMenu sub;
+        const auto add = [&] (const juce::String& id) { sub.addItem (b->knobName (id), ! b->knobMidi.contains (id), false, [this, target = MidiController::Target { true, b->uid, id }] { midi.learn (target); }); };
+        for (auto& p : b->params)
+            if (p->id != "model")
+                add (p->id);
+        if (auto* p = dynamic_cast<PluginBlock*> (b.get()))
+            for (auto& s : p->shown)
+                add (s.id);
+        const auto name = juce::String (++index) + ". " + b->displayName();
+        if (sub.getNumItems() > 0)
+            m.addSubMenu (name, sub);
+        else if (b->type == BlockType::plugin)
+            m.addItem (name + tr (u8" (먼저 블록 메뉴에서 카드에 노브를 놓으세요)", u8" (first put knobs on its card, in the block's menu)"), false, false, nullptr);
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (*this));
 }
 
 void MidiPanel::timerCallback()

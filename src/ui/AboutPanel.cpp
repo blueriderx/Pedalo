@@ -98,7 +98,7 @@ AboutPanel::AboutPanel()
     updateState.setFont (font (13.5f));
     updateState.setColour (juce::Label::textColourId, dim);
     updateState.setMinimumHorizontalScale (0.75f);
-    for (auto* c : std::initializer_list<juce::Component*> { &automatic, &checkNow, &updateState })
+    for (auto* c : std::initializer_list<juce::Component*> { &automatic, &checkNow, &updateState, &saveBackup, &restoreBackup })
         addChildComponent (c);
     setSize (620, 620);
     retranslate();
@@ -120,6 +120,14 @@ void AboutPanel::showUpdates (Updater& u, bool isAutomatic, std::function<void (
     };
     startTimerHz (5);
     retranslate();
+}
+
+void AboutPanel::showBackup (std::function<void()> save, std::function<void()> restore)
+{
+    hasBackup = true;
+    saveBackup.onClick = std::move (save);
+    restoreBackup.onClick = std::move (restore);
+    show (page);
 }
 
 void AboutPanel::timerCallback()
@@ -149,6 +157,8 @@ void AboutPanel::retranslate()
         languages[i].setToggleState (i == (int) language::choice(), juce::dontSendNotification);
     }
     automatic.setButtonText (tr (u8"시작할 때 새 버전 확인", u8"Look for a new version at start"));
+    saveBackup.setButtonText (tr (u8"설정과 프리셋 백업…", u8"Back up settings and presets…"));
+    restoreBackup.setButtonText (tr (u8"백업에서 복원…", u8"Restore a backup…"));
     if (updater != nullptr)
         timerCallback();
     source.setButtonText (tr (u8"소스 코드: ", u8"Source code: ") + PEDALO_SOURCE_URL);
@@ -163,6 +173,8 @@ void AboutPanel::show (Page p)
     source.setVisible (p == about);
     for (auto* c : std::initializer_list<juce::Component*> { &automatic, &checkNow, &updateState })
         c->setVisible (p == about && updater != nullptr);
+    saveBackup.setVisible (p == about && hasBackup);
+    restoreBackup.setVisible (p == about && hasBackup);
     for (auto& l : languages)
         l.setVisible (p == about);
    #if ! (JUCE_IOS || JUCE_ANDROID)
@@ -234,6 +246,13 @@ void AboutPanel::resized()
             row.removeFromLeft (6);
         }
         r.removeFromBottom (8);
+        if (hasBackup)
+        {
+            row = r.removeFromBottom (32);
+            saveBackup.setBounds (row.removeFromLeft ((row.getWidth() - 6) * 3 / 5));
+            restoreBackup.setBounds (row.withTrimmedLeft (6));
+            r.removeFromBottom (8);
+        }
         if (updater != nullptr)
         {
             updateState.setBounds (r.removeFromBottom (24));

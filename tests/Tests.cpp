@@ -4,6 +4,7 @@
 #include "engine/PluginReaper.h"
 #include "session/FactoryPresets.h"
 #include "ui/MainComponent.h"
+#include "ui/PracticeParts.h"
 #include <juce_cryptography/juce_cryptography.h>
 
 #include "Harness.h"
@@ -1430,6 +1431,44 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
                     problems.add ("no tempo button at " + juce::String (width));
                 save (panel, "practice-tempo-" + juce::String (lang == language::Choice::korean ? "ko-" : "en-") + juce::String (width));
             }
+
+        // Where the song is, and going elsewhere by the bar under the waveform (320 px for 16 seconds)
+        {
+            parts::Wave wave (p.player);
+            wave.setSize (320, 104);
+            wave.refresh();
+            const auto mouse = [&wave] (float x, float y, float downX, bool dragged)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y }, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, &wave, &wave, now, { downX, y }, now, 1, dragged);
+            };
+            const float onBar = 104 - parts::Wave::barHeight / 2.0f;
+            wave.mouseDown (mouse (20, onBar, 20, false));
+            wave.mouseDrag (mouse (160, onBar, 20, true));
+            block (30);
+            const auto during = p.player.position();
+            wave.mouseUp (mouse (160, onBar, 20, true));
+            block (30);
+            check (std::abs (during - 8) < 0.05 && std::abs (p.player.position() - 8) < 0.05 && ! p.player.hasLoop(), "Waveform: dragging the bar goes there and sets no loop (" + juce::String (during, 2) + " s)");
+            const auto picture = wave.createComponentSnapshot (wave.getLocalBounds());
+            save (wave, "practice-wave");
+            const auto played = picture.getPixelAt (80, 42), ahead = picture.getPixelAt (240, 42);
+            check (played.getRed() > played.getBlue() + 60 && std::abs (ahead.getRed() - ahead.getBlue()) < 40, "Waveform: what has been played is coloured, the rest isn't");
+
+            p.player.play();
+            block (30);
+            wave.mouseDown (mouse (160, onBar, 160, false));
+            wave.mouseDrag (mouse (40, onBar, 160, true));
+            block (30);
+            check (p.player.position() > 7.9, "Waveform: while it plays, the song goes on until the handle is let go");
+            wave.mouseUp (mouse (40, onBar, 160, true));
+            block (30);
+            check (p.player.isPlaying() && p.player.position() > 1.9 && p.player.position() < 2.6, "Waveform: ... and then plays from there (" + juce::String (p.player.position(), 2) + " s)");
+            p.player.pause();
+            wave.mouseDrag (mouse (100, 40, 60, true));
+            check (p.player.hasLoop() && std::abs (p.player.loopStartSeconds() - 3) < 0.05 && std::abs (p.player.loopEndSeconds() - 5) < 0.05, "Waveform: dragging over the peaks still sets the loop");
+            p.player.clearLoop();
+        }
         host.load ({ song, bass });
         loaded();
     }
@@ -1631,6 +1670,12 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     check (click ("Large backing track") && inView() && m.practicePanel()->kind == PracticePanel::backing, "Tools: the song opens large in the main window");
     save (m, "tools-large");
     click ("Backing track");
+    p.player.play();
+    check (click ("Home") && m.practicePanel() == nullptr && find (m, "Start the rhythm") != nullptr && p.player.isPlaying(), "Home: back from the large song to the chain, and it plays on");
+    p.player.pause();
+    m.setTunerVisible (true);
+    check (click ("Home") && ! e.tunerActive, "Home: back from the large tuner, with the output on again");
+    check (click ("Home") && m.practicePanel() == nullptr && ! e.tunerActive, "Home: pressed there, it stays");
     check (click ("Rhythm in a large window") && m.rhythmPanel() != nullptr, "Tools: the rhythm opens large in its window");
     delete m.rhythmPanel()->getTopLevelComponent();
     m.setToolsVisible (false);
@@ -2137,7 +2182,9 @@ static void testUi (const juce::File& snapshots)
             const auto before = s.toTree();
             const std::vector<BlockType> pedals { BlockType::compressor, BlockType::wah, BlockType::fuzz, BlockType::overdrive, BlockType::distortion, BlockType::sustainer,
                                                   BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb,
-                                                  BlockType::studioCompressor, BlockType::highGain, BlockType::flanger, BlockType::digitalDelay, BlockType::amp, BlockType::cabinet };
+                                                  BlockType::studioCompressor, BlockType::highGain, BlockType::flanger, BlockType::digitalDelay, BlockType::amp, BlockType::cabinet,
+                                                  BlockType::trebleBoost, BlockType::transparentDrive, BlockType::goldDrive, BlockType::bluesDrive, BlockType::orangeDistortion, BlockType::opAmpFuzz,
+                                                  BlockType::cleanBoost, BlockType::graphicEq, BlockType::acoustic, BlockType::vibrato, BlockType::octaver, BlockType::pitch, BlockType::volume };
             const auto cardsFit = [&]
             {
                 bool fits = true;
@@ -2269,7 +2316,7 @@ static void testUi (const juce::File& snapshots)
                     s.remove (block->uid);
                 }
                 check (worst >= 4.5f, "Everything written on the built-in blocks has a contrast of at least " + juce::String (worst, 1) + " (" + where + ")");
-                check (pictured == 35 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
+                check (pictured == 48 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
                 {
                     // A knob on a picture points where its value is, and the dial of it is really drawn
                     const auto drawn = [] (float angle)
@@ -2744,7 +2791,7 @@ static void bench()
 //============================================================================== real plug-ins, by hand
 // PedaloTests scan-installed <list.xml>          scans this machine the way the app does
 // PedaloTests host <list.xml> <index> [png]      loads one of them and puts it through its paces
-static int scanInstalled (const juce::File& output)
+static int scanInstalled (const juce::File& output, const juce::File& only = {})
 {
     juce::KnownPluginList list;
     PluginScanner scanner (list, juce::File::getSpecialLocation (juce::File::currentExecutableFile));
@@ -2756,7 +2803,8 @@ static int scanInstalled (const juce::File& output)
             std::cout << "FAILED " << f.path << " : " << f.reason << std::endl;
         finished = true;
     };
-    scanner.start (true);
+    scanner.ownFolders = only == juce::File() ? juce::FileSearchPath() : juce::FileSearchPath (only.getFullPathName());
+    if (only == juce::File()) scanner.start (true); else scanner.startOwn();
     std::cout << scanner.numTotal() << " files" << std::endl;
     pumpUntil ([&] { return finished; }, 540000);
     list.createXml()->writeTo (output);
@@ -3299,7 +3347,7 @@ int main (int argc, char* argv[])
         return separateCommand (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), juce::File::getCurrentWorkingDirectory().getChildFile (args[3].unquoted()));
    #endif
     if (args.size() >= 3 && args[1] == "scan-installed")
-        return scanInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()));
+        return scanInstalled (juce::File::getCurrentWorkingDirectory().getChildFile (args[2].unquoted()), args.size() > 3 ? juce::File::getCurrentWorkingDirectory().getChildFile (args[3].unquoted()) : juce::File());
     if (args.size() >= 4 && args[1] == "lifecycle")
     {
         installDiagnostics (20);
@@ -3340,6 +3388,7 @@ int main (int argc, char* argv[])
     group ("ui", [&] { testUi (snapshots); });
     group ("practice", testPractice);
     group ("updater", testUpdater);
+    group ("rig", [&] { testRig (snapshots); });
    #if PEDALO_SEPARATION
     group ("separator", testSeparator);
    #endif

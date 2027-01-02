@@ -2,7 +2,10 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <atomic>
+#include <array>
+#include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "MidiTrigger.h"
 
@@ -10,7 +13,9 @@
 enum class BlockType { gate, nam, eq, ir, plugin, mix,
                        compressor, wah, fuzz, overdrive, distortion, sustainer, phaser, chorus, tremolo, delay, reverb,
                        amp, cabinet,
-                       studioCompressor, highGain, flanger, digitalDelay };
+                       studioCompressor, highGain, flanger, digitalDelay,
+                       trebleBoost, transparentDrive, goldDrive, bluesDrive, orangeDistortion, opAmpFuzz, cleanBoost,
+                       graphicEq, acoustic, vibrato, octaver, pitch, volume };
 
 /** What plays the part of the amp, or of the cabinet: a file, or one that is built in. */
 inline bool isAmp (BlockType t) noexcept { return t == BlockType::nam || t == BlockType::amp; }
@@ -38,8 +43,29 @@ struct BlockParam
     juce::StringArray choices; // names of the values 0, 1, 2..., for a knob that clicks from one to the next
     std::atomic<float> value;
 
+    /** Where its knob stands, 0 to 1, and back. */
+    float position() const { return range().convertTo0to1 (get()); }
+    void setPosition (float p) { set (toggle || ! choices.isEmpty() ? std::round (range().convertFrom0to1 (juce::jlimit (0.0f, 1.0f, p))) : range().convertFrom0to1 (juce::jlimit (0.0f, 1.0f, p))); }
+
     float get() const noexcept { return value.load (std::memory_order_relaxed); }
     void set (float v) noexcept { value.store (std::isfinite (v) ? juce::jlimit (min, max, v) : defaultValue, std::memory_order_relaxed); }
+
+private:
+    juce::NormalisableRange<float> range() const
+    {
+        juce::NormalisableRange<float> r (min, max);
+        if (skewMidPoint > 0)
+            r.setSkewForCentre (skewMidPoint);
+        return r;
+    }
+};
+
+/** How a block was set when a scene was stored. Plug-in knobs are kept by position (0 to 1), our own by value. */
+struct BlockScene
+{
+    bool bypassed = false;
+    std::map<juce::String, float> values;
+    bool operator== (const BlockScene&) const = default;
 };
 
 /** A processor in the signal chain. Always stereo in, stereo out.
@@ -64,6 +90,35 @@ public:
     bool loading = false;
     Lane lane = Lane::main;   // the engine takes a copy along with the chain
     MidiTrigger midi;         // the footswitch that turns this block on and off
+    std::map<juce::String, MidiTrigger> knobMidi; // the controllers that turn its knobs, by the knob's id
+    static constexpr int numScenes = 4;
+    std::array<std::optional<BlockScene>, numScenes> scenes;
+
+    std::atomic<float> trimDb { 0 };   // at the output, set by AutoLevel
+    std::atomic<float> peak { 0 };     // the loudest there since the last reset, while *metering
+    const std::atomic<bool>* metering = nullptr;
+    std::atomic<std::atomic<bool>*> wakeWanted { nullptr }; // the engine's, which outlives its blocks
+    std::atomic<const std::atomic<bool>*> standingBy { nullptr };
+
+    // ---- Knobs by id: our own, and those a plug-in shows on its card. Positions are 0 to 1.
+    virtual bool hasKnob (const juce::String& id) const { return param (id) != nullptr; }
+    virtual juce::String knobName (const juce::String& id) const { const auto* p = param (id); return p != nullptr ? p->name : id; }
+    virtual void turnKnob (const juce::String& id, float position) { if (auto* p = param (id)) p->setPosition (position); }
+
+    virtual BlockScene capture() const
+    {
+        BlockScene s { bypassed, {} };
+        for (auto& p : params)
+            s.values[p->id] = p->get();
+        return s;
+    }
+    virtual void recall (const BlockScene& s)
+    {
+        bypassed = s.bypassed;
+        for (auto& p : params)
+            if (const auto it = s.values.find (p->id); it != s.values.end())
+                p->set (it->second);
+    }
 
     std::vector<std::unique_ptr<BlockParam>> params;
 
@@ -94,6 +149,7 @@ public:
         currentSpec = s;
         dry.setSize (2, s.maxBlock);
         wet = bypassed ? 0.0f : 1.0f;
+        trim = juce::Decibels::decibelsToGain (trimDb.load());
         prepare();
         prepared = true;
     }
@@ -125,6 +181,15 @@ public:
                 buffer.copyFrom (ch, 0, dry, ch, 0, n);
             return;
         }
+
+        if (const auto wanted = juce::Decibels::decibelsToGain (trimDb.load (std::memory_order_relaxed)); wanted != 1.0f || trim != 1.0f)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                buffer.applyGainRamp (ch, 0, n, trim, wanted);
+            trim = wanted;
+        }
+        if (metering != nullptr && metering->load (std::memory_order_relaxed))
+            peak.store (juce::jmax (peak.load (std::memory_order_relaxed), buffer.getMagnitude (0, n)), std::memory_order_relaxed);
 
         if (wet != target)
         {
@@ -161,7 +226,7 @@ protected:
 private:
     static std::atomic<int>& nextUid() { static std::atomic<int> n { 0 }; return n; }
     juce::AudioBuffer<float> dry;
-    float wet = 1.0f;
+    float wet = 1.0f, trim = 1.0f;
     bool prepared = false;
 };
 

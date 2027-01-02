@@ -35,11 +35,18 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 - **캐비닛 IR**: WAV, AIFF, FLAC, 모노/스테레오, 최대 2초. 주파수 응답 표시, 로우컷/하이컷
 - **VST3 이펙트**: 별도 프로세스에서 실제로 불러와 보며 스캔하므로, 죽는 플러그인은 앱에 영향 없이 제외됨
 - **기본 앰프와 캐비닛**: 파일 없이 바로 소리가 나는 [앰프 7종과 캐비닛 9종](#기본-앰프와-캐비닛)
-- **실물 같은 장비 그림**: 페달 15종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 바탕이 된 실제 페달과 앰프를 알아볼 수 있게 색과 형태를 잡았고(로고와 상표는 넣지 않음), 추가 메뉴와 툴팁에 그 이름이 나옴. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
+- **실물 같은 장비 그림**: 페달 28종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 바탕이 된 실제 페달과 앰프를 알아볼 수 있게 색과 형태를 잡았고(로고와 상표는 넣지 않음), 추가 메뉴와 툴팁에 그 이름이 나옴. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
-- **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 15종](#내장-이펙터)
+- **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#노이즈-게이트-학습), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 28종](#내장-이펙터)
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
-- **MIDI 풋스위치**: 프리셋 전환, 블록 켜기/끄기, 튜너, 음소거, 루퍼, 백킹트랙, 리듬, 녹음. 밟아서 지정(CC, Note, PC)
+- **VST 노브를 카드에**: 자주 쓰는 파라미터를 8개까지 골라 편집 창 없이 카드에서 돌림
+- **장면 4개**: 프리셋 하나 안에서 블록 켜짐과 노브 값을 통째로 바꿈. 소리가 끊기지 않고, 풋스위치로도 바꿈
+- **자동 레벨과 리미터**: 연주하는 동안 재서 프리셋끼리 크기를 맞추고, 마지막에 깨지는 것을 막음
+- **자동 대기**: 한동안 연주하지 않으면 블록을 쉬게 해 CPU를 아끼고, 치는 순간 돌아옴
+- **곡 순서**: 공연 순서대로 프리셋과 장면을 늘어놓고 이전/다음이나 MIDI로 넘김
+- **백업과 복원**: 프리셋, 곡 순서, 설정을 zip 하나로 (Windows, macOS)
+- **[플러그인 패키지](#플러그인-패키지)**: 자유롭게 배포할 수 있는 플러그인 13종이 설치 파일에 들어 있고, 7종은 앱에서 눌러 설치 (Windows)
+- **MIDI 풋스위치와 페달**: 프리셋 전환, 장면, 익스프레션 페달로 노브 움직이기, 블록 켜기/끄기, 튜너, 음소거, 루퍼, 백킹트랙, 리듬, 녹음. 밟아서 지정(CC, Note, PC)
 - **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(템포·키 찾기, 느리게, 키 바꾸기, 구간 반복), 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
@@ -96,7 +103,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 
 #### 내장 이펙터
 
-`+ 블록`에서 고릅니다. 컴프레서, 와우, 드라이브는 앰프 앞에, 나머지는 체인 끝에 들어갑니다.
+`+ 블록`에서 고릅니다. 컴프레서, 와우, 드라이브, 부스트, 옥타버, 피치, 볼륨, 어쿠스틱은 앰프 앞에, 나머지는 체인 끝에 들어갑니다.
 
 | 블록 | 바탕이 된 회로·자료 | 만든 방법 |
 |---|---|---|
@@ -115,8 +122,21 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 | High-Gain Drive | 특정 제품 없음 | 클리핑 3단과 3밴드 EQ. `Tight`는 앞단의 저음을 뺌 |
 | BBD Flanger | 특정 제품 없음 | 0.5~10 ms를 오가는 짧은 지연. 범위는 직접 정함 |
 | Digital Delay | 특정 제품 없음 | 맑은 반복, 최대 2초. `Note`로 템포에 맞추고 `Ping-Pong`으로 좌우를 오감 |
+| Treble Booster | Dallas Rangemaster | 게르마늄 트랜지스터 1개를 부품값대로 계산. 트랜지스터 특성은 직접 맞춤 |
+| Transparent Drive | Paul Cochrane Timmy | 부품값대로 계산. `Bass`는 클리핑 앞, `Treble`은 뒤에서 조절 |
+| Clean Blend Drive | Klon Centaur | 맑은 경로 2개와 게르마늄 클리핑을 부품값대로 계산 |
+| Blues Drive | Boss BD-2 | 필터는 부품값대로, 트랜지스터로 된 증폭단은 단순화. 톤 노브 배선은 추정 |
+| Transistor Distortion | Boss DS-1 (1994년 이전) | 트랜지스터단은 단순화, 나머지는 부품값대로 계산 |
+| Op-Amp Fuzz | Electro-Harmonix Big Muff (OP앰프판) | 부품값대로 계산 |
+| Clean Boost | 특정 제품 없음 | 찌그러짐 없이 최대 24 dB, 저음과 고음 조절 |
+| Graphic EQ | 특정 제품 없음 | 100 Hz~6.4 kHz 7밴드, 밴드마다 ±12 dB |
+| Acoustic Simulator | 특정 제품 없음 | 픽업의 중음을 빼고 통의 울림을 더하는 필터 |
+| Vibrato | 특정 제품 없음 | 음높이를 최대 ±100 cents 흔듦 |
+| Poly Octaver | Thuillier, *Real-Time Polyphonic Octave Doubling for the Guitar* (2016)의 방법 | 한 옥타브 아래와 위. 코드도 됨 |
+| Pitch Pedal | 특정 제품 없음 | 위아래로 최대 2옥타브. `Position`을 익스프레션 페달에 지정해 씀 |
+| Volume Pedal | 특정 제품 없음 | `Position`을 익스프레션 페달에 지정해 씀 |
 
-실제 페달을 측정해 비교한 것은 아닙니다. 드라이브 4종은 모노이고, 지연이 몇 samples 늘어납니다. 제품 이름은 각 소유자의 상표이며, 바탕이 된 회로를 알리려고 적었을 뿐 Pedalo와는 관계가 없습니다. 자료 출처는 `src/engine/Pedals.cpp`와 `src/engine/Modulation.cpp`에 있습니다. 이 블록이 든 프리셋을 이전 버전에서 열면 해당 블록은 빠집니다.
+실제 페달을 측정해 비교한 것은 아닙니다. 드라이브는 모노이고, 지연이 몇 samples 늘어납니다. 제품 이름은 각 소유자의 상표이며, 바탕이 된 회로를 알리려고 적었을 뿐 Pedalo와는 관계가 없습니다. 자료 출처는 `src/engine`의 `Pedals.cpp`, `Drives.cpp`, `Modulation.cpp`, `Pitch.cpp`에 있습니다. 이 블록이 든 프리셋을 이전 버전에서 열면 해당 블록은 빠집니다.
 
 #### A/B 두 갈래
 
@@ -130,13 +150,28 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 
 #### 연습
 
-체인 왼쪽에 작은 튜너와 리듬이, 아래에 곡 재생 띠가 있습니다(위쪽 `도구` 버튼으로 숨기거나 보임, 휴대폰에는 없음). 각각의 화살표 버튼을 누르면 크게 열립니다. 튜너와 백킹트랙은 메인 창의 체인 자리에, 리듬은 따로 띄워 두는 창에 열립니다. 위쪽에는 튜너, 리듬, 백킹트랙, 루퍼, 녹음 버튼이 하나씩 있어 각각 바로 엽니다. 닫아도 소리는 계속되고, 켜져 있는 동안 버튼에 표시가 납니다. 작은 튜너는 소리를 끄지 않습니다.
+체인 왼쪽에 작은 튜너와 리듬이, 아래에 곡 재생 띠가 있습니다(위쪽 `도구` 버튼으로 숨기거나 보임, 휴대폰에는 없음). 각각의 화살표 버튼을 누르면 크게 열립니다. 어느 화면에서든 위쪽 `홈` 버튼을 누르면 체인이 있는 첫 화면으로 돌아가고, 재생과 녹음은 계속됩니다. 튜너와 백킹트랙은 메인 창의 체인 자리에, 리듬은 따로 띄워 두는 창에 열립니다. 위쪽에는 튜너, 리듬, 백킹트랙, 루퍼, 녹음 버튼이 하나씩 있어 각각 바로 엽니다. 닫아도 소리는 계속되고, 켜져 있는 동안 버튼에 표시가 납니다. 작은 튜너는 소리를 끄지 않습니다.
 
 - **리듬**: 메트로놈 9종과 드럼 패턴 13종. 드럼 소리는 코드로 합성합니다. 칸을 눌러 고칠 수 있고(고친 패턴은 저장됨), 카운트인, 탭 템포, N마디마다 빠르기를 올리는 연습이 있습니다.
-- **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기. 곡을 열면 템포(BPM)와 키를 찾아 보여 주고, 빠르기와 키를 바꾸면 함께 바뀝니다. `템포 쓰기`로 리듬과 딜레이를 곡에 맞출 수 있습니다. 추정값이라 템포가 절반이나 두 배로 나올 수 있으며, 같은 메뉴에서 고칩니다. 분석은 기기 안에서만 합니다.
+- **백킹트랙**: wav, aiff, flac, ogg, mp3 파일 1~6개를 한 곡의 트랙으로 재생합니다. 한 곡 15분까지. 음높이를 지킨 채 25~150% 빠르기, ±12반음 키, 파형 아래 막대를 끌어 위치 이동, 파형에서 끌거나 A/B로 구간 반복, 트랙별 볼륨·음소거·솔로, 믹스 내보내기. 곡을 열면 템포(BPM)와 키를 찾아 보여 주고, 빠르기와 키를 바꾸면 함께 바뀝니다. `템포 쓰기`로 리듬과 딜레이를 곡에 맞출 수 있습니다. 추정값이라 템포가 절반이나 두 배로 나올 수 있으며, 같은 메뉴에서 고칩니다. 분석은 기기 안에서만 합니다.
 - **트랙 분리**(Windows, macOS): 곡을 드럼, 베이스, 기타, 보컬, 피아노, 그 밖의 소리로 나누고 기타를 꺼 둡니다. [Demucs](https://github.com/sevagh/demucs.cpp)의 `htdemucs_6s` 모델(약 55MB)을 씁니다. 모델은 앱에 들어 있지 않으며, 처음 쓸 때 안내를 보고 `내려받기`를 누르면 Hugging Face에서 한 번 받습니다. 모델 제작자는 학습 자료 일부가 연구용이어서 가중치의 라이선스가 불분명하다고 밝혔습니다. 몇 분 걸리고, 느린 컴퓨터에서는 곡 길이보다 오래 걸립니다.
 - **루퍼**: 최대 2분. 누를 때마다 녹음, 재생, 겹쳐 녹음. 마지막 겹쳐 녹음 되돌리기. 리듬이 켜져 있으면 첫 녹음을 마디에 맞춥니다.
 - **녹음**: 폴더 하나에 `Guitar.wav`(이펙트를 거친 소리), `DI.wav`(이펙트 전 입력), 반주가 있으면 `Backing.wav`, 멈춘 뒤 `Mix.wav`를 24비트로 저장합니다. 위치는 음악 폴더의 `Pedalo`, iPhone·iPad는 파일 앱의 `Pedalo › Recordings`, Android는 문서 폴더의 `Pedalo`. 기타는 왕복 지연만큼 당겨 반주와 맞춥니다. 타임라인에는 기타 레인 두 개와 백킹트랙이 있습니다. 기타 1이나 2를 고르고 녹음을 누르면 곡이 그 위치부터 함께 나오고, 멈추면 테이크가 레인에 놓입니다. 레인마다 볼륨과 음소거가 있고, 전체나 끌어서 고른 구간을 WAV로 내보냅니다. 레인에 다시 녹음하면 화면의 테이크만 바뀌고 이전 파일은 폴더에 남습니다. 느리게 녹음한 테이크는 그 빠르기에서만 들립니다. 앱을 닫으면 타임라인은 비워집니다(파일은 남음).
+
+#### 노브, 장면, 레벨
+
+- **VST 노브**: 플러그인 카드를 오른쪽 클릭하고 `카드에 표시할 노브…`에서 고릅니다. 프리셋과 함께 저장됩니다.
+- **장면**: 아래쪽 바의 `1`~`4`입니다. 빈 번호를 누르면 지금 소리가 담기고, 담긴 번호를 누르면 그 소리로 바뀝니다. 노브를 만지면 `*`가 붙고, 오른쪽 클릭해 다시 담거나 비웁니다. VST는 카드에 꺼낸 노브와 켜짐만 바뀝니다. `저장`을 눌러야 프리셋에 남습니다.
+- **자동 레벨**: 장면 옆의 계기 버튼을 누르고 평소처럼 연주하면 블록과 프리셋의 크기를 맞춥니다. 앰프 앞의 블록은 음색이 달라지므로 건드리지 않습니다. 메뉴에서 되돌릴 수 있습니다.
+- **리미터와 대기**: `오디오 설정`에서 켜고 끕니다. 리미터는 -0.3 dBFS를 넘는 소리만 줄이고 지연이 없습니다.
+- **곡 순서**: 프리셋 목록 맨 아래에서 엽니다. `이 순서로 연주`를 켜면 이전/다음 프리셋과 프로그램 체인지가 곡을 따라갑니다.
+- **백업**: `정보`에서 만들고 복원합니다. 복원은 앱을 다시 열 때 적용되고, 그 전 상태는 `Backups` 폴더에 남습니다. NAM, IR 파일과 플러그인은 들어가지 않습니다.
+
+#### 플러그인 패키지
+
+Windows 설치 파일에는 GPL·AGPL로 배포되는 플러그인 13종이 원본 그대로 들어 있습니다: Surge XT Effects, PedalLab, PeakEater, FILT-R, GATE-12, TIME-12, Prism Spiral, QDelay, Sirial, REEV-R, Dragonfly Reverb, CloudReverb, Reverbatim. 처음 실행할 때 검사해 `+ 블록` → `VST3`에 넣습니다.
+
+함께 배포할 수 없거나 확실하지 않은 것은 `+ 블록`의 `무료 플러그인 받기…`에서 받습니다. `설치`를 누르면 제작자의 GitHub 배포 페이지에서 받아 크기와 SHA-256을 확인하고 Pedalo 전용 폴더에만 풉니다. Box4, Echo Dock, Redbean, The K-Bean은 원래 장비의 펌웨어 파일을 직접 넣어야 소리가 납니다. 자동으로 받을 수 없는 제작사는 공식 페이지를 열어 줍니다. 목록과 주소는 `assets/plugins/packages.json`에 있습니다.
 
 #### MIDI 풋스위치
 
@@ -145,6 +180,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 3. 블록 지정은 프리셋에 저장되므로 `저장`을 누릅니다. 다음/이전 프리셋, 튜너, 음소거와 연습 기능의 지정은 모든 프리셋에 공통입니다.
 
 - 프로그램 체인지는 따로 지정하지 않아도 프리셋을 고릅니다. PC 0이 1번 프리셋이고, 번호는 프리셋 목록에 표시됩니다. 목록은 기본 프리셋 14개가 먼저라 직접 저장한 프리셋은 15번(PC 14)부터입니다. 0.3.0에서는 11번(PC 10)부터였으므로, 직접 저장한 프리셋을 PC로 고르던 경우 번호를 4만큼 올려 주세요. 0.2.0에서 PC로 프리셋을 고르던 경우에는 14만큼 올리세요.
+- 익스프레션 페달은 `노브 추가…`에서 노브를 고른 뒤 페달을 끝까지 움직여 지정합니다. 노브를 오른쪽 클릭해도 됩니다. 프리셋과 함께 저장됩니다.
 - 두 번 밟아야 한 번 반응하면 `래치 스위치`를 켜세요.
 
 ### 빌드
@@ -169,7 +205,7 @@ cmake --build build --config Release --parallel
 cmake --build build --config Release --target installer
 ```
 
-기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다. 장비 그림은 Blender와 Pillow가 있으면 `python assets\gear\make_gear.py "<blender.exe 경로>" [이름…]`으로 다시 만듭니다. 만들어진 그림이 저장소에 있으므로 빌드에는 필요 없습니다.
+처음에는 함께 넣을 플러그인을 내려받아(SHA-256 확인) `build\plugins`에 모읍니다. 기본은 현재 사용자용 설치라 관리자 권한이 필요 없습니다. 제거해도 `%APPDATA%\Pedalo`의 프리셋과 설정은 남습니다. 버전은 `CMakeLists.txt`의 `project(... VERSION ...)`에서 바꿉니다. 아이콘은 `python assets\make_icon.py`로 다시 만듭니다. 장비 그림은 Blender와 Pillow가 있으면 `python assets\gear\make_gear.py "<blender.exe 경로>" [이름…]`으로 다시 만듭니다. 만들어진 그림이 저장소에 있으므로 빌드에는 필요 없습니다.
 
 #### macOS
 
@@ -256,6 +292,8 @@ Pedalo는 [GNU Affero General Public License v3.0](LICENSE)(AGPL-3.0-only)으로
 - [Guitarix](https://github.com/brummer10/guitarix)의 캐비닛 IR 5개: GPL v2 이상(여기서는 v3)
 - Steinberg ASIO SDK(Windows): GPLv3 (또는 Steinberg와의 계약)
 
+- 함께 설치되는 플러그인 13종: 각각 GPL-3.0 또는 AGPL-3.0. 라이선스와 소스 주소는 설치 폴더의 `Plugins`에 있습니다.
+
 그 밖의 라이브러리를 포함한 전체 고지는 빌드할 때 `build/THIRD-PARTY-NOTICES.txt`로 만들어집니다. VST와 ASIO는 Steinberg Media Technologies GmbH의 상표입니다.
 
 ---
@@ -293,11 +331,18 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **Cabinet IRs**: WAV, AIFF and FLAC, mono or stereo, up to 2 seconds, with a frequency response display and low/high cut
 - **VST3 effects**: scanning loads each plug-in for real in a separate process, so one that crashes is left out without affecting the app
 - **Built-in amps and cabinets**: [seven amps and nine cabinets](#built-in-amps-and-cabinets) that play at once, without any file
-- **Gear that looks real**: 15 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Colour and shape tell which real pedal or amp a circuit comes from (without logos or trademarks), and the add menu and tooltips name it. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
+- **Gear that looks real**: 28 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Colour and shape tell which real pedal or amp a circuit comes from (without logos or trademarks), and the add menu and tooltips name it. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
-- **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [fifteen effects](#built-in-effects), most of them modelled on well-known pedals whose circuits are public
+- **Built-in blocks**: a [noise gate](#noise-gate-learning) that sets itself to your noise, EQ, and [28 effects](#built-in-effects), many of them modelled on well-known pedals whose circuits are public
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
-- **MIDI footswitches**: change presets, turn blocks on and off, tuner, mute, looper, backing track, rhythm, recording. Assign by pressing the switch (CC, Note, PC)
+- **Plug-in knobs on the card**: pick up to eight parameters and turn them without opening the plug-in's window
+- **Four scenes**: change which blocks are on and where the knobs stand, all at once, within a preset. No gap in the sound; also by footswitch
+- **Auto level and limiter**: measures while you play to bring presets to the same loudness, and keeps the output from clipping
+- **Standby**: lets the blocks rest when you haven't played for a while, to save CPU, and is back with the first note
+- **Setlists**: presets and scenes in the order of a show, stepped through with next/previous or MIDI
+- **Backup and restore**: presets, setlists and settings in one zip (Windows, macOS)
+- **[Plug-in packages](#plug-in-packages)**: thirteen freely distributable plug-ins come with the installer, seven more install with a click (Windows)
+- **MIDI footswitches and pedals**: change presets and scenes, move knobs with an expression pedal, turn blocks on and off, tuner, mute, looper, backing track, rhythm, recording. Assign by pressing the switch (CC, Note, PC)
 - **[Practice](#practice)**: metronome and drum machine, backing tracks (finds tempo and key, plays slower or in another key, loops a part), looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
@@ -354,7 +399,7 @@ There are two kinds of cabinets.
 
 #### Built-in effects
 
-Choose them under `+ Block`. The compressor, the wah and the drives go in front of the amp, the others to the end of the chain.
+Choose them under `+ Block`. Compressors, wah, drives, boosts, octaver, pitch, volume and the acoustic simulator go in front of the amp, the others to the end of the chain.
 
 | Block | Circuit or source | How it is made |
 |---|---|---|
@@ -373,8 +418,21 @@ Choose them under `+ Block`. The compressor, the wah and the drives go in front 
 | High-Gain Drive | no particular product | three clipping stages and a three-band EQ; `Tight` cuts the lows in front |
 | BBD Flanger | no particular product | a short delay moving between 0.5 and 10 ms; the range is our choice |
 | Digital Delay | no particular product | clean repeats, up to 2 seconds; `Note` follows the tempo, `Ping-Pong` goes from side to side |
+| Treble Booster | Dallas Rangemaster | one germanium transistor, computed from the part values; the transistor itself is fitted by us |
+| Transparent Drive | Paul Cochrane Timmy | computed from the part values; `Bass` works before the clipping, `Treble` after it |
+| Clean Blend Drive | Klon Centaur | two clean paths and the germanium clipping, computed from the part values |
+| Blues Drive | Boss BD-2 | filters from the part values, its transistor gain stages simplified; the wiring of the tone knob is a guess |
+| Transistor Distortion | Boss DS-1 (before 1994) | simplified transistor stage, the rest from the part values |
+| Op-Amp Fuzz | Electro-Harmonix Big Muff (op-amp version) | computed from the part values |
+| Clean Boost | no particular product | up to 24 dB without distortion, with bass and treble |
+| Graphic EQ | no particular product | seven bands from 100 Hz to 6.4 kHz, ±12 dB each |
+| Acoustic Simulator | no particular product | filters that take out a pickup's middle and add the resonance of a body |
+| Vibrato | no particular product | moves the pitch by up to ±100 cents |
+| Poly Octaver | method of Thuillier, *Real-Time Polyphonic Octave Doubling for the Guitar* (2016) | an octave below and above, of chords too |
+| Pitch Pedal | no particular product | up to two octaves either way; assign `Position` to an expression pedal |
+| Volume Pedal | no particular product | assign `Position` to an expression pedal |
 
-None of them has been compared with measurements of a real pedal. The four drives are mono and add a few samples of latency. Product names are trademarks of their owners, given only to say which circuit a block is based on; they have no connection with Pedalo. The sources are listed in `src/engine/Pedals.cpp` and `src/engine/Modulation.cpp`. Older versions leave these blocks out when they open a preset that has them.
+None of them has been compared with measurements of a real pedal. The drives are mono and add a few samples of latency. Product names are trademarks of their owners, given only to say which circuit a block is based on; they have no connection with Pedalo. The sources are listed in `Pedals.cpp`, `Drives.cpp`, `Modulation.cpp` and `Pitch.cpp` in `src/engine`. Older versions leave these blocks out when they open a preset that has them.
 
 #### Lanes A and B
 
@@ -388,13 +446,28 @@ Presets with lanes don't open in version 0.1.1 or older. Lanes are lined up by t
 
 #### Practice
 
-A small tuner and the rhythm sit to the left of the chain, and the song below it (the `Tools` button at the top hides or shows them; phones don't have them). The arrow button on each opens it large: the tuner and the backing track take the place of the chain in the main window, and the rhythm gets a window of its own to keep open. Tuner, rhythm, backing track, looper and recording each have a button at the top as well. The sound goes on when you close them, and the buttons are marked while anything is on. The small tuner leaves the output on.
+A small tuner and the rhythm sit to the left of the chain, and the song below it (the `Tools` button at the top hides or shows them; phones don't have them). The `Home` button at the top brings you back to the chain from any view, while playing and recording go on. The arrow button on each opens it large: the tuner and the backing track take the place of the chain in the main window, and the rhythm gets a window of its own to keep open. Tuner, rhythm, backing track, looper and recording each have a button at the top as well. The sound goes on when you close them, and the buttons are marked while anything is on. The small tuner leaves the output on.
 
 - **Rhythm**: nine metronomes and thirteen drum patterns, with drums synthesised in code. Press the cells to change a pattern (your changes are saved); count-in, tap tempo, and a trainer that speeds up every few bars.
-- **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export. Opening a song finds its tempo (BPM) and key; what is shown follows the speed and key you set. `Use tempo` sets rhythm and delays to the song. These are estimates: a tempo can come out at half or double, which the same menu corrects. The analysis stays on your device.
+- **Backing track**: one to six wav, aiff, flac, ogg or mp3 files play as the tracks of one song, up to 15 minutes long. 25 to 150 % speed at the same pitch, ±12 semitones, a bar under the waveform to drag to another place, a loop set by dragging on the waveform or with A and B, level, mute and solo per track, and mix export. Opening a song finds its tempo (BPM) and key; what is shown follows the speed and key you set. `Use tempo` sets rhythm and delays to the song. These are estimates: a tempo can come out at half or double, which the same menu corrects. The analysis stays on your device.
 - **Track separation** (Windows, macOS): splits a song into drums, bass, guitar, vocals, piano and the rest, and mutes the guitar. It uses the `htdemucs_6s` model of [Demucs](https://github.com/sevagh/demucs.cpp) (about 55 MB). The model isn't part of the app: the first time, the app explains it and fetches it once from Hugging Face when you press `Download`. Its authors say the licence of the weights is unclear, because part of the training data was for research use. It takes a few minutes, and longer than the song itself on slower computers.
 - **Looper**: up to two minutes. Each press records, plays or overdubs; the last overdub can be undone. With the rhythm running, the first take is fitted to whole bars.
 - **Recording**: each take goes into a folder with `Guitar.wav` (with the effects), `DI.wav` (the input before them), `Backing.wav` if anything played along, and `Mix.wav` once you stop, all 24 bit. They go to `Pedalo` in your music folder; on iPhone and iPad to `Pedalo › Recordings` in the Files app, on Android to `Pedalo` in Documents. The guitar is moved earlier by the round-trip latency, so that it lines up with the backing. The time line has two guitar lanes and the backing track. Choose guitar 1 or 2 and press record: the song plays along from where it is, and the take is put on the lane when you stop. Each lane has a level and a mute, and everything, or a part marked by dragging, can be exported as WAV. Recording to a lane again replaces the take on screen; the files of the old one stay in their folder. A take recorded at another speed is heard only at that speed. The time line is empty again after the app closes (the files stay).
+
+#### Knobs, scenes, levels
+
+- **Plug-in knobs**: right-click a plug-in's card and choose `Knobs on the card…`. Saved with the preset.
+- **Scenes**: `1` to `4` in the bottom bar. An empty one stores the present sound, a stored one brings its sound back. A `*` means a knob was turned since; right-click to store again or clear. Of plug-ins, scenes change the knobs shown on the card and whether they are on. Press `Save` to keep them in the preset.
+- **Auto level**: press the gauge next to the scenes and play as usual; blocks and preset are brought to the same level. Blocks in front of an amp are left alone, as that would change the tone. The menu can undo it.
+- **Limiter and standby**: in `Audio settings`. The limiter only turns down what exceeds -0.3 dBFS and adds no latency.
+- **Setlists**: at the end of the preset list. With `Play in this order` on, next/previous and program changes follow the songs.
+- **Backup**: made and restored under `About`. Restoring happens when the app opens again, and what was there before is kept in the `Backups` folder. NAM and IR files and plug-ins are not included.
+
+#### Plug-in packages
+
+The Windows installer contains thirteen unmodified plug-ins released under the GPL or AGPL: Surge XT Effects, PedalLab, PeakEater, FILT-R, GATE-12, TIME-12, Prism Spiral, QDelay, Sirial, REEV-R, Dragonfly Reverb, CloudReverb and Reverbatim. They are checked at the first start and appear under `+ Block` → `VST3`.
+
+What can't be shipped, or not for certain, is under `Get free plug-ins…` in `+ Block`. `Install` downloads from the maker's release page on GitHub, checks size and SHA-256, and unpacks into a folder only Pedalo uses. Box4, Echo Dock, Redbean and The K-Bean make no sound until you give them the firmware file of the original device. For makers that don't allow automatic downloads, the official page opens. The list with all addresses is `assets/plugins/packages.json`.
 
 #### MIDI footswitches
 
@@ -403,6 +476,7 @@ A small tuner and the rhythm sit to the left of the chain, and the song below it
 3. Assignments of blocks are saved with the preset, so press `Save`. Next/previous preset, tuner, mute and the practice functions are shared by all presets.
 
 - Program changes choose presets without any assignment. PC 0 is preset 1; the preset list shows the numbers. The fourteen built-in presets come first, so your own start at 15 (PC 14). In 0.3.0 they started at 11 (PC 10): if you chose your own presets by PC there, add 4 to the numbers. If you chose presets by PC in 0.2.0, add 14 to the numbers.
+- For an expression pedal, choose a knob under `Add a knob…`, then move the pedal all the way. Right-clicking a knob works too. Saved with the preset.
 - If you have to press twice for each reaction, turn on `Latching switch`.
 
 ### Build
@@ -504,5 +578,7 @@ Pedalo is distributed under the [GNU Affero General Public License v3.0](LICENSE
 - [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore): MIT
 - Five cabinet IRs from [Guitarix](https://github.com/brummer10/guitarix): GPL v2 or later (used here under v3)
 - Steinberg ASIO SDK (Windows): GPLv3 (or an agreement with Steinberg)
+
+- The thirteen plug-ins that are installed along with it: GPL-3.0 or AGPL-3.0 each. Licences and source addresses are in `Plugins` in the program folder.
 
 Building creates `build/THIRD-PARTY-NOTICES.txt` with the notices of these and all other libraries. VST and ASIO are trademarks of Steinberg Media Technologies GmbH.

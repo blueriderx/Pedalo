@@ -47,9 +47,9 @@ private:
 
     juce::Viewport viewport;
     juce::Component content;
-    Caption typeCaption, inputDeviceCaption, inputCaption, outputCaption, rateCaption, namCaption;
-    juce::TextButton engineButton, testButton, controlPanel, resetButton, doneButton, namFull, namLight;
-    juce::ComboBox deviceBox, typeBox, inputDeviceBox, inputBox, outputBox, rateBox, bufferBox;
+    Caption typeCaption, inputDeviceCaption, inputCaption, outputCaption, rateCaption, namCaption, outputCareCaption;
+    juce::TextButton engineButton, testButton, controlPanel, resetButton, doneButton, namFull, namLight, limiter;
+    juce::ComboBox deviceBox, typeBox, inputDeviceBox, inputBox, outputBox, rateBox, bufferBox, standbyBox;
     LevelBar level;
     juce::Label signal, fullHint, lightHint, hint;
     juce::String problem; // from the last attempt to open a device

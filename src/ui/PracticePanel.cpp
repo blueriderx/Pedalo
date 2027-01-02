@@ -646,7 +646,7 @@ struct BackingPage : Page
         play.setBounds (row.removeFromLeft (120));
         row.removeFromLeft (10);
         time.setBounds (row);
-        wave.setBounds (c.take (84));
+        wave.setBounds (c.take (84 + Wave::barHeight));
         row = c.take (40, 12);
         const auto third = (row.getWidth() - 16) / 3;
         setA.setBounds (row.removeFromLeft (third));

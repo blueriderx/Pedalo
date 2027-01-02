@@ -19,6 +19,8 @@ public:
     std::function<void()> onLanguageChanged;
     /** Adds the row about new versions; the updater has to outlive this. */
     void showUpdates (Updater&, bool automatic, std::function<void (bool)> onAutomatic, std::function<void()> onUpdate);
+    /** Adds the buttons for a copy of settings and presets. */
+    void showBackup (std::function<void()> save, std::function<void()> restore);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -31,7 +33,8 @@ private:
 
     Updater* updater = nullptr;
     juce::ToggleButton automatic;
-    juce::TextButton checkNow;
+    juce::TextButton checkNow, saveBackup, restoreBackup;
+    bool hasBackup = false;
     juce::Label updateState;
     std::function<void()> update;
 

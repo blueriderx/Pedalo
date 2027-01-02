@@ -49,6 +49,12 @@ Source: "{#AppExe}"; DestDir: "{app}"; DestName: "{#AppName}.exe"; Flags: ignore
 Source: "{#Notices}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\PRIVACY.md"; DestDir: "{app}"; DestName: "PRIVACY.txt"; Flags: ignoreversion
+; Free plug-ins by others, under their own licences: see cmake/Plugins.cmake
+Source: "{#Plugins}\*"; DestDir: "{app}\Plugins"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; What an older version brought and this one doesn't
+Type: filesandordirs; Name: "{app}\Plugins"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppName}.exe"

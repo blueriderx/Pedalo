@@ -73,11 +73,12 @@ protected:
 
     // Everything below runs at the oversampled rate. Knobs go from 0 to 1.
     virtual void reset (double rate) = 0;
-    virtual void turn (float first, float second) noexcept = 0;
+    virtual void turn (float first, float second) noexcept = 0; // and `c`, for those with a third knob
     virtual void drive (float* x, int n) noexcept = 0;
 
-    BlockParam *first = nullptr, *second = nullptr, *level = nullptr;
+    BlockParam *first = nullptr, *second = nullptr, *third = nullptr, *level = nullptr;
     float makeup = 1; // brings level 0 dB close to the loudness of the input
+    float c = 0;
 
 private:
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;

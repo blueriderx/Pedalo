@@ -25,9 +25,12 @@ static std::vector<std::unique_ptr<juce::AudioPluginFormat>> makeFormats()
 PluginScanner::PluginScanner (juce::KnownPluginList& l, juce::File exe) : list (l), executable (std::move (exe)) {}
 PluginScanner::~PluginScanner() { cancel(); }
 
-void PluginScanner::start (bool rescanAll)
+void PluginScanner::start (bool rescanAll) { startIn (true, rescanAll); }
+void PluginScanner::startOwn() { startIn (false, false); }
+
+void PluginScanner::startIn (bool everywhere, bool rescanAll)
 {
-    if (isScanning())
+    if (isScanning() || (! everywhere && ownFolders.getNumPaths() == 0)) // Audio Units are found without any folder
         return;
 
     if (rescanAll)
@@ -41,11 +44,14 @@ void PluginScanner::start (bool rescanAll)
             if (type.pluginFormatName == format->getName() && ! format->doesPluginStillExist (type))
                 list.removeType (type);
 
-        for (auto& f : format->searchPathsForPlugins (format->getDefaultLocationsToSearch(), true, false))
+        auto folders = everywhere ? format->getDefaultLocationsToSearch() : juce::FileSearchPath();
+        folders.addPath (ownFolders);
+        for (auto& f : format->searchPathsForPlugins (folders, true, false))
             if (rescanAll || (! list.isListingUpToDate (f, *format) && ! list.getBlacklistedFiles().contains (f)))
                 files.add (f);
     }
-    startFiles (files);
+    if (everywhere || ! files.isEmpty())
+        startFiles (files);
 }
 
 void PluginScanner::startFiles (const juce::StringArray& files)

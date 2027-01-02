@@ -15,7 +15,8 @@ AudioPanel::AudioPanel (juce::AudioDeviceManager& d, Session& s)
       inputCaption (Icon::guitar, tr (u8"입력 (기타)", u8"Input (guitar)")),
       outputCaption (Icon::phones, tr (u8"출력", u8"Output")),
       rateCaption (Icon::gauge, tr (u8"주파수 / 버퍼", u8"Rate / buffer")),
-      namCaption (Icon::chip, tr (u8"NAM 처리", u8"NAM processing"))
+      namCaption (Icon::chip, tr (u8"NAM 처리", u8"NAM processing")),
+      outputCareCaption (Icon::sound, tr (u8"리미터 / 대기", u8"Limiter / standby"))
 {
     if (auto* type = devices.getCurrentDeviceTypeObject())
         type->scanForDevices(); // what was plugged in since the app started
@@ -31,11 +32,18 @@ AudioPanel::AudioPanel (juce::AudioDeviceManager& d, Session& s)
     const auto a2Only = tr (u8"작은 모델이 함께 든 A2 파일에만 적용됩니다. 다른 NAM 파일은 그대로입니다.", u8"Only for A2 files that contain a smaller model. Other NAM files stay as they are.");
     namFull.setTooltip (a2Only);
     namLight.setTooltip (a2Only);
-    for (auto* b : { &engineButton, &namFull, &namLight, &doneButton })
+    for (auto* b : { &engineButton, &namFull, &namLight, &limiter, &doneButton })
         b->setColour (juce::TextButton::buttonOnColourId, active);
     doneButton.setColour (juce::TextButton::buttonColourId, active);
     doneButton.setColour (juce::TextButton::textColourOffId, background);
 
+    limiter.setTooltip (tr (u8"소리가 한계를 넘으려 하면 찌그러뜨리지 않고 부드럽게 줄입니다.", u8"Turns the sound down smoothly where it would otherwise clip."));
+    limiter.onClick = [this] { session.engine.limiterOn = ! session.engine.limiterOn; refresh(); };
+    standbyBox.setTooltip (tr (u8"그동안 연주하지 않으면 블록 처리를 쉬어 CPU를 아낍니다. 다시 치면 바로 깨어납니다.", u8"After that long without playing, the blocks rest to save CPU. They wake as soon as you play."));
+    standbyBox.addItem (tr (u8"자동 대기 끔", u8"No standby"), 1);
+    for (auto minutes : { 5, 10, 15, 30 })
+        standbyBox.addItem (tr (u8"%1분 뒤 대기", u8"Standby after %1 min").replace ("%1", juce::String (minutes)), minutes + 1);
+    standbyBox.onChange = [this] { session.engine.standbyMinutes = (float) (standbyBox.getSelectedId() - 1); };
     engineButton.onClick = [this] { switchEngine(); };
     testButton.onClick = [this] { devices.playTestSound(); };
     controlPanel.onClick = [this] { openControlPanel(); };
@@ -85,7 +93,7 @@ AudioPanel::AudioPanel (juce::AudioDeviceManager& d, Session& s)
     bufferBox.onChange = [this] { apply ([size = bufferBox.getSelectedId()] (auto& setup) { setup.bufferSize = size; }); };
 
     for (auto [box, name] : { std::pair { &deviceBox, tr (u8"장치", u8"Device") }, { &typeBox, typeCaption.getName() }, { &inputDeviceBox, inputDeviceCaption.getName() }, { &inputBox, inputCaption.getName() },
-                              { &outputBox, outputCaption.getName() }, { &rateBox, tr (u8"주파수", u8"Sample rate") }, { &bufferBox, tr (u8"버퍼", u8"Buffer") } })
+                              { &outputBox, outputCaption.getName() }, { &rateBox, tr (u8"주파수", u8"Sample rate") }, { &bufferBox, tr (u8"버퍼", u8"Buffer") }, { &standbyBox, tr (u8"자동 대기", u8"Standby") } })
     {
         box->setTitle (name);
         box->setTextWhenNothingSelected (tr (u8"없음", u8"None"));
@@ -99,7 +107,7 @@ AudioPanel::AudioPanel (juce::AudioDeviceManager& d, Session& s)
         l->setJustificationType (l == &hint ? juce::Justification::topLeft : l == &signal ? juce::Justification::centredRight : juce::Justification::centred);
     }
     for (auto* c : std::initializer_list<juce::Component*> { &engineButton, &deviceBox, &typeCaption, &typeBox, &inputDeviceCaption, &inputDeviceBox, &inputCaption, &inputBox, &level, &signal, &outputCaption, &outputBox, &testButton,
-                                                            &rateCaption, &rateBox, &bufferBox, &namCaption, &namFull, &namLight, &fullHint, &lightHint, &controlPanel, &resetButton, &hint })
+                                                            &rateCaption, &rateBox, &bufferBox, &namCaption, &namFull, &namLight, &fullHint, &lightHint, &outputCareCaption, &limiter, &standbyBox, &controlPanel, &resetButton, &hint })
         content.addAndMakeVisible (c);
     viewport.setViewedComponent (&content, false);
     viewport.setScrollBarsShown (true, false);
@@ -109,7 +117,7 @@ AudioPanel::AudioPanel (juce::AudioDeviceManager& d, Session& s)
     devices.addChangeListener (this);
     refresh();
     showInput (0);
-    setSize (680, 560);
+    setSize (680, 612);
 }
 
 AudioPanel::~AudioPanel() { devices.removeChangeListener (this); }
@@ -292,6 +300,10 @@ void AudioPanel::refresh()
     namFull.setToggleState (! session.isNamLight(), quietly);
     namLight.setToggleState (session.isNamLight(), quietly);
 
+    limiter.setToggleState (session.engine.limiterOn, quietly);
+    limiter.setButtonText (session.engine.limiterOn ? tr (u8"출력 리미터 ON", u8"Output limiter ON") : tr (u8"출력 리미터 OFF", u8"Output limiter OFF"));
+    standbyBox.setSelectedId (juce::roundToInt (session.engine.standbyMinutes.load()) + 1, quietly);
+
     hint.setColour (juce::Label::textColourId, problem.isNotEmpty() ? danger : dim);
     hint.setText (problem.isNotEmpty() ? problem
                   : device == nullptr  ? tr (u8"오디오 엔진이 꺼져 있습니다. 장치를 고르거나 ‘오디오 엔진’을 눌러 켜세요.", u8"The audio engine is off. Choose a device, or press ‘Audio engine’ to turn it on.")
@@ -382,6 +394,7 @@ void AudioPanel::layout (juce::Rectangle<int> area)
     r.translate (0, -gap + 2);
     halves (r.removeFromTop (20).withTrimmedLeft (side), fullHint, lightHint);
     r.removeFromTop (gap);
+    halves (row (&outputCareCaption), limiter, standbyBox);
     auto buttons = r.removeFromTop (rowHeight);
     if (controlPanel.isVisible())
         halves (buttons, controlPanel, resetButton);

@@ -310,6 +310,20 @@ const Skin& skinFor (const Block& b)
     static const auto flanger      = pedal (M::enamel,  D::swirl,   0xff4a347c, 0xfff6f2fd, 0xfff2f4f5, 0xff1c1530, 0xffd0a8ff);
     static const auto digitalDelay = pedal (M::enamel,  D::echoes,  0xffd4dade, 0xff12181c, 0xff17171a, 0xffffffff, 0xff3da0ff);
 
+    static const auto trebleBoost = pedal (M::enamel, D::none, 0xff8b8f92, 0xff121314, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto transparentDrive = pedal (M::enamel, D::none, 0xff8fa6c4, 0xff10161e, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto goldDrive = pedal (M::brushed, D::none, 0xffc79a3c, 0xff1d1405, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto bluesDrive = pedal (M::enamel, D::none, 0xff2456a8, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto orangeDistortion = pedal (M::enamel, D::stripes, 0xffe8702a, 0xff1a0c04, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto opAmpFuzz = pedal (M::brushed, D::band, 0xffc8cacc, 0xff17191b, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto cleanBoost = pedal (M::enamel, D::facets, 0xfff0ece0, 0xff1a1a1a, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto graphicEq = pedal (M::brushed, D::none, 0xff3a3f46, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto acoustic = pedal (M::enamel, D::rings, 0xff8a5a30, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto vibrato = pedal (M::enamel, D::waves, 0xff1f2c3c, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto octaver = pedal (M::enamel, D::lanes, 0xff3a2f6a, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto pitch = pedal (M::enamel, D::tread, 0xffa81e24, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto volume = pedal (M::tolex, D::tread, 0xff26282b, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+
     // What plays files and plug-ins: rack units with a display
     static const auto nam    = withScreen (pedal (M::brushed, D::none, 0xff363a40, 0xfff3f1ec, 0xff141517, 0xffffb454, 0xffffa733), 0xffffc774);
     static const auto plugin = withScreen (pedal (M::brushed, D::none, 0xff2b3a55, 0xfff0f4fb, 0xffd5d9e0, 0xff1a2130, 0xff79a8ff, KnobStyle::capped), 0xffa9c8ff);
@@ -358,6 +372,19 @@ const Skin& skinFor (const Block& b)
         case BlockType::highGain:         return highGain;
         case BlockType::flanger:          return flanger;
         case BlockType::digitalDelay:     return digitalDelay;
+        case BlockType::trebleBoost:      return trebleBoost;
+        case BlockType::transparentDrive: return transparentDrive;
+        case BlockType::goldDrive:        return goldDrive;
+        case BlockType::bluesDrive:       return bluesDrive;
+        case BlockType::orangeDistortion: return orangeDistortion;
+        case BlockType::opAmpFuzz:        return opAmpFuzz;
+        case BlockType::cleanBoost:       return cleanBoost;
+        case BlockType::graphicEq:        return graphicEq;
+        case BlockType::acoustic:         return acoustic;
+        case BlockType::vibrato:          return vibrato;
+        case BlockType::octaver:          return octaver;
+        case BlockType::pitch:            return pitch;
+        case BlockType::volume:           return volume;
         case BlockType::amp:        return ofModel (amps);
         case BlockType::cabinet:    return ofModel (cabinets);
         case BlockType::nam:        return nam;

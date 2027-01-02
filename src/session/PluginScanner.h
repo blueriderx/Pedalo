@@ -18,6 +18,9 @@ public:
 
     /** Skips files that are unchanged since the last scan, and known-bad ones, unless `rescanAll`. */
     void start (bool rescanAll);
+    /** The same in `ownFolders` only: what came with the app or was downloaded from it. */
+    void startOwn();
+    juce::FileSearchPath ownFolders;
     void startFiles (const juce::StringArray& files);
     void cancel();
     bool isScanning() const { return pool != nullptr; }
@@ -35,6 +38,7 @@ private:
     struct Result { juce::String path, error; juce::OwnedArray<juce::PluginDescription> types; };
     void timerCallback() override;
     void scanOne (const juce::String& path);
+    void startIn (bool everywhere, bool rescanAll);
 
     juce::KnownPluginList& list;
     const juce::File executable;

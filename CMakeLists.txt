@@ -109,13 +109,16 @@ if(NOT (IOS OR ANDROID))
 endif()
 file(GLOB GEAR_PICTURES CONFIGURE_DEPENDS assets/gear/*.webp) # made by assets/gear/make_gear.py
 juce_add_binary_data(PedaloData HEADER_NAME PedaloData.h NAMESPACE PedaloData
-  SOURCES ${GEAR_PICTURES} assets/gear/gear.json LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png ${SUPPORT_PICTURES})
+  SOURCES ${GEAR_PICTURES} assets/gear/gear.json assets/plugins/packages.json LICENSE PRIVACY.md "${NOTICES_FILE}" assets/icon.png ${SUPPORT_PICTURES})
 
 # ---- Everything except main(), so the app and the tests run the same code ----
 add_library(pedalo_core STATIC
   src/engine/Block.h       src/engine/MidiTrigger.h
   src/engine/Blocks.h      src/engine/Blocks.cpp
   src/engine/Pedals.h      src/engine/Pedals.cpp
+  src/engine/Drives.h      src/engine/Drives.cpp     src/engine/PedalMath.h
+  src/engine/Tone.h        src/engine/Tone.cpp
+  src/engine/Pitch.h       src/engine/Pitch.cpp
   src/engine/Amps.h        src/engine/Amps.cpp
   src/engine/CabinetData.h src/engine/CabinetData.cpp
   src/engine/Modulation.h  src/engine/Modulation.cpp
@@ -134,6 +137,10 @@ add_library(pedalo_core STATIC
   src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/Updater.h       src/session/Updater.cpp
+  src/session/AutoLevel.h    src/session/AutoLevel.cpp
+  src/session/Setlist.h      src/session/Setlist.cpp
+  src/session/Backup.h       src/session/Backup.cpp
+  src/session/Packages.h     src/session/Packages.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Skin.h src/ui/Skin.cpp
   src/ui/Gear.h src/ui/Gear.cpp
@@ -143,6 +150,9 @@ add_library(pedalo_core STATIC
   src/ui/AudioPanel.h    src/ui/AudioPanel.cpp
   src/ui/BlockCard.h     src/ui/BlockCard.cpp
   src/ui/MidiPanel.h     src/ui/MidiPanel.cpp
+  src/ui/KnobPicker.h    src/ui/KnobPicker.cpp
+  src/ui/SetlistPanel.h  src/ui/SetlistPanel.cpp
+  src/ui/PackagesPanel.h src/ui/PackagesPanel.cpp
   src/ui/PracticePanel.h src/ui/PracticePanel.cpp
   src/ui/PracticeParts.h src/ui/RecordingPage.cpp
   src/ui/ToolsPanel.h    src/ui/ToolsPanel.cpp
@@ -211,7 +221,9 @@ endif()
 find_program(ISCC NAMES ISCC HINTS "${CMAKE_BINARY_DIR}/tools/inno" "$ENV{ProgramFiles\(x86\)}/Inno Setup 6" "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6")
 if(ISCC AND WIN32)
   add_custom_target(installer
-    COMMAND "${ISCC}" /Qp "/DAppVersion=${PROJECT_VERSION}" "/DAppExe=$<TARGET_FILE:Pedalo>" "/DNotices=${NOTICES_FILE}"
+    COMMAND "${CMAKE_COMMAND}" "-DLIST=${CMAKE_SOURCE_DIR}/assets/plugins/packages.json" "-DOUT=${CMAKE_BINARY_DIR}/plugins" "-DCACHE=${CMAKE_BINARY_DIR}/plugins-cache"
+            "-DLICENCES=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/Plugins.cmake"
+    COMMAND "${ISCC}" /Qp "/DAppVersion=${PROJECT_VERSION}" "/DAppExe=$<TARGET_FILE:Pedalo>" "/DNotices=${NOTICES_FILE}" "/DPlugins=${CMAKE_BINARY_DIR}/plugins"
             "/DOutput=${CMAKE_BINARY_DIR}/installer" "${CMAKE_SOURCE_DIR}/installer/Pedalo.iss"
     DEPENDS Pedalo VERBATIM)
 elseif(WIN32)
@@ -228,7 +240,7 @@ if(PEDALO_BUILD_TESTS)
   target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
-  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/UpdaterTests.cpp tests/Screenshots.cpp tests/NamReference.cpp)
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/UpdaterTests.cpp tests/RigTests.cpp tests/Screenshots.cpp tests/NamReference.cpp)
   target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
   set_source_files_properties(tests/NamReference.cpp PROPERTIES
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
@@ -238,7 +250,7 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice updater)
+  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice updater rig)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()

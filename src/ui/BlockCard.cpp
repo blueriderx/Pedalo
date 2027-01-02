@@ -20,6 +20,9 @@ Parts partsOf (const Block& b)
         if (p->id != "model")
             ++(p->toggle ? toggles : knobs);
 
+    if (auto* p = dynamic_cast<const PluginBlock*> (&b))
+        knobs += (int) p->shown.size();
+
     Parts s;
     switch (b.type)
     {
@@ -34,6 +37,9 @@ Parts partsOf (const Block& b)
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion:
         case BlockType::sustainer: case BlockType::phaser: case BlockType::chorus: case BlockType::tremolo: case BlockType::delay:
         case BlockType::studioCompressor: case BlockType::highGain: case BlockType::flanger: case BlockType::digitalDelay:
+        case BlockType::trebleBoost: case BlockType::transparentDrive: case BlockType::goldDrive: case BlockType::bluesDrive: case BlockType::orangeDistortion:
+        case BlockType::opAmpFuzz: case BlockType::cleanBoost: case BlockType::graphicEq: case BlockType::acoustic: case BlockType::vibrato:
+        case BlockType::octaver: case BlockType::pitch: case BlockType::volume:
         case BlockType::reverb: s.detail = 48; break;
     }
     if (compact) // everything in one row, a toggle takes a column
@@ -128,22 +134,94 @@ BlockCard::BlockCard (Session& s, BlockPtr b, Listener& l)
         }
         else
         {
-            auto* k = knobs.add (new Knob (*p, colour));
-            k->setComponentID (p->id);
+            auto k = std::make_unique<Knob> (*p, colour);
             k->onChange = [this, param = p.get()] (float v)
             {
                 param->set (v);
                 if (hasCurve())
                     repaint (curveArea);
             };
-            addAndMakeVisible (k);
+            makeKnob (p->id, std::move (k));
         }
     }
     sync();
 }
 
+void BlockCard::makeKnob (const juce::String& id, std::unique_ptr<Knob> k)
+{
+    k->setComponentID (id);
+    k->slider.onMenu = [this, id, knob = k.get()] { listener.showKnobMenu (*this, id, *knob); };
+    addAndMakeVisible (*k);
+    knobs.add (k.release());
+}
+
+void BlockCard::makePluginKnobs (PluginBlock& p)
+{
+    shownKnobs = p.shown;
+    knobs.clear();
+    seen.clear();
+    for (auto& s : shownKnobs)
+    {
+        auto* parameter = p.parameter (s.id);
+        const auto value = parameter != nullptr ? parameter->getValue() : 0.0f;
+        auto k = std::make_unique<Knob> (s.name, 0.0f, 1.0f, parameter != nullptr ? parameter->getDefaultValue() : 0.0f, value, "", colour);
+        const auto steps = parameter != nullptr ? parameter->getNumSteps() : 0;
+        k->slider.setRange (0, 1, steps > 1 && steps <= 200 ? 1.0 / (steps - 1) : 0);
+        k->slider.setTextValueSuffix ({});
+        k->slider.setTooltip (s.name);
+        // The plug-in knows what its values mean
+        k->slider.textFromValueFunction = [&p, id = s.id] (double v) { auto* q = p.parameter (id); return q != nullptr ? (q->getText ((float) v, 24) + " " + q->getLabel()).trim() : juce::String ("-"); };
+        k->slider.valueFromTextFunction = [&p, id = s.id] (const juce::String& t) { auto* q = p.parameter (id); return q != nullptr ? (double) q->getValueForText (t) : 0.0; };
+        k->slider.setValue (value, juce::dontSendNotification);
+        k->slider.updateText();
+        k->setEnabled (parameter != nullptr);
+        k->onChange = [&p, id = s.id] (float v) { p.turnKnob (id, v); };
+        makeKnob (s.id, std::move (k));
+    }
+}
+
+void BlockCard::refreshKnobs()
+{
+    auto* plugin = dynamic_cast<PluginBlock*> (block.get());
+    if (plugin != nullptr && (knobs.isEmpty() || ++knobTicks % 5 != 0)) // some have thousands of parameters to look through
+        return;
+    for (auto* k : knobs)
+    {
+        const auto id = k->getComponentID();
+        float now = 0;
+        if (plugin != nullptr)
+        {
+            auto* p = plugin->parameter (id);
+            if (p == nullptr)
+                continue;
+            now = p->getValue();
+        }
+        else
+            now = block->param (id)->get();
+        if (const auto it = seen.find (id); k->slider.isMouseButtonDown() || (it != seen.end() && juce::exactlyEqual (it->second, now)))
+            continue;
+        seen[id] = now;
+        k->slider.setValue (now, juce::dontSendNotification);
+        if (hasCurve())
+            repaint (curveArea);
+    }
+    for (auto* t : toggles)
+        if (const auto on = block->param (t->getComponentID())->get() > 0.5f; on != t->getToggleState())
+        {
+            t->setToggleState (on, juce::dontSendNotification);
+            repaint();
+        }
+}
+
 void BlockCard::sync()
 {
+    if (auto* p = dynamic_cast<PluginBlock*> (block.get()); p != nullptr && p->shown != shownKnobs)
+        makePluginKnobs (*p);
+    for (auto* k : knobs)
+    {
+        const auto it = block->knobMidi.find (k->getComponentID());
+        k->setMapped (it != block->knobMidi.end() ? "MIDI: " + it->second.describe() : juce::String());
+    }
     power.setToggleState (! block->bypassed && ! block->faulted, juce::dontSendNotification);
     if (isFileBlock())
     {
@@ -263,7 +341,7 @@ int BlockCard::widthFor (const Block& b)
             case BlockType::nam:        return 252;
             case BlockType::eq:         return 452;
             case BlockType::ir:         return 300;
-            case BlockType::plugin:     return 200;
+            case BlockType::plugin:     return juce::jmax (200, 20 + 78 * partsOf (b).columns);
             case BlockType::mix:        return 196;
             case BlockType::amp:        return 540;
             case BlockType::cabinet:    return 340;
@@ -282,6 +360,9 @@ int BlockCard::widthFor (const Block& b)
             case BlockType::highGain:   return 470;
             case BlockType::flanger:    return 320;
             case BlockType::digitalDelay: return 470;
+            case BlockType::trebleBoost: case BlockType::transparentDrive: case BlockType::goldDrive: case BlockType::bluesDrive: case BlockType::orangeDistortion:
+            case BlockType::opAmpFuzz: case BlockType::cleanBoost: case BlockType::graphicEq: case BlockType::acoustic: case BlockType::vibrato:
+            case BlockType::octaver: case BlockType::pitch: case BlockType::volume: return 20 + 78 * partsOf (b).columns;
         }
     switch (b.type)
     {
@@ -289,7 +370,7 @@ int BlockCard::widthFor (const Block& b)
         case BlockType::nam:        return 250;
         case BlockType::eq:         return 268;
         case BlockType::ir:         return 268;
-        case BlockType::plugin:     return 200;
+        case BlockType::plugin:     return partsOf (b).columns > 2 ? 254 : 200;
         case BlockType::mix:        return 196;
         default:                    return 200; // the others are pictures, which know their width
     }
@@ -313,6 +394,12 @@ juce::String BlockCard::basis (BlockType type, int model)
         case BlockType::phaser:     return "MXR Phase 90";
         case BlockType::chorus:     return "Boss CE-2";
         case BlockType::delay:      return "Boss DM-2";
+        case BlockType::trebleBoost:      return "Dallas Rangemaster";
+        case BlockType::transparentDrive: return "Paul Cochrane Timmy";
+        case BlockType::goldDrive:        return "Klon Centaur";
+        case BlockType::bluesDrive:       return "Boss BD-2";
+        case BlockType::orangeDistortion: return "Boss DS-1";
+        case BlockType::opAmpFuzz:        return "EHX Big Muff Pi (IC)";
         default:                    return {}; // no particular product
     }
 }
@@ -448,6 +535,19 @@ juce::String BlockCard::details() const
             case BlockType::cabinet:    lines.add (static_cast<CabinetBlock&> (*block).isDrawn() ? tr (u8"계산해 만든 응답, 지연 없음", u8"Computed response, no latency")
                                                                                                     : tr (u8"Guitarix 프로젝트의 IR, 지연 없음", u8"IR from the Guitarix project, no latency")); break;
             case BlockType::reverb:     lines.add (tr (u8"플레이트 (Dattorro 알고리즘)", u8"Plate, Dattorro algorithm")); break;
+            case BlockType::trebleBoost:      lines.add (tr (u8"게르마늄 트랜지스터 1개", u8"One germanium transistor")); lines.add (tr (u8"고음을 골라 밀어 줌", u8"Pushes the treble")); break;
+            case BlockType::transparentDrive: lines.add (tr (u8"OP앰프 피드백의 다이오드", u8"Diodes in the op-amp's feedback")); lines.add (tr (u8"Bass는 클리핑 앞에서 뺌", u8"Bass is cut before the clipping")); break;
+            case BlockType::goldDrive:        lines.add (tr (u8"맑은 소리와 클리핑을 섞음", u8"Clean sound mixed with the clipping")); lines.add (tr (u8"게르마늄 다이오드", u8"Germanium diodes")); break;
+            case BlockType::bluesDrive:       lines.add (tr (u8"증폭 2단", u8"Two gain stages")); lines.add (tr (u8"치는 세기를 따라감", u8"Follows how hard you play")); break;
+            case BlockType::orangeDistortion: lines.add (tr (u8"트랜지스터와 OP앰프", u8"Transistor into op-amp")); lines.add (tr (u8"하드 클리핑", u8"Hard clipping")); break;
+            case BlockType::opAmpFuzz:        lines.add (tr (u8"OP앰프 클리핑", u8"Op-amp clipping")); lines.add (tr (u8"중음이 빠지는 Tone", u8"Tone scoops the middle")); break;
+            case BlockType::cleanBoost:       lines.add (tr (u8"찌그러짐 없이 최대 24 dB", u8"Up to 24 dB, without distortion")); break;
+            case BlockType::graphicEq:        lines.add (tr (u8"7밴드, 밴드마다 ±12 dB", u8"Seven bands, ±12 dB each")); break;
+            case BlockType::acoustic:         lines.add (tr (u8"통기타의 울림을 흉내 냄", u8"Imitates a wooden body")); break;
+            case BlockType::vibrato:          lines.add (tr (u8"음높이를 흔듦", u8"Moves the pitch up and down")); break;
+            case BlockType::octaver:          lines.add (tr (u8"한 옥타브 아래와 위", u8"An octave below and above")); lines.add (tr (u8"코드도 됨", u8"Works with chords")); break;
+            case BlockType::pitch:            lines.add (tr (u8"페달을 밟은 만큼 음높이가 변함", u8"Bends the pitch as far as the pedal")); lines.add (tr (u8"노브를 우클릭해 익스프레션 페달 지정", u8"Right-click the knob to assign a pedal")); break;
+            case BlockType::volume:           lines.add (tr (u8"연주 음량", u8"Playing volume")); lines.add (tr (u8"노브를 우클릭해 익스프레션 페달 지정", u8"Right-click the knob to assign a pedal")); break;
             case BlockType::gate: case BlockType::nam: case BlockType::eq: case BlockType::ir: case BlockType::plugin: case BlockType::mix:
             case BlockType::compressor: case BlockType::delay: case BlockType::studioCompressor: case BlockType::digitalDelay: break; // above
         }
@@ -468,6 +568,7 @@ juce::String BlockCard::gearText() const
 
 void BlockCard::refresh()
 {
+    refreshKnobs();
     if (gear != nullptr)
         showRemoveButton();
     if (auto* gate = dynamic_cast<GateBlock*> (block.get()))
@@ -946,6 +1047,8 @@ void BlockCard::showMenu()
         for (auto [lane, label] : { std::pair { Lane::a, tr (u8"A 갈래로 옮기기", u8"Move to lane A") }, { Lane::b, tr (u8"B 갈래로 옮기기", u8"Move to lane B") } })
             if (block->lane != lane)
                 m.addItem (label, [this, uid, lane] { session.move (uid, std::numeric_limits<int>::max(), lane); });
+    if (auto* p = dynamic_cast<PluginBlock*> (block.get()))
+        m.addItem (tr (u8"카드에 표시할 노브…", u8"Knobs on the card…"), p->getInstance() != nullptr, false, [this, uid] { listener.chooseKnobs (uid); });
     if (block->type == BlockType::plugin)
         m.addItem (tr (u8"다른 플러그인으로 바꾸기…", u8"Change the plug-in…"), [this] { listener.choosePlugin (*this); });
     m.addItem (tr (u8"다시 불러오기", u8"Reload"), block->file != juce::File() || block->type == BlockType::plugin, false, [this, uid] { session.reload (uid); });

@@ -5,6 +5,9 @@
 #include "engine/Amps.h"
 #include "engine/Pedals.h"
 #include "engine/Modulation.h"
+#include "engine/Drives.h"
+#include "engine/Tone.h"
+#include "engine/Pitch.h"
 #include "engine/Engine.h"
 #include "engine/PluginBlock.h"
 
@@ -47,6 +50,17 @@ public:
     void stepFile (int uid, int direction);
     /** Puts another plug-in in the place of this one. The old one keeps playing until it's ready, and if it fails. */
     void changePlugin (int uid, const juce::PluginDescription&);
+    /** Which of its parameters a plug-in has on its card. */
+    void setShown (int uid, std::vector<PluginBlock::Shown>);
+
+    // ---- Scenes: switches and knobs of the whole chain under one button, up to Block::numScenes in a preset
+    bool hasScene (int index) const;
+    void storeScene (int index); // the sound as it is now
+    void recallScene (int index);
+    void clearScene (int index);
+    int currentScene() const { return scene; } // the last one stored or recalled; -1 if none
+    bool isSceneChanged() const;               // does the current one sound different by now?
+
     /** Rebuilds a block that failed. */
     void reload (int uid);
 
@@ -87,6 +101,7 @@ private:
     int nextRequest = 0;
     std::pair<int, juce::File> stepping;
     bool lightNam = false;
+    int scene = -1;
     bool switching = false; // a preset is loading: keep the old sound until all of it is ready
     juce::ThreadPool loader { juce::ThreadPoolOptions {}.withNumberOfThreads (2) };
 

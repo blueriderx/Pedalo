@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
 #include "Block.h"
+#include "Limiter.h"
 #include "PitchDetector.h"
 #include "practice/Practice.h"
 
@@ -31,6 +32,20 @@ public:
     std::atomic<bool> muted { false }, tunerActive { false }; // tunerActive: with the output off
     std::atomic<bool> tunerListening { false };               // for the small tuner, which leaves it on
 
+    std::atomic<float> chainLevelDb { 0 };   // evens out presets; saved with them, and apart from the player's own output level
+    std::atomic<bool> limiterOn { true };    // otherwise peaks are cut off
+    std::atomic<float> standbyMinutes { 0 }; // without playing, until the blocks are left out to rest the CPU; 0: never
+    bool isStandingBy() const { return standingBy; }
+    void wake() { wakeWanted = true; }
+    static constexpr float standbyThreshold = 0.0018f; // -55 dBFS at the input, before its gain
+
+    /** While set, blocks note their peaks, and what leaves the chain is measured whenever the guitar plays. */
+    std::atomic<bool> measuring { false };
+    void startMeasuring();
+    std::atomic<juce::int64> measuredSamples { 0 };
+    std::atomic<double> measuredEnergy { 0 }; // the sum of squares, over both channels
+    std::atomic<float> measuredPeak { 0 };
+
     // Peaks since the last read
     std::atomic<float> inputPeak { 0 }, outputPeak { 0 };
     std::atomic<int> deviceLatencySamples { 0 };
@@ -58,6 +73,7 @@ private:
     };
 
     void processChunk (int numSamples) noexcept;
+    void updateStandby (float rawPeak, int numSamples) noexcept;
     void prepareAll (Chain&);
 
     mutable juce::CriticalSection control; // message thread vs. device start/stop; never taken while processing
@@ -69,6 +85,11 @@ private:
 
     juce::AudioBuffer<float> work, laneB;
     float fade = 1;
+    Limiter limiter;
+    std::atomic<bool> standingBy { false }, wakeWanted { false }, measureReset { false };
+    juce::int64 quietSamples = 0;
+    float awake = 1; // the fade into and out of standby
+    int playing = 0; // samples left that count as played, after the last loud enough one
     juce::SmoothedValue<float> inGain, outGain;
     std::atomic<juce::int64> samplePosition { 0 };
 
