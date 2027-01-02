@@ -23,7 +23,7 @@
 | `Pedalo-<버전>-unsigned.ipa` | iPhone·iPad, iOS 15 이상. **미리보기**, 서명이 없어 직접 서명해야 설치됩니다. |
 | `Pedalo-<버전>.apk` | Android 7.0 이상(arm64). **미리보기**, 디버그 키로 서명했습니다. |
 
-0.3.4는 Windows용만 있습니다. macOS, iPhone·iPad, Android용은 [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3)에서 받으세요.
+0.3.4에는 iPhone·iPad용이 아직 없습니다. [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3)에서 받으세요.
 
 Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽 바의 `업데이트`를 누르면 내려받아 크기와 SHA-256을 확인한 뒤 설치하고 앱을 다시 엽니다. 확인은 `정보`에서 끌 수 있습니다.
 
@@ -319,7 +319,7 @@ Get it from **[GitHub Releases](https://github.com/blueriderx/Pedalo/releases/la
 | `Pedalo-<version>-unsigned.ipa` | iPhone and iPad, iOS 15 or later. **Preview**: not signed, so you have to sign it yourself to install it. |
 | `Pedalo-<version>.apk` | Android 7.0 or later (arm64). **Preview**: signed with the debug key. |
 
-0.3.4 is for Windows only. Get the macOS, iPhone, iPad and Android files from [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3).
+There is no iPhone and iPad file for 0.3.4 yet. Get it from [0.3.3](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.3).
 
 From 0.3.3, the Windows app looks for a new version when it starts. Press `Update` in the bottom bar to download it, check its size and SHA-256, install it and open the app again. You can turn the check off under `About`.
 
