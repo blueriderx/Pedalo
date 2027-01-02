@@ -18,7 +18,7 @@ const juce::String api = site + "/api/v1/";
 constexpr const char* const listNames[] { "trending", "latest", "favorited", "downloaded", "created" };
 constexpr int largestModel = 100 * 1024 * 1024;
 
-juce::String random()
+juce::String randomText() // random() is a function of POSIX
 {
     std::random_device device; // the system's generator for secrets
     juce::String s;
@@ -79,7 +79,7 @@ juce::String legalName (const juce::String& s, const juce::String& otherwise)
 /** Waits on this computer for the browser to come back. */
 struct Tone3000::Waiter : juce::Thread
 {
-    explicit Waiter (Tone3000& o) : Thread ("TONE3000 sign-in"), owner (&o), state (random()), verifier (random()) {}
+    explicit Waiter (Tone3000& o) : Thread ("TONE3000 sign-in"), owner (&o), state (randomText()), verifier (randomText()) {}
     ~Waiter() override { stopThread (4000); }
 
     bool listen()

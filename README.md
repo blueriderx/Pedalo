@@ -25,7 +25,7 @@
 
 Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽 바의 `업데이트`를 누르면 내려받아 크기와 SHA-256을 확인한 뒤 설치하고 앱을 다시 엽니다. 확인은 `정보`에서 끌 수 있습니다.
 
-최신 릴리스에 없는 플랫폼의 파일은 [이전 릴리스](https://github.com/blueriderx/Pedalo/releases)에 있습니다. 0.3.5는 Windows용만 있고, macOS, iPhone·iPad, Android용은 [0.3.4](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.4)입니다.
+최신 릴리스에 없는 플랫폼의 파일은 [이전 릴리스](https://github.com/blueriderx/Pedalo/releases)에 있습니다.
 
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
