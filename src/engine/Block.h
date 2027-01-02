@@ -95,6 +95,8 @@ public:
     static constexpr int numScenes = 4;
     std::array<std::optional<BlockScene>, numScenes> scenes;
 
+    std::atomic<bool> rested { false }; // back in the chain after a while out of it, with echoes from before
+
     std::atomic<float> trimDb { 0 };   // at the output, set by AutoLevel
     std::atomic<float> peak { 0 };     // the loudest there since the last reset, while *metering
     const std::atomic<bool>* metering = nullptr;
@@ -162,7 +164,7 @@ public:
         const auto target = bypassed.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
         if (faulted.load (std::memory_order_relaxed) || (wet == 0.0f && target == 0.0f))
             return;
-        if (wet == 0.0f)
+        if (const auto back = rested.load (std::memory_order_relaxed) && rested.exchange (false); back || wet == 0.0f)
             wake();
 
         for (int ch = 0; ch < 2; ++ch)

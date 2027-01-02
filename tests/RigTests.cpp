@@ -506,8 +506,223 @@ static void testPackages (const juce::File& snapshots)
     }
 }
 
+/** Everything of the chain that undo looks after, as a preset has it. */
+static juce::String written (Session& s)
+{
+    auto tree = s.toTree();
+    tree.removeProperty ("scene", nullptr);
+    return tree.toXmlString();
+}
+
+static void testUndo (const juce::File& snapshots)
+{
+    TempFolder t;
+    language::choose (language::Choice::english);
+    style::LookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    const auto description = fixtureDescription();
+    const auto models = juce::File (TEST_MODEL_DIR);
+    Engine e;
+    e.start ({ 48000, 64 });
+    {
+        Session s (e);
+        s.loadDefault();
+        const auto loaded = [&] { return pumpUntil ([&] { return ! s.isLoading(); }, 10000); };
+        pump (150);
+        check (! s.canUndo() && ! s.canRedo() && s.undo().isEmpty() && s.redo().isEmpty(), "Undo: nothing to undo in a fresh chain");
+
+        // Every kind of change, and back through all of them and forward again
+        std::vector<juce::String> was { written (s) }, words;
+        const auto playOn = [&] { for (int i = 0; i < 10; ++i) run (e, std::vector<float> (640)), pump (3); }; // a plug-in takes a value in while it runs
+        const auto did = [&] { loaded(); s.markStep(); was.push_back (written (s)); };
+        const auto amp = s.blocks()[1]->uid, cab = s.blocks()[2]->uid;
+        const auto drive = s.add (BlockType::overdrive, 1);      did();
+        s.find (drive)->param ("drive")->set (s.find (drive)->param ("drive")->max); did();
+        s.setBypassed (amp, true);                               did();
+        s.move (drive, 3);                                       did();
+        const auto plug = s.addPlugin (description, 1);          did();
+        auto* loadedPlugin = dynamic_cast<PluginBlock*> (s.find (plug).get())->getInstance();
+        if (loadedPlugin == nullptr)
+            return check (false, "Undo: the fixture plug-in loads");
+        juce::AudioProcessorParameter* gain = nullptr;
+        for (auto* p : loadedPlugin->getParameters())
+            if (p->getName (20) == "Gain")
+                gain = p;
+        s.setShown (plug, { { PluginBlock::idOf (*gain), "Gain" } }); did();
+        gain->setValueNotifyingHost (0.25f);
+        playOn();
+        did();
+        const auto nam = s.addFile (models.getChildFile ("wavenet.nam"), 1); did();
+        s.loadFile (nam, models.getChildFile ("lstm.nam"));      did();
+        s.storeScene (0);                                        did();
+        s.remove (plug);                                         did();
+        s.split();                                               did();
+        s.move (drive, 99, Lane::b);                             did();
+        s.unsplit (Lane::a);                                     did();
+        s.remove (cab);                                          did();
+        const auto n = was.size();
+        auto right = true;
+        for (size_t i = n - 1; i-- > 0;)
+        {
+            words.push_back (s.undo());
+            playOn();
+            pump (i % 3 == 0 ? 120 : 5); // what is seen in between mustn't become a step
+            if (written (s) != was[i] || words.back().isEmpty() || s.isLoading())
+            {
+                right = false;
+                std::cout << "  differs after undoing step " << i + 1 << ": " << words.back() << std::endl;
+            }
+        }
+        check (right && ! s.canUndo() && s.undo().isEmpty(), "Undo: " + juce::String (n - 1) + " changes of every kind, one by one, at once");
+        std::cout << "        " << juce::StringArray (words.data(), (int) words.size()).joinIntoString (" | ") << std::endl;
+        right = true;
+        for (size_t i = 1; i < n; ++i)
+        {
+            s.redo();
+            playOn();
+            pump (i % 3 == 0 ? 120 : 5);
+            right = right && written (s) == was[i];
+        }
+        check (right && ! s.canRedo(), "Redo: all of them again");
+        for (int i = 0; i < 5; ++i)
+            s.undo();
+        check (dynamic_cast<PluginBlock*> (s.find (plug).get())->getInstance() == loadedPlugin && std::abs (gain->getValue() - 0.25f) < 1e-3f, "Undo: a deleted plug-in is the same one again, not loaded anew");
+
+        // A new change ends the redo
+        s.setBypassed (drive, ! s.find (drive)->bypassed);
+        s.markStep();
+        check (! s.canRedo() && s.redo().isEmpty() && s.canUndo(), "Undo: after a new change there is nothing to redo");
+    }
+    {
+        Session s (e);
+        s.loadDefault();
+        pump (150);
+        const auto uid = s.add (BlockType::overdrive, 1);
+        auto* p = s.find (uid)->param ("drive");
+        const auto first = p->get();
+        s.markStep();
+        // Found by looking: one turn of a knob is one step
+        for (int i = 1; i <= 8; ++i)
+        {
+            p->setPosition (0.1f * (float) i);
+            pump (60);
+        }
+        pump (900);
+        const auto last = p->get();
+        s.undo();
+        const auto once = p->get();
+        s.redo();
+        check (once == first && p->get() == last, "Undo: one turn of a knob is one step");
+        s.undo();
+        // A knob that follows a pedal stays where the foot is
+        s.find (uid)->knobMidi["drive"] = MidiTrigger { MidiTrigger::Kind::cc, 1, 11 };
+        pump (300);
+        p->setPosition (0.9f);
+        pump (900);
+        check (s.canRedo(), "Undo: a knob moved by a pedal is no step");
+        s.undo(); // the block
+        s.redo();
+        check (std::abs (p->position() - 0.9f) < 1e-3f, "... and isn't moved by undo");
+
+        // While something loads
+        const auto before = written (s);
+        const auto added = s.addFile (models.getChildFile ("wavenet_a1_standard.nam"));
+        check (s.isLoading() && s.canUndo(), "Undo: possible while a file is loading");
+        pump (1);
+        s.undo();
+        pumpUntil ([] { return false; }, 1500);
+        check (s.find (added) == nullptr && written (s) == before && ! s.isLoading(), "Undo: what was being loaded doesn't turn up later");
+
+        // No more than so many, and none from another preset
+        for (int i = 0; i < (int) Session::maxSteps + 20; ++i)
+        {
+            s.setBypassed (uid, i % 2 == 0);
+            s.markStep();
+        }
+        int steps = 0;
+        while (s.undo().isNotEmpty())
+            ++steps;
+        check (steps == (int) Session::maxSteps - 1, "Undo: " + juce::String (steps) + " steps are kept");
+        const auto f = t.folder.getChildFile ("x.pedalo");
+        s.savePreset (f);
+        s.redo();
+        s.loadPreset (f);
+        pumpUntil ([&] { return ! s.isLoading(); }, 5000);
+        pump (200);
+        check (! s.canUndo() && ! s.canRedo(), "Undo: a preset begins a new history");
+    }
+    {
+        // No click, and no echo from before
+        Session s (e);
+        const auto uid = s.add (BlockType::delay);
+        s.markStep();
+        settle (e);
+        run (e, sine (200, 48000, 9600, 0.5f));
+        s.remove (uid);
+        settle (e);
+        s.undo();
+        pump (30);
+        check (peakOf (run (e, std::vector<float> (96000))) < 1e-4f, "Undo: a delay comes back without the echoes of before");
+    }
+    {
+        juce::AudioDeviceManager devices;
+        juce::KnownPluginList list;
+        PluginScanner scanner (list, {});
+        Session s (e);
+        s.loadDefault();
+        MidiController midi (s);
+        const AppFolders folders { t.folder };
+        folders.presets().createDirectory();
+        MainComponent m (s, devices, list, scanner, midi, folders);
+        m.setSize (1240, 720);
+        pump (200);
+        const auto button = [&] (const juce::String& name) { return findChild<juce::TextButton> (m, [&] (auto& b) { return b.getTitle() == name; }); };
+        auto *undo = button ("Undo"), *redo = button ("Redo");
+        if (undo == nullptr || redo == nullptr)
+            return check (false, "Undo: the buttons are there");
+        check (undo->isVisible() && ! undo->isEnabled() && ! redo->isEnabled(), "Undo: the buttons are off while there is nothing to do");
+        const auto uid = s.blocks()[1]->uid;
+        s.remove (uid);
+        pumpUntil ([&] { return undo->isEnabled(); }, 2000);
+        check (undo->isEnabled() && findChild<BlockCard> (m, [&] (auto& c) { return c.block->uid == uid; }) == nullptr, "Undo: on after a block was deleted");
+        undo->onClick();
+        pump (120);
+        check (s.find (uid) != nullptr && findChild<BlockCard> (m, [&] (auto& c) { return c.block->uid == uid; }) != nullptr && redo->isEnabled(), "Undo: the button brings its card back");
+        const auto command = juce::ModifierKeys::commandModifier;
+        m.keyPressed ({ 'y', command, 0 });
+        const auto gone = s.find (uid) == nullptr;
+        m.keyPressed ({ 'z', command, 0 });
+        const auto there = s.find (uid) != nullptr;
+        m.keyPressed ({ 'z', command | juce::ModifierKeys::shiftModifier, 0 });
+        check (gone && there && s.find (uid) == nullptr, "Undo: Ctrl+Y, Ctrl+Z and Ctrl+Shift+Z");
+        m.showPractice (PracticePanel::looper);
+        pump (60);
+        m.keyPressed ({ 'z', command, 0 });
+        check (! undo->isVisible() && s.find (uid) == nullptr, "Undo: nothing changes while the chain is out of sight");
+        m.goHome();
+        pump (60);
+        for (auto flowing : { false, true })
+        {
+            m.setFlowVisible (flowing);
+            for (auto [w, h] : { std::pair { 820, 560 }, { 1240, 720 }, { 390, 800 } })
+            {
+                m.setSize (w, h);
+                pump (80);
+                auto clear = undo->isVisible() && redo->isVisible() && m.getLocalBounds().contains (redo->getBounds());
+                for (auto* c : m.getChildren())
+                    if (c != undo && c != redo && c->isVisible() && c != m.flowView())
+                        clear = clear && ! c->getBounds().intersects (undo->getBounds().getUnion (redo->getBounds()));
+                check (clear, juce::String ("Undo: the buttons have their place, ") + (flowing ? "diagram " : "cards ") + juce::String (w));
+                savePicture (m, snapshots, juce::String ("undo-") + (flowing ? "flow-" : "cards-") + juce::String (w));
+            }
+        }
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
 void testRig (const juce::File& snapshots)
 {
+    testUndo (snapshots);
     testLevels();
     testScenes (snapshots);
     testBackup();

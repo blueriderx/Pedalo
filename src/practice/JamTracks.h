@@ -3,15 +3,21 @@
 #include <functional>
 #include "Scales.h"
 
-/** A backing track on YouTube: a link and what its title says. Nothing is played or downloaded here. */
+/** A backing track elsewhere: a video, a stream or a file, and what its title says. Nothing is played or downloaded here. */
 struct JamTrack
 {
-    juce::String id, name, keyText; // id: YouTube's, checked by shape
+    /** id: YouTube's for a video there, else the link itself, and "file:///…" for a file on this computer. Checked by shape, and never with a space. */
+    juce::String id, name, keyText;
     std::vector<int> styles;        // into JamTracks::styles()
     std::optional<music::Key> key;  // nothing if it isn't stated
     int bpm = 0, channel = 0;       // bpm 0: not stated
 
-    juce::String url() const { return "https://www.youtube.com/watch?v=" + id; }
+    enum class Kind { youtube, vimeo, soundcloud, stream, file };
+    Kind kind() const { return kindOf (id); }
+    static Kind kindOf (const juce::String& id);
+    juce::String url() const; // for a browser; empty for a file
+    juce::File file() const;
+    juce::String place() const; // whose it is, if no channel says so: "soundcloud.com"
     juce::String keyName() const; // "A minor"
 };
 
@@ -58,6 +64,15 @@ public:
     bool add (const Details&);
     bool change (const Details&);
     void remove (const juce::String& id);
+    /** What a track would be known by: of a link, or the path of a file of sound or video that is there; empty if it is neither. */
+    static juce::String idIn (const juce::String& text);
+    static juce::String idOf (const juce::File&);
+    static bool isMedia (const juce::File&); // by its name
+    static const char* mediaTypes; // for a file chooser
+    /** A title for a file or a link that has none of its own. */
+    static juce::String nameFrom (const juce::String& id);
+    /** Where to ask for the title of a video or a track; empty if the place has no such service. */
+    static juce::URL titleService (const juce::String& id);
     /** The video that a link, or a text with one in it, leads to; empty if none. */
     static juce::String videoIdIn (const juce::String& text);
     /** Key, tempo and styles, as far as the title of a video states them. */
@@ -68,6 +83,7 @@ public:
     void save() const;
 
     static bool isVideoId (const juce::String&);
+    static bool isId (const juce::String&); // any of the kinds
 
 private:
     std::vector<int> valuesOf (const JamTrack&, int facet) const;

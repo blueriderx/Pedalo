@@ -824,12 +824,18 @@ bool PracticePanel::isSong (const juce::File& f) { return f.hasFileExtension ("w
 
 bool PracticePanel::isInterestedInFileDrag (const juce::StringArray& files)
 {
+    if (kind == jam)
+        return std::any_of (files.begin(), files.end(), [] (auto& f) { return JamTracks::isMedia (juce::File (f)); });
     return (kind == backing || kind == recording) && std::any_of (files.begin(), files.end(), [] (auto& f) { return isSong (juce::File (f)); });
 }
 
 void PracticePanel::filesDropped (const juce::StringArray& paths, int, int)
 {
-    juce::Array<juce::File> songs;
+    juce::Array<juce::File> songs, all;
+    for (auto& p : paths)
+        all.add (juce::File (p));
+    if (page->drop (all) || kind == jam)
+        return;
     for (auto& p : paths)
         if (isSong (juce::File (p)))
             songs.add (juce::File (p));

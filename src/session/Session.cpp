@@ -176,6 +176,7 @@ void Session::changed (bool structure)
     {
         switching = false;
         structure = true;
+        markStep(); // where the history of this preset begins
     }
     if (structure && ! switching)
         engine.setChain (chain);
@@ -230,6 +231,8 @@ int Session::split()
 {
     if (const auto m = mixer())
         return m->uid;
+    markStep();
+    const juce::ScopedValueSetter<int> still (quiet, quiet + 1); // one step, with the block that is added
     int first = -1, last = -1;
     for (int i = 0; i < (int) chain.size(); ++i)
         if (isAmp (chain[(size_t) i]->type))
@@ -248,6 +251,7 @@ void Session::unsplit (Lane keep)
 {
     if (mixer() == nullptr)
         return;
+    markStep();
     const auto dropped = [keep] (auto& b) { return b->type == BlockType::mix || (keep != Lane::main && b->lane != Lane::main && b->lane != keep); };
     for (auto& b : chain)
         if (dropped (b))
@@ -292,6 +296,7 @@ int Session::usualPlace (BlockType type, Lane lane) const
 //==============================================================================
 int Session::add (BlockType type, int index, Lane lane)
 {
+    markStep();
     auto b = makeBlock (type);
     b->lane = lane;
     const auto uid = b->uid;
@@ -301,6 +306,7 @@ int Session::add (BlockType type, int index, Lane lane)
 
 int Session::addPlugin (const juce::PluginDescription& d, int index, Lane lane)
 {
+    markStep();
     auto b = makePluginPlaceholder (d, {});
     b->lane = lane;
     const auto uid = b->uid;
@@ -327,6 +333,7 @@ void Session::remove (int uid)
             unsplit (Lane::main);
             return;
         }
+        markStep();
         chain.erase (chain.begin() + i);
         requests.erase (uid);
         changed (true);
@@ -338,6 +345,7 @@ void Session::move (int uid, int newIndex, Lane lane)
     const auto from = indexOf (uid);
     if (from < 0 || chain[(size_t) from]->type == BlockType::mix)
         return;
+    markStep();
     const auto before = chain;
     auto b = chain[(size_t) from];
     const auto oldLane = std::exchange (b->lane, lane);
@@ -383,6 +391,7 @@ void Session::setBypassed (int uid, bool shouldBypass)
 {
     if (auto b = find (uid))
     {
+        markStep();
         if (b->faulted)
         {
             reload (uid);
@@ -400,6 +409,7 @@ void Session::setShown (int uid, std::vector<PluginBlock::Shown> shown)
     const auto b = std::dynamic_pointer_cast<PluginBlock> (find (uid));
     if (b == nullptr)
         return;
+    markStep();
     shown.resize (juce::jmin (shown.size(), (size_t) PluginBlock::maxShown));
     b->shown = std::move (shown);
     std::erase_if (b->knobMidi, [&] (auto& k) { return ! b->hasKnob (k.first); });
@@ -419,6 +429,7 @@ void Session::storeScene (int i)
 {
     if (! juce::isPositiveAndBelow (i, Block::numScenes))
         return;
+    markStep();
     for (auto& b : chain)
         b->scenes[(size_t) i] = b->capture();
     scene = i;
@@ -429,6 +440,7 @@ void Session::recallScene (int i)
 {
     if (! hasScene (i))
         return;
+    markStep();
     for (auto& b : chain) // blocks added since it was stored stay as they are
         if (const auto& s = b->scenes[(size_t) i])
             b->recall (*s);
@@ -442,6 +454,7 @@ void Session::clearScene (int i)
 {
     if (! hasScene (i))
         return;
+    markStep();
     for (auto& b : chain)
         b->scenes[(size_t) i].reset();
     if (scene == i)
@@ -608,7 +621,7 @@ void Session::instantiate (int uid, std::optional<juce::PluginDescription> other
 void Session::instantiateNow (int uid, const std::optional<juce::PluginDescription>& other)
 {
     auto block = std::dynamic_pointer_cast<PluginBlock> (find (uid));
-    if (block == nullptr)
+    if (block == nullptr || ! block->loading) // not wanted any more
         return;
 
     const auto request = requests[uid] = ++nextRequest;
@@ -707,6 +720,7 @@ bool Session::fromTree (const juce::ValueTree& tree)
     engine.chainLevelDb = number ("chainLevel", -40, 24, 0);
     scene = juce::jlimit (-1, Block::numScenes - 1, (int) tree.getProperty ("scene", -1));
 
+    forgetSteps();
     chain.clear();
     requests.clear();
     std::vector<int> files, plugins;
@@ -802,6 +816,7 @@ bool Session::loadPreset (const juce::File& f)
 
 void Session::loadDefault()
 {
+    forgetSteps();
     chain.clear();
     requests.clear();
     for (auto type : { BlockType::gate, BlockType::amp, BlockType::cabinet })
@@ -815,6 +830,8 @@ void Session::timerCallback()
 {
     engine.collectGarbage();
     PluginReaper::collect();
+    if (++ticks % 2 == 0)
+        watchSteps();
     alignLanes(); // plug-ins may change their latency at any time
     for (auto& b : chain)
         if (b->faulted && b->error.isEmpty())

@@ -5,8 +5,9 @@
  #include <windows.h>
 #endif
 
-// Backing tracks on YouTube. The video plays in YouTube's own player, in a web view; nothing is downloaded or taken out of it, and
-// nothing is asked of YouTube before a track is chosen. Phones open YouTube instead: JUCE's web view needs Java code of its own there.
+// Backing tracks from elsewhere, in a web view. Those on YouTube, Vimeo and SoundCloud play in the players of these sites; nothing is
+// downloaded or taken out of them, and nothing is asked of a site before one of its tracks is chosen. Streams and files play in the
+// browser's own player. Phones open the link instead: JUCE's web view needs Java code of its own there.
 
 using namespace style;
 using namespace parts;
@@ -53,26 +54,63 @@ void allowAutoplay()
    #endif
 }
 
-/** YouTube's embedded player on a page of our own, which passes on the volume and hears about errors. */
+/** A page of our own with the site's player, or the browser's for a stream or a file. It passes on the volume and hears about errors. */
 class Video : public juce::WebBrowserComponent
 {
 public:
-    Video (const juce::File& folder, const juce::String& videoId, int percent) : WebBrowserComponent (options (folder, this)), id (videoId), volume (percent)
+    Video (const juce::File& folder, const JamTrack& t, int percent) : WebBrowserComponent (options (folder, this)) { open (t, percent); }
+
+    void open (const JamTrack& t, int percent)
     {
-        goToURL (getResourceProviderRoot());
+        id = t.id;
+        name = t.name;
+        kind = t.kind();
+        volume = percent;
+        ++turn;
+        asked = juce::Time::getMillisecondCounter();
+        started = false;
+        // The page we serve counts as https, where a browser won't play a plain http stream. One without an address may.
+        if (kind == JamTrack::Kind::stream && id.startsWith ("http://"))
+            goToURL ("data:text/html;charset=utf-8," + juce::URL::addEscapeChars (page(), true));
+        else
+            goToURL (getResourceProviderRoot());
     }
 
+    /** Ends what plays, but stays: a browser that is opened right after another has closed may never come up. */
+    void leave()
+    {
+        ++turn;
+        started = true;
+        onError = nullptr;
+        goToURL ("about:blank");
+    }
+    /** The browser hasn't come up, and won't any more. */
+    bool isStuck() const { return ! started && juce::Time::getMillisecondCounter() - asked > 6000; }
+
     static bool isSupported (const juce::File& folder) { return areOptionsSupported (options (folder, nullptr)); }
+    static constexpr juce::int64 largestFile = 600 * 1024 * 1024; // it is read as a whole
 
     void setVolume (int percent)
     {
         volume = percent;
         evaluateJavascript ("window.setVolume && setVolume(" + juce::String (percent) + ")");
     }
-    void pause() { evaluateJavascript ("window.command && command('pauseVideo')"); }
+    void pause() { evaluateJavascript ("window.pausePlayer && pausePlayer()"); }
     std::function<void (int code)> onError;
 
-    bool pageAboutToLoad (const juce::String& url) override { return url.startsWith (getResourceProviderRoot()) || url == "about:blank"; }
+    bool pageAboutToLoad (const juce::String& url) override
+    {
+        const auto root = getResourceProviderRoot();
+        if (url.startsWith (root + "error/")) // how a page says so
+        {
+            report (url.fromLastOccurrenceOf ("/", false, false).getIntValue());
+            return false;
+        }
+        started = started || url != "about:blank";
+        // On macOS this is asked for the players inside the page too
+        return url.startsWith (root) || url == "about:blank" || (id.startsWith ("http://") && url.startsWith ("data:text/html"))
+            || (kind != JamTrack::Kind::stream && kind != JamTrack::Kind::file && url.startsWith (playerHost() + "/"));
+    }
     void newWindowAttemptingToLoad (const juce::String& url) override
     {
         if (url.startsWith ("https://"))
@@ -93,45 +131,125 @@ private:
                         .withResourceProvider ([v] (const juce::String& path) { return v != nullptr ? v->serve (path) : std::nullopt; });
     }
 
+    void report (int code)
+    {
+        juce::MessageManager::callAsync ([safe = SafePointer<Video> (this), code, now = turn] { if (safe != nullptr && safe->turn == now && safe->onError != nullptr) safe->onError (code); });
+    }
+
     std::optional<Resource> serve (const juce::String& path)
     {
-        const auto give = [] (const juce::String& s, const char* type)
+        if (path == "/media" && kind == JamTrack::Kind::file) // only ever the one that was chosen
         {
-            const auto* data = reinterpret_cast<const std::byte*> (s.toRawUTF8());
-            return Resource { { data, data + s.getNumBytesAsUTF8() }, type };
-        };
-        if (path.startsWith ("/error/"))
-        {
-            juce::MessageManager::callAsync ([safe = SafePointer<Video> (this), code = path.substring (7).getIntValue()] { if (safe != nullptr && safe->onError != nullptr) safe->onError (code); });
-            return give ({}, "text/plain");
+            const auto f = juce::URL (id).getLocalFile();
+            juce::FileInputStream in (f);
+            if (! in.openedOk() || in.getTotalLength() > largestFile)
+                return std::nullopt;
+            Resource r;
+            r.data.resize ((size_t) in.getTotalLength());
+            if (in.read (r.data.data(), r.data.size()) != (juce::int64) r.data.size())
+                return std::nullopt;
+            const auto type = f.getFileExtension().toLowerCase();
+            r.mimeType = type == ".mp3" ? "audio/mpeg" : type == ".m4a" ? "audio/mp4" : type == ".aac" ? "audio/aac" : type == ".wav" ? "audio/wav" : type == ".flac" ? "audio/flac"
+                       : type == ".ogg" || type == ".opus" ? "audio/ogg" : type == ".webm" ? "video/webm" : "video/mp4"; // .mov too: the browser looks for itself
+            return r;
         }
         if (path != "/")
             return std::nullopt;
-        // The player wants to know which page it is on (error 153 without a Referer), and speaks by messages.
-        const auto origin = getResourceProviderRoot().trimCharactersAtEnd ("/");
-        return give (juce::String (R"(<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style></head><body>
-<iframe id="p" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"
- src="https://www.youtube-nocookie.com/embed/@ID?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=@ORIGIN"></iframe>
-<script>
-const host='https://www.youtube-nocookie.com',p=document.getElementById('p');let volume=@VOLUME;
+        const auto text = page();
+        const auto* data = reinterpret_cast<const std::byte*> (text.toRawUTF8());
+        return Resource { { data, data + text.getNumBytesAsUTF8() }, "text/html" };
+    }
+
+    juce::String playerHost() const
+    {
+        return kind == JamTrack::Kind::youtube ? "https://www.youtube-nocookie.com" : kind == JamTrack::Kind::vimeo ? "https://player.vimeo.com" : "https://w.soundcloud.com";
+    }
+
+    juce::String page() const
+    {
+        const auto inScript = [] (const juce::String& s) { return juce::JSON::toString (juce::var (s)).replace ("<", "\\u003c"); };
+        const auto root = getResourceProviderRoot();
+        juce::String player, script;
+        if (kind == JamTrack::Kind::stream || kind == JamTrack::Kind::file)
+        {
+            player = R"(<div id="t"></div><video id="p" controls autoplay playsinline></video>)";
+            script = R"(
+let failed=false;function fail(c){if(!failed){failed=true;location.href=@ROOT+'error/'+c}}
+function setVolume(v){p.volume=v/100}
+function pausePlayer(){p.pause()}
+setVolume(@VOLUME);
+p.onerror=()=>fail(p.error?p.error.code:4);
+p.onloadedmetadata=()=>{if(!p.videoWidth)document.getElementById('t').textContent=@NAME};
+if(@FILE)fetch('/media').then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>{p.src=URL.createObjectURL(b)}).catch(()=>fail(4));else p.src=@LINK;)";
+        }
+        else
+        {
+            juce::String source;
+            if (kind == JamTrack::Kind::youtube)
+            {
+                // The player wants to know which page it is on (error 153 without a Referer), and speaks by messages.
+                source = playerHost() + "/embed/" + id + "?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=" + root.trimCharactersAtEnd ("/");
+                script = R"(
 function send(m){p.contentWindow.postMessage(JSON.stringify(m),host)}
 function command(f,a){send({event:'command',func:f,args:a||[]})}
 function setVolume(v){volume=v;command('setVolume',[v]);if(v>0)command('unMute')}
+function pausePlayer(){command('pauseVideo')}
 p.onload=()=>send({event:'listening',id:1});
-addEventListener('message',e=>{if(e.origin!==host)return;let m;try{m=JSON.parse(e.data)}catch(x){return}
- if(m.event==='onReady'||m.event==='initialDelivery')setVolume(volume);
- if(m.event==='onError')fetch('/error/'+(parseInt(m.info&&m.info.errorCode||m.info)||0))});
-</script></body></html>)").replace ("@ID", id).replace ("@ORIGIN", origin).replace ("@VOLUME", juce::String (volume)), "text/html");
+function heard(m){if(m.event==='onReady'||m.event==='initialDelivery')setVolume(volume);
+ if(m.event==='onError')location.href=@ROOT+'error/'+(parseInt(m.info&&m.info.errorCode||m.info)||0)})";
+            }
+            else if (kind == JamTrack::Kind::vimeo)
+            {
+                const auto path = juce::StringArray::fromTokens (id.fromFirstOccurrenceOf ("vimeo.com/", false, true).upToFirstOccurrenceOf ("?", false, false).upToFirstOccurrenceOf ("#", false, false), "/", {});
+                auto number = path.size() - 1;
+                while (number > 0 && ! (path[number].length() >= 5 && path[number].containsOnly ("0123456789")))
+                    --number;
+                auto secret = path[number + 1]; // of a video that is only for those with the link
+                if (secret.isEmpty())
+                    secret = id.fromFirstOccurrenceOf ("?h=", false, false).upToFirstOccurrenceOf ("&", false, false);
+                source = playerHost() + "/video/" + path[number] + "?autoplay=1&dnt=1" + (secret.isNotEmpty() && secret.containsOnly ("0123456789abcdef") ? "&h=" + secret : juce::String());
+                script = R"(
+function send(m,v){p.contentWindow.postMessage(JSON.stringify({method:m,value:v}),host)}
+function setVolume(v){volume=v;send('setVolume',v/100)}
+function pausePlayer(){send('pause')}
+p.onload=()=>send('addEventListener','play');
+function heard(m){if(m.event==='ready'||m.event==='play')setVolume(volume)})";
+            }
+            else
+            {
+                source = playerHost() + "/player/?url=" + juce::URL::addEscapeChars (id, true) + "&auto_play=true&visual=true&hide_related=true";
+                script = R"(
+function send(m,v){p.contentWindow.postMessage(JSON.stringify({method:m,value:v}),host)}
+function setVolume(v){volume=v;send('setVolume',v)}
+function pausePlayer(){send('pause')}
+function heard(m){if(m.method==='ready')setVolume(volume)})";
+            }
+            player = R"(<iframe id="p" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src=")" + source.replace ("&", "&amp;") + R"("></iframe>)";
+            script = "const host=" + inScript (playerHost()) + ";let volume=@VOLUME;" + script + R"(
+addEventListener('message',e=>{if(e.origin!==host)return;let m=e.data;try{if(typeof m==='string')m=JSON.parse(m)}catch(x){return}if(m)heard(m)});)";
+        }
+        script = script.replace ("@VOLUME", juce::String (volume)).replace ("@ROOT", inScript (root)).replace ("@FILE", kind == JamTrack::Kind::file ? "true" : "false")
+                       .replace ("@LINK", inScript (kind == JamTrack::Kind::stream ? id : juce::String())).replace ("@NAME", inScript (name));
+        return R"(<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe,video{border:0;width:100%;height:100%;display:block}
+#t{position:absolute;inset:0 0 30% 0;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 8%;color:#e8eef2;font:600 20px "Segoe UI",system-ui,sans-serif;pointer-events:none}</style></head><body>)"
+             + player + "<script>const p=document.getElementById('p');" + script + "</script></body></html>";
     }
 
-    const juce::String id; // checked by JamTracks
-    int volume;
+    juce::String id, name; // the id was checked by JamTracks
+    JamTrack::Kind kind {};
+    int volume = 100, turn = 0; // turn: what an older page still has to say is dropped
+    juce::uint32 asked = 0;
+    bool started = false;
 };
 #else
 struct Video : juce::Component // never made
 {
-    Video (const juce::File&, const juce::String&, int) {}
+    Video (const juce::File&, const JamTrack&, int) {}
+    static constexpr juce::int64 largestFile = 0;
+    void open (const JamTrack&, int) {}
+    void leave() {}
+    bool isStuck() const { return false; }
     static bool isSupported (const juce::File&) { return false; }
     void setVolume (int) {}
     void pause() {}
@@ -277,12 +395,28 @@ struct TrackEditor : juce::Component
             e.onEscapeKey = [this] { if (onClose != nullptr) onClose ({}); };
             addAndMakeVisible (e);
         };
-        editor (link, tr (u8"YouTube 주소", u8"YouTube link"), "https://www.youtube.com/watch?v=…");
+        editor (link, tr (u8"주소나 파일", u8"Link or file"), tr (u8"YouTube, 음원·영상 주소", u8"YouTube, audio or video link"));
         editor (name, tr (u8"제목", u8"Title"), {});
         editor (channel, tr (u8"채널", u8"Channel"), {});
         editor (bpm, "BPM", {});
         bpm.setInputRestrictions (3, "0123456789");
         link.onTextChange = [this] { linkChanged(); };
+        file.setButtonText (tr (u8"파일…", u8"File…"));
+        file.setTitle (tr (u8"내 컴퓨터의 음원이나 영상 고르기", u8"Choose sound or video on this computer"));
+        file.setTooltip (file.getTitle());
+        file.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> (tr (u8"잼트랙 파일 고르기", u8"Choose jam tracks"), juce::File::getSpecialLocation (juce::File::userMusicDirectory), JamTracks::mediaTypes);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& fc)
+            {
+                const auto files = fc.getResults();
+                if (files.size() == 1)
+                    link.setText (files[0].getFullPathName(), true);
+                else if (files.size() > 1 && onFiles != nullptr)
+                    onFiles (files);
+            });
+        };
+        addChildComponent (file);
         root.addItem (tr (u8"모름", u8"Unknown"), 1);
         for (auto* n : { "C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B" })
             root.addItem (n, root.getNumItems() + 1);
@@ -327,17 +461,22 @@ struct TrackEditor : juce::Component
         isNew = d.id.isEmpty();
         sure = false;
         ++asked;
-        link.setText (isNew ? juce::String() : "https://www.youtube.com/watch?v=" + d.id, false);
+        JamTrack t;
+        t.id = d.id;
+        link.setText (isNew ? juce::String() : t.kind() == JamTrack::Kind::file ? t.file().getFullPathName() : t.url(), false);
         link.setReadOnly (! isNew);
+        file.setVisible (isNew && ! isPhone);
         fill (d);
         remove.setButtonText (tr (u8"삭제", u8"Delete"));
         remove.setVisible (! isNew);
         others.assign (d.styles.begin() + (std::ptrdiff_t) juce::jmin ((size_t) 2, d.styles.size()), d.styles.end());
-        note.setText (isNew ? tr (u8"주소를 붙여 넣으면 제목과 채널을 YouTube에서 가져옵니다.", u8"Paste a link, and the title and the channel are fetched from YouTube.") : juce::String());
+        note.setText (isNew ? isPhone ? tr (u8"YouTube, Vimeo, SoundCloud나 음원 주소를 붙여 넣으세요.", u8"Paste a link to YouTube, Vimeo, SoundCloud or a stream.")
+                              : tr (u8"YouTube, Vimeo, SoundCloud, 음원·영상 주소를 붙여 넣거나 파일을 고르세요.", u8"Paste a link to YouTube, Vimeo, SoundCloud or a stream, or choose a file.") : juce::String());
         resized();
         repaint();
         if (isNew)
-            if (const auto copied = juce::SystemClipboard::getTextFromClipboard(); copied.contains ("youtu") && JamTracks::videoIdIn (copied).isNotEmpty() && getPeer() != nullptr)
+            if (const auto copied = juce::SystemClipboard::getTextFromClipboard(); getPeer() != nullptr && copied.length() < 2000 && copied.contains ("://"))
+                if (const auto what = JamTracks::idIn (copied); what.isNotEmpty() && (JamTrack::kindOf (what) != JamTrack::Kind::stream || looksPlayable (what)))
                 link.setText (copied.trim(), true); // it is most likely why this was opened
         if (isShowing())
             (isNew ? link : name).grabKeyboardFocus();
@@ -360,19 +499,39 @@ struct TrackEditor : juce::Component
         styleB.setSelectedId (d.styles.size() > 1 ? d.styles[1] + 2 : 1, juce::dontSendNotification);
     }
 
+    /** Any other link could be a page that was copied for something else. */
+    static bool looksPlayable (const juce::String& url)
+    {
+        const auto path = url.upToFirstOccurrenceOf ("?", false, false).upToFirstOccurrenceOf ("#", false, false);
+        return path.endsWithIgnoreCase (".m3u8") || JamTracks::isMedia (juce::File::getCurrentWorkingDirectory().getChildFile ("x" + path.fromLastOccurrenceOf (".", true, false).retainCharacters (".abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")));
+    }
+
     void linkChanged()
     {
-        const auto found = JamTracks::videoIdIn (link.getText());
+        const auto found = JamTracks::idIn (link.getText());
         if (! isNew || found == id)
             return;
         id = found;
         ++asked;
-        if (found.isEmpty() || getPeer() == nullptr) // tests stay off the net
+        if (found.isEmpty())
             return;
-        // YouTube's own service for those who embed a video: its title and channel, without a key or an account
-        juce::Thread::launch ([safe = SafePointer<TrackEditor> (this), found, ask = asked]() mutable
+        const auto service = JamTracks::titleService (found);
+        if (service.isEmpty())
         {
-            const auto url = juce::URL ("https://www.youtube.com/oembed").withParameter ("url", "https://www.youtube.com/watch?v=" + found).withParameter ("format", "json");
+            if (name.isEmpty() || name.getText() == named) // not over what was typed
+            {
+                named = JamTracks::nameFrom (found);
+                fill (JamTracks::readTitle (named));
+            }
+            return note.setText (JamTrack::kindOf (found) == JamTrack::Kind::file
+                                     ? tr (u8"파일은 지금 자리에서 재생합니다. 옮기거나 지우면 재생되지 않습니다.", u8"The file is played from where it is, so don't move or delete it.")
+                                     : tr (u8"음원이나 영상으로 바로 이어지는 주소면 앱 안에서 재생합니다.", u8"It plays in the app if it leads straight to sound or video."));
+        }
+        if (getPeer() == nullptr) // tests stay off the net
+            return;
+        // The site's own service for those who embed its player: title and channel, without a key or an account
+        juce::Thread::launch ([safe = SafePointer<TrackEditor> (this), url = service, ask = asked]() mutable
+        {
             juce::String text;
             if (const auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress).withConnectionTimeoutMs (6000)))
             {
@@ -401,9 +560,9 @@ struct TrackEditor : juce::Component
 
     void save()
     {
-        JamTracks::Details d { id.isNotEmpty() ? id : JamTracks::videoIdIn (link.getText()), name.getText().trim(), channel.getText().trim(), {}, bpm.getText().getIntValue(), {} };
+        JamTracks::Details d { id.isNotEmpty() ? id : JamTracks::idIn (link.getText()), name.getText().trim(), channel.getText().trim(), {}, bpm.getText().getIntValue(), {} };
         if (d.id.isEmpty())
-            return note.setText (tr (u8"YouTube 영상 주소가 아닙니다.", u8"This isn't the link of a YouTube video."));
+            return note.setText (tr (u8"재생할 수 있는 주소나 파일이 아닙니다.", u8"This isn't a link or a file that can be played."));
         if (d.name.isEmpty())
             return note.setText (tr (u8"제목을 적어 주세요.", u8"Please type a title."));
         if (root.getSelectedId() > 1)
@@ -460,7 +619,10 @@ struct TrackEditor : juce::Component
                 a.removeFromLeft (6);
             }
         };
-        row (tr (u8"주소", u8"Link"), { { &link, 1 } });
+        if (file.isVisible())
+            row (tr (u8"주소", u8"Link"), { { &link, 5 }, { &file, 3 } });
+        else
+            row (tr (u8"주소", u8"Link"), { { &link, 1 } });
         row (name.getTitle(), { { &name, 1 } });
         row (channel.getTitle(), { { &channel, 1 } });
         row (root.getTitle(), { { &root, 1 }, { &mode, 1 } });
@@ -471,12 +633,14 @@ struct TrackEditor : juce::Component
 
     std::function<void (std::optional<JamTracks::Details>)> onClose;
     std::function<void (const juce::String& id)> onRemove;
+    std::function<void (const juce::Array<juce::File>&)> onFiles; // several at once
     juce::TextEditor link, name, channel, bpm;
     juce::ComboBox root, mode, styleA, styleB;
-    juce::TextButton ok, cancel, remove;
+    juce::TextButton ok, cancel, remove, file;
+    std::unique_ptr<juce::FileChooser> chooser;
     Note note { 13.0f };
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> captions;
-    juce::String id;
+    juce::String id, named; // named: the title that the last file or stream gave itself
     bool isNew = true, sure = false;
     std::vector<int> others; // styles beyond the two that are shown
     int asked = 0; // answers to older questions are dropped
@@ -497,12 +661,13 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
         recent.setButtonText (tr (u8"최근", u8"Recent"));
         recent.setTitle (tr (u8"최근에 연 트랙만 보기", u8"Show the tracks opened lately"));
         add.setButtonText (tr (u8"+ 추가", u8"+ Add"));
-        add.setTitle (tr (u8"YouTube 주소로 잼트랙 추가", u8"Add a jam track by its YouTube link"));
+        add.setTitle (tr (u8"주소나 파일로 잼트랙 추가", u8"Add a jam track by a link or a file"));
         add.setTooltip (add.getTitle());
         add.onClick = [this] { openEditor ({}); };
         edit.setButtonText (tr (u8"고치기", u8"Edit"));
         edit.onClick = [this] { if (current != nullptr) editCurrent(); };
         editor.onClose = [this] (std::optional<JamTracks::Details> d) { closeEditor (d); };
+        editor.onFiles = [this] (const juce::Array<juce::File>& files) { drop (files); };
         editor.onRemove = [this] (const juce::String& id)
         {
             if (current != nullptr && current->id == id)
@@ -540,8 +705,7 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
         count.justification = juce::Justification::centredLeft;
         placeholder.justification = juce::Justification::centred;
 
-        openOutside.setButtonText (tr (u8"YouTube에서 열기", u8"Open on YouTube"));
-        openOutside.onClick = [this] { if (current != nullptr) juce::URL (current->url()).launchInDefaultBrowser(); };
+        openOutside.onClick = [this] { if (current != nullptr) openElsewhere (*current); };
         player.onClick = [this] { video != nullptr ? close() : play(); };
         volume.setRange (0, 100, 1);
         volume.setTextValueSuffix (" %");
@@ -591,6 +755,45 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
             case JamTracks::tempo: return tr (u8"모든 템포", u8"All tempos");
             default:               return tr (u8"모든 채널", u8"All channels");
         }
+    }
+
+    static void openElsewhere (const JamTrack& t)
+    {
+        if (t.kind() == JamTrack::Kind::file)
+            t.file().revealToUser();
+        else
+            juce::URL (t.url()).launchInDefaultBrowser();
+    }
+    static juce::String elsewhere (const JamTrack& t)
+    {
+        const auto k = t.kind();
+        return k == JamTrack::Kind::youtube ? tr (u8"YouTube에서 열기", u8"Open on YouTube") : k == JamTrack::Kind::file ? tr (u8"폴더에서 보기", u8"Show in folder") : tr (u8"브라우저에서 열기", u8"Open in browser");
+    }
+
+    /** Files go in as they are, named after themselves. */
+    bool drop (const juce::Array<juce::File>& files) override
+    {
+        const auto kept = current != nullptr ? current->id : juce::String();
+        juce::String last;
+        auto added = 0;
+        for (auto& f : files)
+            if (JamTracks::isMedia (f) && ! isPhone)
+            {
+                auto d = JamTracks::readTitle (f.getFileNameWithoutExtension());
+                d.id = last = JamTracks::idOf (f);
+                added += jam.add (d) ? 1 : 0;
+            }
+        current = jam.find (kept); // the list has moved
+        if (last.isEmpty())
+            return false;
+        filter = {};
+        search.clear();
+        editor.setVisible (false);
+        if (const auto* t = jam.find (last))
+            choose (*t);
+        update();
+        host.say (added > 0 ? tr (u8"잼트랙 %1곡을 추가했습니다.", u8"%1 jam tracks added.").replace ("%1", juce::String (added)) : tr (u8"이미 목록에 있는 트랙입니다.", u8"This track is in the list already."), false);
+        return true;
     }
 
     void openEditor (const JamTracks::Details& d)
@@ -706,7 +909,7 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
         g.setColour (dim);
         g.drawText (t->bpm > 0 ? juce::String (t->bpm) : juce::String(), r.removeFromRight (34).withHeight (r.getHeight() / 2), juce::Justification::centredRight);
         r.removeFromLeft (4);
-        juce::StringArray about { stylesOf (*t), jam.channels[t->channel] };
+        juce::StringArray about { stylesOf (*t), byOf (*t) };
         about.removeEmptyStrings();
         g.drawText (about.joinIntoString (juce::String (u8" · ")), r.removeFromBottom (r.getHeight() / 2), juce::Justification::topLeft);
         g.setColour (text);
@@ -737,7 +940,7 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
         // By id: the list may have moved by the time something is chosen
         const auto with = [safe = juce::Component::SafePointer<JamPage> (this), id = t.id] (auto f) { return [safe, id, f] { if (safe != nullptr) if (const auto* x = safe->jam.find (id)) f (*safe, *x); }; };
         m.addItem (tr (u8"재생", u8"Play"), ! isPhone, false, with ([] (JamPage& p, const JamTrack& x) { p.choose (x); p.play(); }));
-        m.addItem (tr (u8"YouTube에서 열기", u8"Open on YouTube"), with ([] (JamPage&, const JamTrack& x) { juce::URL (x.url()).launchInDefaultBrowser(); }));
+        m.addItem (elsewhere (t), with ([] (JamPage&, const JamTrack& x) { openElsewhere (x); }));
         m.addItem (jam.isFavourite (t.id) ? tr (u8"즐겨찾기에서 빼기", u8"Remove from favourites") : tr (u8"즐겨찾기에 넣기", u8"Add to favourites"), with ([] (JamPage& p, const JamTrack& x) { p.jam.toggleFavourite (x.id); p.update(); }));
         m.addSeparator();
         m.addItem (tr (u8"고치거나 삭제…", u8"Edit or delete…"), with ([] (JamPage& p, const JamTrack& x) { p.choose (x); p.editCurrent(); }));
@@ -757,6 +960,9 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
             play();
         }
     }
+
+    /** Its channel, or where it is from. */
+    juce::String byOf (const JamTrack& t) const { return jam.channels[t.channel].isNotEmpty() ? jam.channels[t.channel] : t.place(); }
 
     // ---- The player
     void choose (const JamTrack& t)
@@ -787,19 +993,33 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
             return;
         if (! Video::isSupported (host.webFolder()))
         {
-            problem = tr (u8"영상 화면을 띄울 수 없습니다. Windows는 ‘Microsoft Edge WebView2 Runtime’이 필요합니다. ‘YouTube에서 열기’는 그대로 쓸 수 있습니다.",
-                          u8"The video can't be shown here. Windows needs the ‘Microsoft Edge WebView2 Runtime’ for it. ‘Open on YouTube’ still works.");
+            problem = tr (u8"영상 화면을 띄울 수 없습니다. Windows는 ‘Microsoft Edge WebView2 Runtime’이 필요합니다. ‘%1’는 그대로 쓸 수 있습니다.",
+                          u8"The video can't be shown here. Windows needs the ‘Microsoft Edge WebView2 Runtime’ for it. ‘%1’ still works.").replace ("%1", elsewhere (*current));
+            return showTrack();
+        }
+        if (const auto f = current->file(); current->kind() == JamTrack::Kind::file && (! f.existsAsFile() || f.getSize() > Video::largestFile))
+        {
+            problem = f.existsAsFile() ? tr (u8"파일이 너무 큽니다. 600MB까지 재생할 수 있습니다.", u8"The file is too large. Up to 600 MB can be played.")
+                                       : tr (u8"파일을 찾을 수 없습니다: ", u8"The file isn't there: ") + f.getFullPathName();
             return showTrack();
         }
         problem = {};
+        again = true;
        #if PEDALO_VIDEO
         allowAutoplay();
        #endif
-        video = std::make_unique<Video> (host.webFolder(), current->id, jam.volume);
+        if (spare != nullptr)
+        {
+            video = std::move (spare);
+            video->open (*current, jam.volume);
+        }
+        else
+            video = std::make_unique<Video> (host.webFolder(), *current, jam.volume);
         video->onError = [this] (int)
         {
             close();
-            problem = tr (u8"이 영상은 앱 안에서 재생할 수 없습니다. ‘YouTube에서 열기’를 누르세요.", u8"This video can't be played inside the app. Press ‘Open on YouTube’.");
+            problem = current->kind() == JamTrack::Kind::file ? tr (u8"이 형식은 앱 안에서 재생할 수 없습니다. MP3, WAV, MP4로 바꿔 보세요.", u8"This format can't be played inside the app. Try MP3, WAV or MP4.")
+                                                              : tr (u8"이 주소는 앱 안에서 재생할 수 없습니다. ‘%1’를 누르세요.", u8"This link can't be played inside the app. Press ‘%1’.").replace ("%1", elsewhere (*current));
             showTrack();
         };
         addAndMakeVisible (*video);
@@ -810,7 +1030,9 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
     {
         if (video == nullptr)
             return;
-        video.reset();
+        spare = std::move (video);
+        spare->leave();
+        spare->setVisible (false);
         showTrack();
     }
 
@@ -826,9 +1048,11 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
                 pills.add (juce::String (current->bpm) + " BPM");
             pills.removeEmptyStrings();
         }
-        info.show (current != nullptr ? current->name : juce::String(), current != nullptr ? jam.channels[current->channel] : juce::String(), pills);
+        info.show (current != nullptr ? current->name : juce::String(), current != nullptr ? byOf (*current) : juce::String(), pills);
+        if (current != nullptr)
+            openOutside.setButtonText (elsewhere (*current));
         placeholder.setText (problem.isNotEmpty() ? problem
-                             : jam.tracks.empty() ? tr (u8"아직 추가한 잼트랙이 없습니다. ‘+ 추가’를 누르고 YouTube 주소를 붙여 넣으세요.", u8"No jam tracks yet. Press ‘+ Add’ and paste a YouTube link.")
+                             : jam.tracks.empty() ? tr (u8"아직 추가한 잼트랙이 없습니다. ‘+ 추가’를 누르고 주소를 붙여 넣거나 파일을 고르세요.", u8"No jam tracks yet. Press ‘+ Add’ and paste a link or choose a file.")
                              : current == nullptr ? (isPhone ? tr (u8"목록에서 트랙을 고르세요", u8"Choose a track from the list") : tr (u8"왼쪽에서 트랙을 고르면 여기에서 재생합니다", u8"Choose a track on the left to play it here"))
                              : isPhone ? juce::String() : tr (u8"재생을 누르세요", u8"Press Play"));
         player.setButtonText (video != nullptr ? tr (u8"플레이어 닫기", u8"Close player") : tr (u8"재생", u8"Play"));
@@ -1056,6 +1280,12 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
             video->pause();
         else if (isShowing())
             hidden = false;
+        if (video != nullptr && video->isStuck() && std::exchange (again, false)) // once for each track
+        {
+            video.reset();
+            play();
+            again = false;
+        }
     }
 
     JamTracks& jam;
@@ -1064,7 +1294,7 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
     std::array<std::vector<int>, JamTracks::numFacets> choices;
     const JamTrack* current = nullptr;
     juce::String problem;
-    bool selecting = false, volumeChanged = false, hidden = false;
+    bool selecting = false, volumeChanged = false, hidden = false, again = false;
 
     juce::TextEditor search;
     juce::TextButton stars, recent, add, edit, player, openOutside;
@@ -1076,7 +1306,7 @@ struct JamPage : PracticePanel::Page, private juce::ListBoxModel
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox scale, root, instrument, tuning;
     FretBoard board;
-    std::unique_ptr<Video> video;
+    std::unique_ptr<Video> video, spare; // spare: closed, for the next track
     juce::Rectangle<int> card, scaleCard, screenArea, legendArea;
 };
 }

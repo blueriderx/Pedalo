@@ -97,6 +97,8 @@ public:
     void selectPresetNumber (int index); // 0-based
     juce::File getCurrentPreset() const { return currentPreset; }
     void setTunerVisible (bool);
+    void undo(); // of what was done to the chain
+    void redo();
     void pressScene (int index); // plays it, or stores the present sound if it is empty
     void storeScene (int index);
     void toggleAutoLevel(); // listens to some playing and evens out the levels; pressed again, it stops
@@ -198,6 +200,8 @@ private:
     PracticeHost practiceHost; // lives on when the view and the window close
 
     juce::TextButton tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, jamButton, looperButton, recordingButton, toolsButton, flowButton, homeButton; // texts: retranslate()
+    juce::TextButton undoButton, redoButton; // beside the shelf
+    void stepHistory (bool back);
     juce::TextButton updateButton;
     Updater* updater = nullptr;
     bool automaticUpdates = true, updateStarted = false;

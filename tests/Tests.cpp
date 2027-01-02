@@ -1379,12 +1379,14 @@ static void testPlugin()
         pumpUntil ([&] { return ! s.isLoading(); }, 10000);
         settle (e);
         s.remove (second);
+        s.forgetSteps(); // undo would keep it
         settle (e);
         s.addPlugin (list.getTypes()[0]);
         pumpUntil ([&] { return ! s.isLoading(); }, 10000);
         settle (e);
         pumpUntil ([] { return PluginReaper::numWaiting() == 0; }, 5000);
         s.remove (s.blocks()[1]->uid);
+        s.forgetSteps();
         run (e, in, 64);
         e.collectGarbage();
         const auto waiting = PluginReaper::numWaiting();
@@ -1819,12 +1821,12 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
             return found;
         };
         const auto pressIn = [&] (const juce::String& name) { auto* b = find (jamPanel, name); if (b != nullptr) b->onClick(); pump (60); return b != nullptr; };
-        check (pressIn ("+ Add") && field ("YouTube link") != nullptr && field ("YouTube link")->getParentComponent()->isVisible(), "Jam tracks: a form to add one");
+        check (pressIn ("+ Add") && field ("Link or file") != nullptr && field ("Link or file")->getParentComponent()->isVisible(), "Jam tracks: a form to add one");
         check (PracticePanel::cutOff (jamPanel).isEmpty(), "Jam tracks: the form fits " + PracticePanel::cutOff (jamPanel).joinIntoString (" | "));
         save (jamPanel, "practice-jam-add");
         pressIn ("Save");
         check (host.jam().tracks.size() == 24, "Jam tracks: nothing is added without a link");
-        field ("YouTube link")->setText ("https://youtu.be/abcDEF_-123", true);
+        field ("Link or file")->setText ("https://youtu.be/abcDEF_-123", true);
         field ("Title")->setText ("My jam", true);
         field ("BPM")->setText ("95", true);
         boxes.clear();
@@ -1838,6 +1840,31 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
         check (pressIn ("Edit") && field ("Title")->getText() == "My jam" && boxes["Key"]->getText() == "D" && boxes["Mode"]->getText() == "minor", "Jam tracks: it can be changed");
         pressIn ("Delete");
         check (host.jam().find ("abcDEF_-123") != nullptr && pressIn ("Really delete") && host.jam().find ("abcDEF_-123") == nullptr, "Jam tracks: ... and deleted, after asking");
+        // Files and streams
+        TempFolder jamFiles;
+        const auto song = jamFiles.folder.getChildFile (juce::String (u8"슬로우 Blues in Am 70 bpm.mp3"));
+        const auto clip = jamFiles.folder.getChildFile ("Funk #2 50% a+b.mp4");
+        song.replaceWithText ("x");
+        clip.replaceWithText ("x");
+        pressIn ("+ Add");
+        field ("Link or file")->setText (song.getFullPathName(), true);
+        pump (60);
+        check (field ("Title")->getText() == song.getFileNameWithoutExtension() && field ("BPM")->getText() == "70", "Jam tracks: a file names itself, with its key and tempo");
+        check (PracticePanel::cutOff (jamPanel).isEmpty(), "Jam tracks: the form fits with a file " + PracticePanel::cutOff (jamPanel).joinIntoString (" | "));
+        save (jamPanel, "practice-jam-file-form");
+        pressIn ("Save");
+        const auto* filed = host.jam().find (JamTracks::idOf (song));
+        check (filed != nullptr && filed->keyText == "Am" && boxes["Root"]->getText() == "A" && find (jamPanel, "Show in folder") != nullptr, "Jam tracks: a file is added and chosen");
+        save (jamPanel, "practice-jam-file");
+        check (jamPanel.isInterestedInFileDrag ({ clip.getFullPathName() }) && ! jamPanel.isInterestedInFileDrag ({ "x.txt" }), "Jam tracks: takes files that are dropped on it");
+        jamPanel.filesDropped ({ clip.getFullPathName(), song.getFullPathName(), jamFiles.folder.getChildFile ("x.txt").getFullPathName() }, 0, 0);
+        check (host.jam().tracks.size() == 26 && host.jam().find (JamTracks::idOf (clip)) != nullptr && ! host.practice.player.isLoading(), "Jam tracks: ... and adds those that are new");
+        pressIn ("+ Add");
+        field ("Link or file")->setText ("https://radio.example.com/live/Blues_Radio.m3u8?x=1", true);
+        pump (60);
+        check (field ("Title")->getText() == "Blues Radio", "Jam tracks: a stream names itself");
+        pressIn ("Save");
+        check (host.jam().tracks.size() == 27 && find (jamPanel, "Open in browser") != nullptr, "Jam tracks: a stream is added");
     }
 
     // Recording

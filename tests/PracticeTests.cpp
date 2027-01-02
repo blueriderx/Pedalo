@@ -584,6 +584,44 @@ void testJamTracks (TempFolder& t)
             check (JamTracks::videoIdIn (link) == "abcDEF_-123", juce::String ("Own jam tracks: the video in ") + link);
         for (auto* link : { "", "hello", "https://example.com/watch?v=abcDEF_-123", "https://notyoutube.com/watch?v=abcDEF_-123", "https://youtu.be/abcDEF_-1234", "https://www.youtube.com/playlist?list=abcDEF_-123", "abc DEF_-123" })
             check (JamTracks::videoIdIn (link).isEmpty(), juce::String ("Own jam tracks: no video in \"") + link + "\"");
+        using Kind = JamTrack::Kind;
+        struct Link { const char* text; Kind kind; };
+        for (auto& x : { Link { "https://vimeo.com/76979871", Kind::vimeo }, { "https://vimeo.com/channels/staffpicks/76979871?x=1", Kind::vimeo }, { "https://player.vimeo.com/video/76979871?h=abc123", Kind::vimeo }, { "https://vimeo.com/about", Kind::stream },
+                         { "https://soundcloud.com/someone/a-jam", Kind::soundcloud }, { "HTTPS://example.com/a%20jam.mp3?token=1&b=2", Kind::stream }, { "http://radio.example.com:8000/live", Kind::stream }, { "https://notsoundcloud.com/a/b", Kind::stream } })
+        {
+            const auto id = JamTracks::idIn (x.text);
+            check (id.isNotEmpty() && JamTracks::isId (id) && JamTrack::kindOf (id) == x.kind, juce::String ("Own jam tracks: takes ") + x.text);
+        }
+        for (auto* text : { "", "hello", "example.com/a.mp3", "ftp://example.com/a.mp3", "https://", "https:///x.mp3", "javascript:alert(1)", "https://a.com/\"><script>", "https://a.com/a b.mp3", "file:///C:/Windows/win.ini", "https://www.youtube.com/playlist?list=abcDEF_-123", "data:text/html,x" })
+            check (JamTracks::idIn (text).isEmpty(), juce::String ("Own jam tracks: not \"") + text + "\"");
+        {
+            auto good = true;
+            for (auto* name : { u8"블루스 잼 #1 (A+B) 100%.mp3", u8"a & b's; x=1.flac", u8"100%25 jam.wav" })
+            {
+                const auto f = t.folder.getChildFile (juce::String (name));
+                f.replaceWithText ("x");
+                const auto id = JamTracks::idIn ("\"" + f.getFullPathName() + "\""); // quoted, as Explorer copies it
+                JamTrack track;
+                track.id = id;
+                good = good && JamTracks::isId (id) && track.kind() == Kind::file && track.file() == f && JamTracks::nameFrom (id) == f.getFileNameWithoutExtension();
+            }
+            check (good, "Own jam tracks: files with any name are found again");
+            const auto text = t.folder.getChildFile ("notes.txt");
+            text.replaceWithText ("x");
+            check (JamTracks::idIn (text.getFullPathName()).isEmpty() && JamTracks::idIn (t.folder.getChildFile ("gone.mp3").getFullPathName()).isEmpty(), "Own jam tracks: no other files, and none that isn't there");
+            const auto list = t.folder.getChildFile ("mixed.xml");
+            const auto id = JamTracks::idOf (t.folder.getChildFile (juce::String (u8"블루스 잼 #1 (A+B) 100%.mp3")));
+            {
+                JamTracks mixed (list);
+                mixed.add ({ id, "File", {}, "Am", 0, {} });
+                mixed.add ({ "http://radio.example.com:8000/live", "Radio", {}, {}, 0, {} });
+                mixed.toggleFavourite (id);
+                mixed.noteRecent ("http://radio.example.com:8000/live");
+            }
+            JamTracks mixed (list);
+            check (mixed.tracks.size() == 2 && mixed.find (id) != nullptr && mixed.matching ({ JamTracks::View::favourites }).size() == 1 && mixed.matching ({ JamTracks::View::recent }).size() == 1, "Own jam tracks: files and streams are kept with their stars");
+            check (JamTracks::titleService ("https://vimeo.com/76979871").toString (true).contains ("url=https%3A%2F%2Fvimeo.com%2F76979871") && JamTracks::titleService (id).isEmpty(), "Own jam tracks: only a site is asked for a title");
+        }
         struct Title { const char* text; const char* key; int bpm; };
         for (auto& x : { Title { "Slow Blues Backing Track in A minor (60 bpm)", "Am", 60 }, { "Funk Rock Guitar Backing Track Jam in Em", "Em", 0 }, { "Bb Major Ballad 72BPM", "Bb", 72 }, { "Dorian groove - D Dorian | 110 BPM", "D dorian", 110 },
                          { "Blues in the key of G", "G", 0 }, { "C# minor Metal", "C#m", 0 }, { "F sharp minor jam", "F#m", 0 }, { "A major headache", "A", 0 }, { "Have a minor groove", "", 0 }, { "A Groove Jam 2024", "", 0 } })

@@ -63,6 +63,17 @@ public:
     int currentScene() const { return scene; } // the last one stored or recalled; -1 if none
     bool isSceneChanged() const;               // does the current one sound different by now?
 
+    // ---- Undo (History.cpp): of blocks, files, knobs, switches, scenes and automatic levels, since the preset was loaded
+    bool canUndo() const { return ! holdSteps && (position > 0 || unsettled); }
+    bool canRedo() const { return ! holdSteps && ! unsettled && position + 1 < steps.size(); }
+    juce::String undo(); // what was undone, in a few words; empty if nothing was
+    juce::String redo();
+    /** The chain as it is now is a step, if it has changed. */
+    void markStep();
+    void forgetSteps(); // and lets go of the blocks that only they still hold
+    bool holdSteps = false; // while levels are being measured
+    static constexpr size_t maxSteps = 50;
+
     /** Rebuilds a block that failed. */
     void reload (int uid);
 
@@ -96,6 +107,36 @@ private:
     int laneLatency (Lane) const;
     void changed (bool structure);
     void timerCallback() override;
+
+    /** A block and how it was set. The block is the real one, which waits here when it isn't in the chain. */
+    struct Kept
+    {
+        BlockPtr block;
+        juce::File file;
+        juce::String error;
+        Lane lane;
+        decltype (Block::scenes) scenes;
+        float trim;
+        BlockScene settings;
+        std::vector<PluginBlock::Shown> shown;
+    };
+    struct Step
+    {
+        std::vector<Kept> blocks;
+        float level = 0;
+        int scene = -1;
+    };
+    Step takeStep() const;
+    static juce::String difference (const Step& from, const Step& to);
+    static bool onlyPluginsTurned (const Step& from, Step to);
+    void restore (const Step&);
+    void watchSteps();
+    std::vector<Step> steps;
+    size_t position = 0;     // the one that plays
+    Step latest;             // as last seen
+    int sameSince = 0, quiet = 0, ticks = 0;
+    bool unsettled = false;  // changed, but not a step yet
+    bool rounding = false;   // just restored: plug-ins may still be taking in their values
 
     Engine::Blocks chain;
     std::map<int, int> requests; // uid -> newest load request, so stale results are dropped

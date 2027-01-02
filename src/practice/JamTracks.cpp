@@ -14,6 +14,40 @@ juce::String JamTrack::keyName() const
     return root + " " + juce::String (music::modeNames[(int) key->mode]);
 }
 
+static juce::String hostOf (const juce::String& link)
+{
+    auto host = link.fromFirstOccurrenceOf ("://", false, false).upToFirstOccurrenceOf ("/", false, false).upToFirstOccurrenceOf ("?", false, false).upToFirstOccurrenceOf ("#", false, false);
+    host = host.fromLastOccurrenceOf ("@", false, false).upToFirstOccurrenceOf (":", false, false).toLowerCase();
+    return host.startsWith ("www.") ? host.substring (4) : host;
+}
+
+JamTrack::Kind JamTrack::kindOf (const juce::String& id)
+{
+    if (JamTracks::isVideoId (id))
+        return Kind::youtube;
+    if (id.startsWith ("file:"))
+        return Kind::file;
+    const auto host = hostOf (id);
+    static const std::regex vimeo (R"(^https?://(?:www\.|player\.)?vimeo\.com/(?:[^?#]*/)?[0-9]{5,12}(?:[/?#].*)?$)", std::regex::icase);
+    if (host.endsWith ("vimeo.com") && std::regex_match (id.toStdString(), vimeo))
+        return Kind::vimeo;
+    return host == "soundcloud.com" || host == "m.soundcloud.com" || host == "on.soundcloud.com" ? Kind::soundcloud : Kind::stream;
+}
+
+juce::String JamTrack::url() const
+{
+    const auto k = kind();
+    return k == Kind::youtube ? "https://www.youtube.com/watch?v=" + id : k == Kind::file ? juce::String() : id;
+}
+
+juce::File JamTrack::file() const { return kind() == Kind::file ? juce::URL (id).getLocalFile() : juce::File(); }
+
+juce::String JamTrack::place() const
+{
+    const auto k = kind();
+    return k == Kind::youtube ? "YouTube" : k == Kind::file ? tr (u8"내 파일", u8"My file") : hostOf (id);
+}
+
 const std::vector<JamTracks::Style>& JamTracks::styles()
 {
     // A kind of another (the parents) is found under that as well
@@ -47,7 +81,7 @@ JamTracks::JamTracks (juce::File state) : file (std::move (state))
         {
             juce::StringArray good;
             for (auto& id : juce::StringArray::fromTokens (xml->getStringAttribute (name), " ", {}))
-                if (isVideoId (id) && good.size() < most)
+                if (isId (id) && good.size() < most)
                     good.addIfNotAlreadyThere (id);
             return good;
         };
@@ -110,7 +144,7 @@ bool JamTracks::put (const Details& d)
 {
     const auto old = std::find_if (tracks.begin(), tracks.end(), [&d] (auto& t) { return t.id == d.id; });
     const auto name = d.name.trim().substring (0, 200);
-    if (! isVideoId (d.id) || name.isEmpty())
+    if (! isId (d.id) || name.isEmpty())
         return false;
     JamTrack t;
     t.id = d.id;
@@ -171,6 +205,69 @@ void JamTracks::remove (const juce::String& id)
     favourites.removeString (id);
     recent.removeString (id);
     save();
+}
+
+bool JamTracks::isId (const juce::String& id)
+{
+    if (isVideoId (id))
+        return true;
+    if (id.length() > 2000 || id.containsAnyOf (" \"<>\\^`{|}") || std::any_of (id.begin(), id.end(), [] (auto c) { return c < 33 || c == 127; }))
+        return false;
+    return id.startsWith ("file:///") ? isMedia (juce::URL (id).getLocalFile())
+                                      : (id.startsWith ("https://") || id.startsWith ("http://")) && hostOf (id).isNotEmpty();
+}
+
+const char* JamTracks::mediaTypes = "*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.webm;*.mov";
+
+bool JamTracks::isMedia (const juce::File& f) { return f.hasFileExtension (juce::String (mediaTypes).removeCharacters ("*.")); }
+
+juce::String JamTracks::idOf (const juce::File& f) { return juce::URL (f).toString (false); }
+
+juce::String JamTracks::idIn (const juce::String& text)
+{
+    if (const auto video = videoIdIn (text); video.isNotEmpty())
+        return video;
+    const auto t = text.trim().unquoted(); // as Explorer copies a path
+    if (juce::File::isAbsolutePath (t) && ! t.containsAnyOf ("\r\n"))
+    {
+        const juce::File f (t);
+        return f.existsAsFile() && isMedia (f) ? idOf (f) : juce::String();
+    }
+    const auto scheme = t.upToFirstOccurrenceOf ("://", true, false).toLowerCase();
+    const auto link = scheme + t.substring (scheme.length());
+    const auto host = hostOf (link);
+    if ((scheme != "https://" && scheme != "http://") || ! isId (link) || host == "youtu.be" || host == "youtube.com" || host.endsWith (".youtube.com")) // YouTube, but no video
+        return {};
+    return link;
+}
+
+juce::String JamTracks::nameFrom (const juce::String& id)
+{
+    const auto k = JamTrack::kindOf (id);
+    if (k == JamTrack::Kind::file)
+        return juce::URL (id).getLocalFile().getFileNameWithoutExtension();
+    if (k != JamTrack::Kind::stream)
+        return {};
+    const auto path = id.fromFirstOccurrenceOf ("://", false, false).upToFirstOccurrenceOf ("?", false, false).upToFirstOccurrenceOf ("#", false, false).trimCharactersAtEnd ("/");
+    if (! path.containsChar ('/'))
+        return hostOf (id);
+    const auto last = juce::URL::removeEscapeChars (path.fromLastOccurrenceOf ("/", false, false).replace ("+", "%2B"));
+    const auto dot = last.lastIndexOfChar ('.');
+    return (dot > 0 && last.length() - dot <= 5 ? last.substring (0, dot) : last).replaceCharacter ('_', ' ').trim();
+}
+
+juce::URL JamTracks::titleService (const juce::String& id)
+{
+    JamTrack t;
+    t.id = id;
+    const auto ask = [&t] (const char* service) { return juce::URL (service).withParameter ("url", t.url()).withParameter ("format", "json"); };
+    switch (t.kind())
+    {
+        case JamTrack::Kind::youtube:    return ask ("https://www.youtube.com/oembed");
+        case JamTrack::Kind::vimeo:      return ask ("https://vimeo.com/api/oembed.json");
+        case JamTrack::Kind::soundcloud: return ask ("https://soundcloud.com/oembed");
+        default:                         return {};
+    }
 }
 
 juce::String JamTracks::videoIdIn (const juce::String& text)

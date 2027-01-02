@@ -25,6 +25,8 @@
 
 Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽 바의 `업데이트`를 누르면 내려받아 크기와 SHA-256을 확인한 뒤 설치하고 앱을 다시 엽니다. 확인은 `정보`에서 끌 수 있습니다.
 
+최신 릴리스에 없는 플랫폼의 파일은 [이전 릴리스](https://github.com/blueriderx/Pedalo/releases)에 있습니다. 0.3.5는 Windows용만 있고, macOS, iPhone·iPad, Android용은 [0.3.4](https://github.com/blueriderx/Pedalo/releases/tag/v0.3.4)입니다.
+
 미리보기는 시뮬레이터와 에뮬레이터에서만 확인했고 실제 기기에서는 아직 실행해 보지 않았습니다. 플러그인(VST3, Audio Unit)은 쓸 수 없습니다.
 
 ### 기능
@@ -36,6 +38,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 - **실물 같은 장비 그림**: 페달 29종, 앰프 7종, 캐비닛 9종과 노이즈 게이트, EQ, NAM, IR을 3D로 만들어 렌더링. 바탕이 된 실제 페달과 앰프를 알아볼 수 있게 색과 형태를 잡았고(로고와 상표는 넣지 않음), 추가 메뉴와 툴팁에 그 이름이 나옴. 노브가 돌아가고, 풋스위치나 토글을 누르면 켜지고 꺼짐. A/B 갈래 안에서는 낮은 카드로 표시
 - **확대·축소**: 블록을 50~200%로 보거나 체인 전체를 한눈에 보기
 - **내장 블록**: 잡음에 스스로 맞추는 [노이즈 게이트](#자동-노이즈-게이트), EQ, 그리고 회로가 공개된 유명 페달을 바탕으로 만든 [이펙터 28종](#내장-이펙터)
+- **실행 취소**: 지운 블록이나 바꾼 노브를 50단계까지 되돌림
 - **A/B 두 갈래**: 체인 한 곳을 두 줄로 나눠 듀얼 앰프, IR 블렌드, 원음 섞기. 비율, 갈래별 볼륨, 팬, 위상 반전. 두 갈래의 지연 차이는 자동으로 맞춤
 - **VST 노브를 카드에**: 자주 쓰는 파라미터를 8개까지 골라 편집 창 없이 카드에서 돌림
 - **장면 4개**: 프리셋 하나 안에서 블록 켜짐과 노브 값을 통째로 바꿈. 소리가 끊기지 않고, 풋스위치로도 바꿈
@@ -45,7 +48,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 - **백업과 복원**: 프리셋, 곡 순서, 설정을 zip 하나로 (Windows, macOS)
 - **[플러그인 패키지](#플러그인-패키지)**: 자유롭게 배포할 수 있는 플러그인 13종이 설치 파일에 들어 있고, 7종은 앱에서 눌러 설치 (Windows)
 - **MIDI 풋스위치와 페달**: 프리셋 전환, 장면, 익스프레션 페달로 노브 움직이기, 블록 켜기/끄기, 튜너, 음소거, 루퍼, 백킹트랙, 리듬, 녹음. 밟아서 지정(CC, Note, PC)
-- **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(템포·키 찾기, 느리게, 키 바꾸기, 구간 반복), 유튜브 [잼트랙](#잼트랙) 모음과 스케일 지판, 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
+- **[연습](#연습)**: 메트로놈과 드럼머신, 백킹트랙(템포·키 찾기, 느리게, 키 바꾸기, 구간 반복), [잼트랙](#잼트랙) 모음(유튜브, 음원·영상 주소, 내 파일)과 스케일 지판, 루퍼, 녹음. Windows와 macOS에서는 곡을 트랙으로 나눠 기타만 끄기
 - **튜너**, 템포, 입출력 미터, 왕복 지연과 CPU 표시
 - **한국어와 영어**: Windows/macOS 표시 언어가 한국어면 한국어, 그 외에는 영어. `정보`에서 바꾸면 바로 적용됨
 - **프리셋**: 클린부터 하이게인, 듀얼 앰프까지 기본 프리셋 14개. 새 프리셋이 전부 준비될 때까지 이전 소리가 유지됨
@@ -63,6 +66,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
 3. 체인 위의 `VST3` → `VST3 스캔`을 한 번 실행하면 같은 메뉴에 플러그인이 나타납니다. 이미 넣은 VST3, NAM, IR 블록은 블록을 누르면 같은 자리에서 다른 플러그인이나 파일로 바꿀 수 있습니다.
 4. 카드를 끌어서 순서를 바꿉니다. 오른쪽 클릭하면 메뉴가 나옵니다. 노브는 더블클릭하면 초기값으로 돌아갑니다.
+5. 잘못 지우거나 바꿨으면 체인 패널 오른쪽 위의 되돌리기 화살표나 `Ctrl+Z`를 누릅니다. 블록 추가·삭제·이동, 파일, 노브, 켜짐, 장면, 자동 레벨을 50단계까지 되돌리고, 지운 플러그인도 쓰던 상태로 돌아옵니다. 프리셋을 바꾸면 기록은 새로 시작합니다. 플러그인 자체 창에서 바꾼 값(카드에 꺼내 둔 노브는 제외), MIDI 지정, 아래쪽 바의 입력·템포·출력은 되돌리지 않습니다.
 
 | 키 | 동작 |
 |---|---|
@@ -70,12 +74,15 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 | `M` | 음소거 |
 | `PageUp` / `PageDown` | 이전 / 다음 프리셋 |
 | `Ctrl+S` | 프리셋 저장 |
+| `Ctrl+Z` / `Ctrl+Y` | 체인 실행 취소 / 다시 실행 |
 | `Ctrl+휠`, `Ctrl` `+` / `-` | 블록 확대 / 축소 (창 아래 오른쪽 버튼으로도 됨) |
 | `Ctrl+0` | 블록 크기 100% |
 
 설정과 프리셋은 `%APPDATA%\Pedalo`(macOS는 `~/Library/Application Support/Pedalo`)에 저장됩니다. 맥에서는 `Ctrl` 대신 `Cmd`를 씁니다. 환경 변수 `PEDALO_DATA_DIR`로 바꿀 수 있습니다.
 
 #### TONE3000에서 톤 찾기
+
+> 배포한 설치 파일에는 아직 이 메뉴가 없습니다. 직접 [빌드](#빌드)할 때 `-DPEDALO_TONE3000=ON`을 붙이면 켜집니다.
 
 [TONE3000](https://www.tone3000.com)에 올라온 NAM 캡처와 IR을 앱에서 받아 씁니다(Windows, macOS). 체인 위의 `NAM·IR·게이트·EQ`나 NAM·IR 카드의 파일 메뉴에서 `TONE3000에서 찾기…`를 누릅니다.
 
@@ -181,14 +188,19 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 
 #### 잼트랙
 
-유튜브에 있는 잼트랙을 모아 두고, 그 키에 어울리는 스케일을 보면서 칩니다. 앱에 들어 있는 기본 목록은 없고, 좋아하는 영상을 직접 추가합니다.
+유튜브 영상, 인터넷의 음원과 영상, 내 컴퓨터의 파일을 모아 두고, 그 키에 어울리는 스케일을 보면서 칩니다. 앱에 들어 있는 기본 목록은 없고, 좋아하는 트랙을 직접 추가합니다.
 
-1. 위쪽의 `JamTrack` 버튼을 누르고 `+ 추가`에 유튜브 주소를 붙여 넣습니다. 제목과 채널은 YouTube에서 가져오고, 키와 BPM, 스타일은 제목에서 읽어 채우므로 맞는지 확인하세요.
-2. 왼쪽 목록에서 트랙을 누르면 오른쪽의 유튜브 플레이어에서 재생하고, 아래 지판에 스케일이 나옵니다. 스케일, 근음, 악기, 튜닝은 바꿀 수 있습니다.
+1. 위쪽의 `JamTrack` 버튼을 누르고 `+ 추가`에 주소를 붙여 넣거나 `파일…`로 음원이나 영상을 고릅니다. 파일은 잼트랙 화면으로 여러 개를 끌어다 놓아도 됩니다. 제목은 그 사이트나 파일 이름에서 가져오고, 키와 BPM, 스타일은 제목에서 읽어 채우므로 맞는지 확인하세요.
+2. 왼쪽 목록에서 트랙을 누르면 오른쪽 플레이어에서 재생하고, 아래 지판에 스케일이 나옵니다. 스케일, 근음, 악기, 튜닝은 바꿀 수 있습니다.
 3. 목록은 스타일, 키, 템포, 채널로 거르고 이름으로 찾습니다. 곡을 고르고 `고치기`를 누르면 바꾸거나 지웁니다.
 
-- 영상 소리는 Pedalo가 아니라 컴퓨터의 기본 출력 장치로 나갑니다. ASIO로 기타를 듣는다면 같은 오디오 인터페이스를 Windows의 기본 출력으로 정하세요. 영상 소리는 녹음되지 않습니다.
-- 제작자가 막아 둔 영상은 앱 안에서 재생되지 않습니다. 그때는 `YouTube에서 열기`를 누르세요. 휴대폰과 태블릿에서는 항상 유튜브가 열립니다.
+- 재생할 수 있는 것
+  - YouTube, Vimeo, SoundCloud 주소: 각 사이트의 플레이어로 재생
+  - 음원이나 영상으로 바로 이어지는 주소: MP3·MP4 같은 파일, 인터넷 라디오, HLS(`.m3u8`)
+  - 내 컴퓨터의 파일: MP3, M4A, AAC, WAV, FLAC, OGG, Opus, MP4, M4V, WebM, MOV(600MB까지). 복사하지 않고 있는 자리에서 재생하므로, 옮기거나 지우면 재생되지 않습니다. 안에 든 코덱에 따라 안 되는 파일도 있습니다.
+- 로그인이나 복제 방지가 필요한 사이트(Spotify 등)와 보통 웹 페이지는 앱 안에서 재생되지 않습니다. `브라우저에서 열기`를 누르세요.
+- 소리는 Pedalo가 아니라 컴퓨터의 기본 출력 장치로 나갑니다. ASIO로 기타를 듣는다면 같은 오디오 인터페이스를 Windows의 기본 출력으로 정하세요. 이 소리는 녹음되지 않습니다.
+- 제작자가 막아 둔 영상은 앱 안에서 재생되지 않습니다. 그때는 `YouTube에서 열기`를 누르세요. 휴대폰과 태블릿에서는 항상 그 사이트가 열리고, 파일은 추가할 수 없습니다(백킹트랙에서 여세요).
 - Windows에서는 Microsoft Edge WebView2 Runtime을 씁니다(Windows 11에는 들어 있음).
 
 #### 입력 피치
@@ -369,6 +381,7 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **Gear that looks real**: 29 pedals, 7 amps, 9 cabinets, the noise gate, EQ, NAM and IR, modelled and rendered in 3D. Colour and shape tell which real pedal or amp a circuit comes from (without logos or trademarks), and the add menu and tooltips name it. Knobs turn, and the footswitch or toggle switches the block. Inside the A/B lanes they are shown as low cards
 - **Zoom**: blocks from 50 to 200 %, or the whole chain in view at once
 - **Built-in blocks**: a [noise gate](#automatic-noise-gate) that sets itself to your noise, EQ, and [28 effects](#built-in-effects), many of them modelled on well-known pedals whose circuits are public
+- **Undo**: up to 50 steps back after deleting a block or turning a knob
 - **Two lanes, A and B**: split the chain in one place for dual amps, IR blending or mixing in the dry sound, with balance, level, pan and polarity per lane. Latency differences between the lanes are lined up automatically
 - **Plug-in knobs on the card**: pick up to eight parameters and turn them without opening the plug-in's window
 - **Four scenes**: change which blocks are on and where the knobs stand, all at once, within a preset. No gap in the sound; also by footswitch
@@ -378,7 +391,7 @@ The previews have only been checked in the simulator and the emulator, not on re
 - **Backup and restore**: presets, setlists and settings in one zip (Windows, macOS)
 - **[Plug-in packages](#plug-in-packages)**: thirteen freely distributable plug-ins come with the installer, seven more install with a click (Windows)
 - **MIDI footswitches and pedals**: change presets and scenes, move knobs with an expression pedal, turn blocks on and off, tuner, mute, looper, backing track, rhythm, recording. Assign by pressing the switch (CC, Note, PC)
-- **[Practice](#practice)**: metronome and drum machine, backing tracks (finds tempo and key, plays slower or in another key, loops a part), your own list of [jam tracks](#jam-tracks) on YouTube with their scales on a fretboard, looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
+- **[Practice](#practice)**: metronome and drum machine, backing tracks (finds tempo and key, plays slower or in another key, loops a part), your own list of [jam tracks](#jam-tracks) (YouTube, links to sound or video, your files) with their scales on a fretboard, looper, recording. On Windows and macOS, songs can be split into tracks to mute the guitar
 - **Tuner**, tempo, input and output meters, round-trip latency and CPU display
 - **Korean and English**: Korean when Windows/macOS is displayed in Korean, English otherwise. Change it under `About`; it applies at once
 - **Presets**: fourteen built-in ones, from clean to high gain and a dual amp. The old sound keeps playing until the new preset is completely ready
@@ -396,6 +409,7 @@ The flow button (boxes joined by lines) shows the chain as a diagram instead of 
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.
 3. Run `VST3` → `Scan for VST3` above the chain once, and your plug-ins appear in the same menu. Click a VST3, NAM or IR block to put another plug-in or file in its place.
 4. Drag cards to reorder them. Right-click a card for its menu. Double-click a knob to reset it.
+5. Deleted or changed something by mistake? Press the arrow at the top right of the chain's panel, or `Ctrl+Z`. Up to 50 steps can be undone: adding, deleting and moving blocks, files, knobs, switches, scenes and automatic levels. A deleted plug-in comes back as it was. Choosing a preset begins a new history. Values changed in a plug-in's own window (other than knobs shown on its card), MIDI assignments, and input, tempo and output in the lower bar are not undone.
 
 | Key | Action |
 |---|---|
@@ -403,12 +417,15 @@ The flow button (boxes joined by lines) shows the chain as a diagram instead of 
 | `M` | Mute |
 | `PageUp` / `PageDown` | Previous / next preset |
 | `Ctrl+S` | Save preset |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo changes to the chain |
 | `Ctrl+wheel`, `Ctrl` `+` / `-` | Larger / smaller blocks (or use the buttons at the bottom right) |
 | `Ctrl+0` | Blocks at 100 % |
 
 Settings and presets are stored in `%APPDATA%\Pedalo` (`~/Library/Application Support/Pedalo` on macOS). The environment variable `PEDALO_DATA_DIR` changes this. On a Mac, use `Cmd` instead of `Ctrl`.
 
 #### Tones from TONE3000
+
+> The published installers don't have this menu yet. Add `-DPEDALO_TONE3000=ON` when you [build](#build) Pedalo yourself to turn it on.
 
 Download NAM captures and IRs from [TONE3000](https://www.tone3000.com) inside the app (Windows, macOS). Press `Find on TONE3000…` under `NAM, IR, gate, EQ` above the chain, or in the file menu of a NAM or IR card.
 
@@ -514,14 +531,19 @@ A small tuner and the rhythm sit to the left of the chain, and the song below it
 
 #### Jam tracks
 
-Collect jam tracks from YouTube and play to them with a scale that fits their key in view. The app brings no list of its own: you add the videos you like.
+Collect videos from YouTube, sound and video from the web, and files on your computer, and play to them with a scale that fits their key in view. The app brings no list of its own: you add the tracks you like.
 
-1. Press the `JamTrack` button at the top, then `+ Add`, and paste a YouTube link. The title and channel are fetched from YouTube; key, BPM and style are read from the title, so check them.
-2. Click a track on the left to play it in YouTube's player on the right; the fretboard below shows the scale. Scale, root, instrument and tuning can be changed.
+1. Press the `JamTrack` button at the top, then `+ Add`, and paste a link or choose sound or video with `File…`. You can also drop several files on the jam track page. The title comes from the site or the file name; key, BPM and style are read from the title, so check them.
+2. Click a track on the left to play it on the right; the fretboard below shows the scale. Scale, root, instrument and tuning can be changed.
 3. Narrow the list by style, key, tempo and channel, or search by name. Choose a track and press `Edit` to change or delete it.
 
-- The video plays through the computer's default output, not through Pedalo. If you hear the guitar over ASIO, make the same audio interface the default output in Windows. The video is not recorded.
-- Some videos can't be played inside apps because their makers don't allow it: press `Open on YouTube`. Phones and tablets always open YouTube.
+- What can be played
+  - Links to YouTube, Vimeo and SoundCloud, in the players of these sites
+  - Links that lead straight to sound or video: files such as MP3 and MP4, internet radio, HLS (`.m3u8`)
+  - Files on your computer: MP3, M4A, AAC, WAV, FLAC, OGG, Opus, MP4, M4V, WebM, MOV (up to 600 MB). They are played from where they are, not copied, so don't move or delete them. Some may not play, depending on the codec inside.
+- Sites that need a sign-in or copy protection (such as Spotify) and ordinary web pages don't play inside the app: press `Open in browser`.
+- The sound plays through the computer's default output, not through Pedalo. If you hear the guitar over ASIO, make the same audio interface the default output in Windows. It is not recorded.
+- Some videos can't be played inside apps because their makers don't allow it: press `Open on YouTube`. Phones and tablets always open the site, and files can't be added there (open them as a backing track).
 - Windows needs the Microsoft Edge WebView2 Runtime (part of Windows 11).
 
 #### Input pitch

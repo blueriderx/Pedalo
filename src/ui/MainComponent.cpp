@@ -309,6 +309,14 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
         addAndMakeVisible (c);
     shelf.onChoice = [this] (int kind, juce::Component& button) { showBlocks (Lane::main, button.getScreenBounds(), kind); };
     addAndMakeVisible (shelf);
+    for (auto [b, icon] : { std::pair { &undoButton, Icon::undo }, { &redoButton, Icon::redo } })
+    {
+        b->getProperties().set ("icon", (int) icon);
+        b->setEnabled (false);
+        addAndMakeVisible (b);
+    }
+    undoButton.onClick = [this] { undo(); };
+    redoButton.onClick = [this] { redo(); };
     addChildComponent (tuner);
     for (auto* b : { &addToA, &addToB })
     {
@@ -699,13 +707,18 @@ void MainComponent::layoutBoard (juce::Rectangle<int> r)
     const auto pad = low ? 4 : 8, rowHeight = low ? BlockShelf::height - 6 : BlockShelf::height;
     board = narrow ? r.expanded (6, 4) : r;
     const auto inside = board.reduced (narrow ? 6 : pad, pad).withTrimmedBottom (low ? 2 - pad : 0);
-    const auto height = shelf.heightFor (inside.getWidth(), rowHeight, narrow);
-    shelf.setBounds (inside.withHeight (height));
+    auto steps = inside.withHeight (rowHeight);
+    redoButton.setBounds (steps.removeFromRight (34));
+    steps.removeFromRight (4);
+    undoButton.setBounds (steps.removeFromRight (34));
+    const auto kinds = inside.withTrimmedRight (34 + 4 + 34 + 10);
+    const auto height = shelf.heightFor (kinds.getWidth(), rowHeight, narrow);
+    shelf.setBounds (kinds.withHeight (height));
     viewport.setBounds (inside.withTrimmedTop (height + (low ? 3 : pad)));
     if (flow != nullptr)
     {
         flow->setBounds (narrow ? r : board);
-        flow->setHeader (narrow ? 0 : pad + height); // on a phone it does without them: its lines have a + at every place
+        flow->setHeader (pad + height - (narrow ? 4 : 0)); // on a phone it does without the kinds: its lines have a + at every place
     }
     repaint();
 }
@@ -1041,6 +1054,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k.getModifiers().isCommandDown())
     {
         const auto code = k.getKeyCode();
+        if ((code == 'z' || code == 'Z') && ! k.getModifiers().isAltDown())          { k.getModifiers().isShiftDown() ? redo() : undo(); return true; }
+        if ((code == 'y' || code == 'Y') && ! k.getModifiers().isAltDown())          { redo(); return true; }
         if (code == '+' || code == '=' || code == juce::KeyPress::numberPadAdd)      { stepZoom (1); return true; }
         if (code == '-' || code == '_' || code == juce::KeyPress::numberPadSubtract) { stepZoom (-1); return true; }
         if (code == '0' || code == juce::KeyPress::numberPad0)                       { setZoom (1); return true; }
@@ -1247,6 +1262,8 @@ void MainComponent::showWhatFits()
     if (flow != nullptr)
         flow->setVisible (practiceView == nullptr && flowWanted && ! tuner.isVisible());
     shelf.setVisible (practiceView == nullptr && ! tuner.isVisible() && ! (flowWanted && isNarrow()));
+    for (auto* b : { &undoButton, &redoButton })
+        b->setVisible (practiceView == nullptr && ! tuner.isVisible());
     for (auto* b : { &zoomOut, &zoomIn, &zoomButton }) // the boxes have one size
         b->setEnabled (! flowWanted);
     if (! flowWanted)
@@ -1285,6 +1302,8 @@ void MainComponent::setFlowVisible (bool show)
         flow->onAdd = [this] (FlowView::Spot spot, juce::Rectangle<int> target) { showBlocks (spot.lane, target, -1, spot.index); };
         addChildComponent (*flow);
         shelf.toFront (false);
+        undoButton.toFront (false);
+        redoButton.toFront (false);
         tuner.toFront (false);
     }
     else if (! show)
@@ -1321,6 +1340,24 @@ void MainComponent::pressScene (int i)
     else
         storeScene (i);
     refreshScenes();
+}
+
+void MainComponent::undo() { stepHistory (true); }
+void MainComponent::redo() { stepHistory (false); }
+
+void MainComponent::stepHistory (bool back)
+{
+    if (! undoButton.isVisible()) // nothing changes out of sight
+        return;
+    autoLevel.cancel();
+    levelButton.setToggleState (false, juce::dontSendNotification);
+    const auto level = session.engine.chainLevelDb.load();
+    const auto what = back ? session.undo() : session.redo();
+    if (what.isEmpty())
+        return;
+    if (session.engine.chainLevelDb != level)
+        autoLevel.forget(); // its own way back leads elsewhere now
+    notify ((back ? tr (u8"실행 취소: ", u8"Undone: ") : tr (u8"다시 실행: ", u8"Done again: ")) + what);
 }
 
 void MainComponent::showSceneMenu (int i)
@@ -1404,7 +1441,7 @@ bool MainComponent::canBrowseTones() const
    #if JUCE_IOS || JUCE_ANDROID
     return false; // the browser can't come back to the app there, as that is asleep by then
    #else
-    return true;
+    return PEDALO_TONE3000 != 0;
    #endif
 }
 
@@ -1670,6 +1707,15 @@ void MainComponent::retranslate()
     homeButton.setButtonText (tr (u8"홈", u8"Home"));
     homeButton.setTitle (homeButton.getButtonText());
     homeButton.setTooltip (tr (u8"홈: 앰프와 이펙터가 있는 첫 화면", u8"Home: the amps and effects"));
+    undoButton.setTitle (tr (u8"실행 취소", u8"Undo"));
+    redoButton.setTitle (tr (u8"다시 실행", u8"Redo"));
+   #if JUCE_MAC
+    const juce::String undoKey (u8" (⌘Z)"), redoKey (u8" (⇧⌘Z)");
+   #else
+    const juce::String undoKey (" (Ctrl+Z)"), redoKey (" (Ctrl+Y)");
+   #endif
+    undoButton.setTooltip (undoButton.getTitle() + undoKey);
+    redoButton.setTooltip (redoButton.getTitle() + redoKey);
     flowButton.setTooltip (tr (u8"장비 그림 대신 신호 흐름도와 큰 노브로 보기", u8"Show the chain as a diagram with large knobs, instead of pictures of gear"));
     toolsButton.setTooltip (tr (u8"체인 옆에 튜너, 리듬, 곡 보이기", u8"Show the tuner, rhythm and song around the chain"));
     rhythmButton.setButtonText (tr (u8"리듬", u8"Rhythm"));
@@ -2104,6 +2150,8 @@ void MainComponent::timerCallback()
         else if (ticks % 6 == 0)
             notify (tr (u8"평소처럼 연주하세요: ", u8"Play as you usually do: ") + juce::String (juce::roundToInt (100 * autoLevel.progress())) + "%");
     }
+    undoButton.setEnabled (session.canUndo());
+    redoButton.setEnabled (session.canRedo());
     refreshUpdate();
     if (! bpmKnob.slider.isMouseButtonDown() && std::abs (bpmKnob.slider.getValue() - e.bpm.load()) > 0.05) // the trainer, or the rhythm window
         bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);

@@ -4,7 +4,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # macOS: Apple Silicon and Intel in one app. Set before project(), which reads them.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(Pedalo VERSION 0.3.4 LANGUAGES C CXX)
+project(Pedalo VERSION 0.3.5 LANGUAGES C CXX)
 set(PEDALO_SOURCE_URL "https://github.com/blueriderx/Pedalo")
 
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -150,6 +150,7 @@ add_library(pedalo_core STATIC
   src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
   src/session/Updater.h       src/session/Updater.cpp
+  src/session/History.cpp
   src/session/AutoLevel.h    src/session/AutoLevel.cpp
   src/session/Setlist.h      src/session/Setlist.cpp
   src/session/Backup.h       src/session/Backup.cpp
@@ -185,8 +186,10 @@ if(PEDALO_SEPARATION)
   target_link_libraries(pedalo_core PRIVATE demucs_core)
 endif()
 target_compile_definitions(pedalo_core PUBLIC PEDALO_SEPARATION=${PEDALO_SEPARATION})
+# Off in the builds that are published, until the official logos and the marks on loaded blocks are in, which TONE3000 asks for
+option(PEDALO_TONE3000 "Show the menu entries for TONE3000" OFF)
 target_compile_definitions(pedalo_core PUBLIC
-  PEDALO_VIDEO=${PEDALO_VIDEO} JUCE_WEB_BROWSER=${PEDALO_VIDEO} JUCE_USE_CURL=0
+  PEDALO_TONE3000=$<BOOL:${PEDALO_TONE3000}> PEDALO_VIDEO=${PEDALO_VIDEO} JUCE_WEB_BROWSER=${PEDALO_VIDEO} JUCE_USE_CURL=0
   $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
   JUCE_PLUGINHOST_VST3=1
   JUCE_USE_MP3AUDIOFORMAT=1

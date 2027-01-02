@@ -73,7 +73,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, jam, tools, flow, guitar, phones, gauge, chip, home };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, jam, tools, flow, guitar, phones, gauge, chip, home, undo, redo };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -192,6 +192,17 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.lineTo (at (0.90f, 0.72f));
             p.startNewSubPath (at (0.34f, 0.36f));
             p.lineTo (at (0.90f, 0.26f));
+            break;
+        case Icon::undo: case Icon::redo: // an arrow that turns back
+            p.startNewSubPath (at (0.34f, 0.08f));
+            p.lineTo (at (0.08f, 0.34f));
+            p.lineTo (at (0.34f, 0.60f));
+            p.startNewSubPath (at (0.08f, 0.34f));
+            p.lineTo (at (0.62f, 0.34f));
+            p.cubicTo (at (1.02f, 0.34f), at (1.02f, 0.88f), at (0.62f, 0.88f));
+            p.lineTo (at (0.34f, 0.88f));
+            if (icon == Icon::redo)
+                p.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f, r.getCentreX(), r.getCentreY()));
             break;
         case Icon::home: // roof, walls and door
             p.startNewSubPath (at (0.06f, 0.50f));
@@ -358,7 +369,7 @@ public:
         }
         if (auto icon = (Icon) (int) b.getProperties()["icon"]; icon != Icon::none)
         {
-            const auto colour = b.getToggleState() || over ? text : text.withAlpha (0.82f);
+            const auto colour = ! b.isEnabled() ? text.withAlpha (0.28f) : b.getToggleState() || over ? text : text.withAlpha (0.82f);
             if (icon == Icon::mute && ! b.getToggleState())
                 icon = Icon::sound; // it has no words, so it shows what is the case
             if (b.getWidth() <= b.getHeight() + 8) // a square: the words are in its tooltip

@@ -6,6 +6,8 @@ void AutoLevel::start()
 {
     if (current != State::idle)
         return;
+    session.markStep();
+    session.holdSteps = true;
     before = { { 0, session.engine.chainLevelDb.load() } };
     for (auto& b : session.blocks())
         before[b->uid] = b->trimDb;
@@ -43,6 +45,7 @@ bool AutoLevel::update()
     setChainLevel();
     session.engine.measuring = false;
     current = State::idle;
+    session.holdSteps = false;
     session.sendChangeMessage();
     return true;
 }
@@ -87,6 +90,7 @@ void AutoLevel::cancel()
         return;
     session.engine.measuring = false;
     current = State::idle;
+    session.holdSteps = false;
     undo();
 }
 

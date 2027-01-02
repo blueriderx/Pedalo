@@ -22,13 +22,17 @@ Pedalo는 개인정보를 수집하지 않으며, 개발자에게 어떤 정보�
 
 `무료 플러그인 받기`에서 `설치`를 누르면 제작자의 GitHub 배포 페이지에서 그 플러그인을 내려받습니다. 누르기 전에는 접속하지 않습니다. 이때 인터넷 주소(IP) 같은 접속 정보가 GitHub에 전달되며, GitHub의 개인정보 처리방침이 적용됩니다. `페이지`를 누르면 웹 브라우저에서 제작자의 페이지가 열립니다.
 
-## 잼트랙 (YouTube)
+## 잼트랙
 
-직접 추가한 잼트랙 목록은 이 컴퓨터에만 있어서, 보거나 찾을 때는 인터넷에 접속하지 않습니다. 트랙을 재생하면 앱 안의 웹 화면에 YouTube 플레이어(youtube-nocookie.com)가 열립니다. 이때 인터넷 주소(IP)와 재생한 영상 같은 정보가 Google에 전달되고, 플레이어가 쿠키 같은 데이터를 저장할 수 있으며, Google의 개인정보 처리방침이 적용됩니다. Windows에서 이 웹 데이터는 Pedalo 폴더에 저장됩니다. Pedalo는 연주나 녹음을 YouTube에 보내지 않습니다. `YouTube에서 열기`를 누르면 웹 브라우저나 YouTube 앱이 열립니다. 휴대폰과 태블릿에는 앱 안의 플레이어가 없습니다.
+직접 추가한 잼트랙 목록은 이 컴퓨터에만 있어서, 보거나 찾을 때는 인터넷에 접속하지 않습니다. 유튜브 트랙을 재생하면 앱 안의 웹 화면에 YouTube 플레이어(youtube-nocookie.com)가 열립니다. 이때 인터넷 주소(IP)와 재생한 영상 같은 정보가 Google에 전달되고, 플레이어가 쿠키 같은 데이터를 저장할 수 있으며, Google의 개인정보 처리방침이 적용됩니다. Windows에서 이 웹 데이터는 Pedalo 폴더에 저장됩니다. Pedalo는 연주나 녹음을 YouTube에 보내지 않습니다. `YouTube에서 열기`를 누르면 웹 브라우저나 YouTube 앱이 열립니다. 휴대폰과 태블릿에는 앱 안의 플레이어가 없습니다.
 
-`+ 추가`에 유튜브 주소를 넣으면 제목과 채널을 가져오려고 그 영상 주소를 YouTube(www.youtube.com/oembed)에 보냅니다. 입력 창을 열 때 클립보드에 유튜브 주소가 있으면 주소 칸에 넣습니다. 클립보드의 다른 내용은 쓰거나 저장하지 않습니다.
+Vimeo와 SoundCloud 트랙은 각 사이트의 플레이어(player.vimeo.com, w.soundcloud.com)로, 그 밖의 주소는 그 주소에 바로 접속해 재생합니다. 이때 인터넷 주소(IP) 같은 접속 정보가 그 사이트에 전달되고, 그 사이트의 개인정보 처리방침이 적용됩니다. `http://`로 시작하는 주소는 암호화되지 않습니다. 내 컴퓨터의 파일은 이 컴퓨터 안에서만 재생하며 어디에도 보내지 않습니다.
+
+`+ 추가`에 YouTube, Vimeo, SoundCloud 주소를 넣으면 제목과 채널을 가져오려고 그 주소를 해당 사이트(www.youtube.com/oembed, vimeo.com/api/oembed.json, soundcloud.com/oembed)에 보냅니다. 입력 창을 열 때 클립보드에 이 사이트들의 주소나 음원·영상 파일 주소가 있으면 주소 칸에 넣습니다. 클립보드의 다른 내용은 쓰거나 저장하지 않습니다.
 
 ## TONE3000 (Windows, macOS)
+
+배포한 설치 파일에는 이 기능이 꺼져 있습니다. 직접 빌드하면서 켰을 때만 아래 내용이 해당합니다.
 
 `TONE3000에서 찾기`를 열어 키를 넣기 전에는 접속하지 않습니다. 그 뒤에는 목록, 그림, 고른 톤의 파일을 TONE3000(tone3000.com)에서 받습니다. 이때 인터넷 주소(IP), 넣은 공개 키, 로그인 정보, 연 톤이 TONE3000에 전달되며 TONE3000의 개인정보 처리방침이 적용됩니다. 로그인은 웹 브라우저의 TONE3000 페이지에서 하며, Pedalo는 비밀번호를 받지 않습니다. 기타 소리, 프리셋, 사용 기록은 보내지 않습니다.
 
@@ -44,7 +48,7 @@ Pedalo는 개인정보를 수집하지 않으며, 개발자에게 어떤 정보�
 - 곡 순서, 앱에서 설치한 플러그인, 복원하기 전 상태의 백업
 - 연습 기능의 설정: 드럼 패턴, 볼륨, 빠르기
 - 최근에 연 곡의 파일 위치와 저장한 반복 구간
-- 잼트랙의 즐겨찾기, 최근에 연 트랙, 직접 추가한 트랙, 고른 스케일과 악기
+- 잼트랙의 즐겨찾기, 최근에 연 트랙, 직접 추가한 트랙, 고른 스케일과 악기. 파일로 추가한 트랙은 파일 위치
 - 나눈 트랙과 트랙 분리 모델
 
 녹음은 음악 폴더의 Pedalo 폴더에 저장합니다. iPhone과 iPad에서는 앱의 문서 폴더에, Android에서는 문서 폴더의 Pedalo 폴더에 저장합니다(Android 10 이하는 앱 안). Android에서 연 백킹트랙은 앱 안에 복사해 둡니다.
@@ -57,7 +61,7 @@ Pedalo는 개인정보를 수집하지 않으며, 개발자에게 어떤 정보�
 
 ## 프리셋이나 백업을 다른 사람에게 줄 때
 
-백업 파일에는 프리셋, 곡 순서, 마지막 세션, 잼트랙 즐겨찾기와 최근 트랙, 직접 추가한 트랙, 오디오·MIDI 장치 이름이 든 설정이 들어 있습니다. 직접 고른 위치에만 저장하며 어디에도 보내지 않습니다.
+백업 파일에는 프리셋, 곡 순서, 마지막 세션, 잼트랙 즐겨찾기와 최근 트랙, 직접 추가한 트랙(파일이면 그 위치), 오디오·MIDI 장치 이름이 든 설정이 들어 있습니다. 직접 고른 위치에만 저장하며 어디에도 보내지 않습니다.
 
 프리셋 파일에는 NAM·IR 파일의 전체 경로가 들어 있어, 컴퓨터 사용자 이름이나 폴더 이름이 보일 수 있습니다. 플러그인이 자기 상태에 무엇을 넣는지는 플러그인마다 다릅니다.
 
@@ -97,13 +101,17 @@ The installed Windows app asks GitHub (api.github.com) for the latest version nu
 
 When you press `Install` under `Get free plug-ins`, that plug-in is downloaded from its maker's release page on GitHub. Nothing is contacted before you press it. GitHub then receives connection data such as your IP address, and its privacy policy applies. `Page` opens the maker's page in your web browser.
 
-## Jam tracks (YouTube)
+## Jam tracks
 
-The list of jam tracks you add is kept on this computer only: looking through it or searching does not use the internet. When you play a track, YouTube's player (youtube-nocookie.com) opens in a web view inside the app. Google then receives data such as your IP address and which video you play, the player may store data such as cookies, and Google's privacy policy applies. On Windows this web data is kept in the Pedalo folder. Pedalo does not send your playing or recordings to YouTube. `Open on YouTube` opens your web browser or the YouTube app. Phones and tablets have no player inside the app.
+The list of jam tracks you add is kept on this computer only: looking through it or searching does not use the internet. When you play a YouTube track, YouTube's player (youtube-nocookie.com) opens in a web view inside the app. Google then receives data such as your IP address and which video you play, the player may store data such as cookies, and Google's privacy policy applies. On Windows this web data is kept in the Pedalo folder. Pedalo does not send your playing or recordings to YouTube. `Open on YouTube` opens your web browser or the YouTube app. Phones and tablets have no player inside the app.
 
-When you enter a YouTube link under `+ Add`, the address of that video is sent to YouTube (www.youtube.com/oembed) to fetch its title and channel. If the clipboard holds a YouTube link when the form opens, it is put into the link field. Anything else on the clipboard is neither used nor stored.
+Tracks on Vimeo and SoundCloud play in the players of these sites (player.vimeo.com, w.soundcloud.com); any other link is opened directly to play it. That site then receives connection data such as your IP address, and its privacy policy applies. Links that start with `http://` are not encrypted. Files on your computer are played on this computer only and are not sent anywhere.
+
+When you enter a link to YouTube, Vimeo or SoundCloud under `+ Add`, it is sent to that site (www.youtube.com/oembed, vimeo.com/api/oembed.json, soundcloud.com/oembed) to fetch its title and channel. If the clipboard holds such a link, or one to a sound or video file, when the form opens, it is put into the link field. Anything else on the clipboard is neither used nor stored.
 
 ## TONE3000 (Windows, macOS)
+
+This is turned off in the published installers. What follows applies only if you build Pedalo yourself with it turned on.
 
 Nothing is contacted until you open `Find on TONE3000` and enter a key. After that, lists, pictures and the files of tones you choose come from TONE3000 (tone3000.com). TONE3000 then receives your IP address, the publishable key you entered, your sign-in and which tones you open, and its privacy policy applies. You sign in on TONE3000's page in your web browser; Pedalo never receives your password. Your guitar sound, presets and usage are not sent.
 
@@ -119,7 +127,7 @@ To let you continue where you left off, the following is stored on this computer
 - Setlists, plug-ins installed from within the app, and a backup of what was there before restoring one
 - Settings of the practice tools: drum pattern, levels, tempo
 - The file locations of songs opened lately, and the loops saved with them
-- Jam tracks: favourites, those opened lately, and the chosen scale and instrument, and the tracks you added
+- Jam tracks: favourites, those opened lately, and the chosen scale and instrument, and the tracks you added (for files, where they are)
 - Separated tracks and the separation model
 
 Recordings go to the Pedalo folder in your music folder; on iPhone and iPad, to the app's documents folder; on Android, to the Pedalo folder in Documents (on Android 10 and older, inside the app). Backing tracks opened on Android are copied into the app.
@@ -132,7 +140,7 @@ This folder and your recordings stay when you uninstall the app. Delete it to re
 
 ## When you share a preset or a backup
 
-A backup contains your presets, setlists, last session, favourite, recent and added jam tracks, and the settings with the names of your audio and MIDI devices. It is saved only where you choose and isn't sent anywhere.
+A backup contains your presets, setlists, last session, favourite, recent and added jam tracks (for files, where they are), and the settings with the names of your audio and MIDI devices. It is saved only where you choose and isn't sent anywhere.
 
 Preset files contain the full paths of the NAM and IR files, which can reveal your user name on the computer or your folder names. What a plug-in puts into its own state differs from plug-in to plug-in.
 

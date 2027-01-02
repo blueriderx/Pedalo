@@ -570,6 +570,7 @@ struct PracticePanel::Page : juce::Component
     virtual int layout (int width) = 0;
     virtual void refresh() {}
     virtual juce::PopupMenu menu() { return {}; }
+    virtual bool drop (const juce::Array<juce::File>&) { return false; } // false: songs for the backing player
     int viewHeight = 0; // what can be seen of it without scrolling; set before layout()
     void resized() override { layout (getWidth()); }
     template <typename... C>
@@ -583,5 +584,5 @@ struct PracticePanel::Page : juce::Component
 std::unique_ptr<PracticePanel::Page> makeRecordingPage (PracticeHost&);
 std::unique_ptr<PracticePanel::Page> makeBackingPage (PracticeHost&);
 std::unique_ptr<PracticePanel::Page> makeLooperPage (PracticeHost&);
-/** Backing tracks on YouTube, with a fretboard for their keys. */
+/** Backing tracks from the web and from files, with a fretboard for their keys. */
 std::unique_ptr<PracticePanel::Page> makeJamPage (PracticeHost&);
