@@ -90,7 +90,7 @@ bool Recorder::open (File& f, const juce::String& name, int channels, int skip, 
     return true;
 }
 
-bool Recorder::start (const juce::File& folder, int latencySamples, int chainLatencySamples, juce::String& error)
+bool Recorder::start (const juce::File& folder, int latencySamples, int chainLatencySamples, juce::String& error, bool wait)
 {
     if (active)
         return true;
@@ -115,6 +115,7 @@ bool Recorder::start (const juce::File& folder, int latencySamples, int chainLat
         backing = {};
         return false;
     }
+    waiting = wait;
     active = true;
     return true;
 }
@@ -133,6 +134,17 @@ void Recorder::stop (std::function<void (juce::String)> done)
     guitar = {};
     di = {};
     backing = {}; // each writes out what it still holds
+    if (waiting.exchange (false)) // nothing was recorded
+    {
+        for (auto* name : { "Guitar.wav", "DI.wav", "Backing.wav" })
+            take.getChildFile (name).deleteFile();
+        if (take.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+            take.deleteFile();
+        cut = false;
+        if (done)
+            done ({});
+        return;
+    }
     if (! heardBacking)
         take.getChildFile ("Backing.wav").deleteFile();
 
@@ -200,7 +212,7 @@ bool Recorder::process (const float* guitarL, const float* guitarR, const float*
 {
     busy = true;
     auto first = false;
-    if (active.load() && ! cut.load (std::memory_order_relaxed) && ! failure->load (std::memory_order_relaxed))
+    if (active.load() && ! waiting.load() && ! cut.load (std::memory_order_relaxed) && ! failure->load (std::memory_order_relaxed))
     {
         auto* d = dryCopy.getWritePointer (0);
         for (int i = 0; i < n; ++i)
@@ -226,4 +238,78 @@ bool Recorder::process (const float* guitarL, const float* guitarR, const float*
     }
     busy = false;
     return first;
+}
+
+juce::String Recorder::punch (const juce::File& old, const juce::File& fresh, const juce::File& result, int channels, double freshAt, double from, double& to)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> was (formats.createReaderFor (old)), now (formats.createReaderFor (fresh));
+    for (const auto& [reader, file] : { std::pair { was.get(), old }, std::pair { now.get(), fresh } })
+        if (reader == nullptr || reader->sampleRate <= 0)
+            return tr (u8"열 수 없는 파일입니다: ", u8"Can't open this file: ") + file.getFileName();
+
+    // Everything in frames of the new recording; the result begins with the earlier of the old take and the part
+    const auto sr = now->sampleRate;
+    const auto frames = [sr] (double seconds) { return (juce::int64) std::llround (seconds * sr); };
+    const auto lead = juce::jmax ((juce::int64) 0, -frames (from)); // the part begins before the old take
+    const auto oldEnd = lead + (juce::int64) std::ceil ((double) was->lengthInSamples * sr / was->sampleRate);
+    const auto freshStart = lead + frames (freshAt), freshEnd = freshStart + now->lengthInSamples;
+    const auto a = juce::jmax (freshStart, lead + frames (from));
+    auto fade = juce::jmax ((juce::int64) 1, frames (punchFade));
+    const auto b = juce::jmin (lead + frames (to), freshEnd - fade);
+    to = (double) (b - lead) / sr;
+    if (b <= a)
+        return {};
+    fade = juce::jmin (fade, b - a);
+    const auto in = juce::jmax (freshStart, a - fade); // without room before the part (after a count-in) the fade is in it, and brief
+    const auto fadeIn = juce::jmax (a - in, juce::jmin (fade, frames (0.003))), total = juce::jmax (oldEnd, b + fade);
+
+    result.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream = result.createOutputStream();
+    auto writer = stream == nullptr ? nullptr
+                : juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (channels).withBitsPerSample (24));
+    if (writer == nullptr)
+        return tr (u8"파일을 쓸 수 없습니다: ", u8"Can't write the file: ") + result.getFullPathName();
+
+    constexpr int chunk = 1 << 14;
+    juce::AudioFormatReaderSource source (was.get(), false);
+    juce::ResamplingAudioSource resampler (&source, false, 2);
+    const auto same = juce::exactlyEqual (was->sampleRate, sr); // then the samples stay as they are
+    resampler.setResamplingRatio (was->sampleRate / sr);
+    resampler.prepareToPlay (chunk, sr);
+    juce::AudioBuffer<float> x (2, chunk), y (2, chunk);
+    for (juce::int64 at = 0; at < total; at += chunk)
+    {
+        const auto n = (int) juce::jmin ((juce::int64) chunk, total - at);
+        x.clear();
+        y.clear();
+        if (const auto skip = (int) juce::jlimit ((juce::int64) 0, (juce::int64) n, lead - at); skip < n)
+        {
+            if (same)
+                was->read (&x, skip, n - skip, at + skip - lead, true, true); // reads past the end give silence
+            else
+                resampler.getNextAudioBlock (juce::AudioSourceChannelInfo (&x, skip, n - skip));
+        }
+        if (at + n > in && at < b + fade)
+            now->read (&y, 0, n, at - freshStart, true, true);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto f = at + i;
+            if (f < in || f >= b + fade)
+                continue;
+            // Two performances don't match in phase: with these curves their sum stays as loud
+            const auto share = f < in + fadeIn ? (float) (f - in + 1) / (float) (fadeIn + 1) : f >= b ? 1 - (float) (f - b + 1) / (float) (fade + 1) : 1.0f;
+            const auto angle = share * juce::MathConstants<float>::halfPi;
+            const auto fresher = share >= 1 ? 1.0f : std::sin (angle), older = share >= 1 ? 0.0f : std::cos (angle);
+            for (int ch = 0; ch < 2; ++ch)
+                x.setSample (ch, i, x.getSample (ch, i) * older + y.getSample (ch, i) * fresher);
+        }
+        if (channels == 1)
+            for (int i = 0; i < n; ++i)
+                x.setSample (0, i, 0.5f * (x.getSample (0, i) + x.getSample (1, i)));
+        if (! writer->writeFromAudioSampleBuffer (x, 0, n))
+            return tr (u8"파일을 쓰다 실패했습니다. 디스크 공간을 확인하세요.", u8"Writing the file failed. Check the free disk space.");
+    }
+    return {};
 }

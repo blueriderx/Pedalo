@@ -1,10 +1,15 @@
 // Metronome, drum machine, backing tracks, looper and recorder.
 #include "Harness.h"
+#include "session/Session.h" // before windows.h, whose macros it trips over
 #include "Platform.h"
 #include "engine/Engine.h"
 #include "engine/PitchDetector.h"
+#include "practice/JamTracks.h"
+#include "practice/SongBook.h"
+#include <PedaloData.h>
 #include <chrono>
 #include <set>
+#include <thread>
 
 namespace
 {
@@ -445,6 +450,198 @@ void testLooper()
     p.rhythm.stop();
 }
 
+void testLooperMore()
+{
+    std::atomic<float> bpm { 120 };
+    Practice p (bpm);
+    p.prepare ({ sr, block });
+    auto& looper = p.looper;
+    const auto a = noise ((int) sr, 0.3f, 7), b = noise ((int) sr, 0.3f, 8);
+    const Signal silence ((size_t) sr);
+    check (! looper.canCopy() && looper.overview (10).size() <= 10, "An empty looper has nothing to copy");
+    looper.press();
+    play (p, (int) sr, &a);
+    looper.press();
+    play (p, (int) sr, &silence);
+    looper.press();
+    play (p, (int) sr, &b);
+    looper.press();
+    auto both = a;
+    for (size_t i = 0; i < both.size(); ++i)
+        both[i] += b[i];
+    play (p, (int) sr, &silence);
+    check (looper.layers() == 2 && looper.canUndo() && ! looper.canRedo(), "Looper: two layers after an overdub");
+    looper.undo();
+    play (p, (int) sr, &silence);
+    check (looper.layers() == 1 && looper.canRedo() && maxDifference (play (p, (int) sr, &silence), a) < 1e-6, "Looper: one after Undo");
+    looper.redo();
+    play (p, (int) sr, &silence);
+    check (looper.layers() == 2 && looper.canUndo() && ! looper.canRedo() && maxDifference (play (p, (int) sr, &silence), both) < 1e-6, "Looper: Redo puts the overdub back in");
+    for (int k = 0; k < 20; ++k)
+    {
+        k % 2 == 0 ? looper.undo() : looper.redo();
+        play (p, 64 * (1 + k % 3), &silence); // before the last one is worked off
+    }
+    const auto at = (int) std::llround (looper.position() * sr);
+    play (p, (int) sr * 2 - at, &silence); // to the start of the loop
+    check (at > 0 && maxDifference (play (p, (int) sr, &silence), both) < 1e-5, "Looper: undone and redone in a hurry, it is the same loop");
+    check (looper.canCopy(), "Looper: the loop can be copied while it plays");
+    const auto copy = looper.copy();
+    auto off = 0.0f;
+    for (int i = 0; i < copy.getNumSamples(); ++i)
+        off = juce::jmax (off, std::abs (copy.getSample (0, i) - both[(size_t) i]));
+    check (copy.getNumSamples() == (int) sr && off < 1e-5f, "Looper: ... and the copy is the loop");
+    const auto peaks = looper.overview (50);
+    check (peaks.size() == 50 && *std::max_element (peaks.begin(), peaks.end()) > 0.25f, "Looper: its peaks can be drawn");
+    looper.clear();
+    play (p, block, &silence);
+
+    // Waiting for the first note
+    looper.autoStart = true;
+    looper.thresholdDb = -40;
+    looper.press();
+    play (p, (int) sr, &silence);
+    check (looper.state() == Looper::State::armed, "Looper: armed, it waits");
+    auto quiet = noise (4800, 0.001f, 3);
+    play (p, 4800, &quiet);
+    check (looper.state() == Looper::State::armed, "Looper: ... through noise");
+    Signal late ((size_t) sr);
+    std::copy (a.begin(), a.begin() + 24000, late.begin() + 24000);
+    play (p, (int) sr, &late);
+    check (looper.state() == Looper::State::recording, "Looper: ... and records from the first note");
+    looper.press();
+    play (p, block, &silence);
+    checkNear (looper.length(), 0.5, 0.02, "Looper: the wait is not in the loop (s)");
+    looper.clear();
+    play (p, block, &silence);
+    looper.press();
+    play (p, block, &silence);
+    looper.press(); // without waiting any longer
+    play (p, block, &silence);
+    check (looper.state() == Looper::State::recording, "Looper: a second press starts at once");
+    looper.clear();
+    play (p, block, &silence);
+    looper.press();
+    play (p, block, &silence);
+    looper.stop();
+    play (p, block, &silence);
+    check (looper.state() == Looper::State::empty, "Looper: Stop ends the wait");
+}
+
+void testJamTracks (TempFolder& t)
+{
+    const auto file = t.folder.getChildFile ("jamtracks.xml");
+    JamTracks jam (file);
+    check (jam.tracks.empty() && jam.matching ({}).empty(), "Jam tracks: the app brings none of its own");
+    const auto idOf = [] (int i) { return "testVideo" + juce::String (i).paddedLeft ('0', 2); };
+    for (int i = 0; i < 48; ++i)
+        jam.add ({ idOf (47 - i), (i % 3 == 0 ? "Slow jam " : "Groove ") + juce::String (i), "Channel " + juce::String (i % 5), i % 4 == 0 ? "Am" : i % 4 == 1 ? "Bb" : i % 4 == 2 ? "D dorian" : "", i % 6 == 0 ? 0 : 50 + i * 3, { i % 3 == 0 ? 0 : 9 + i % 3 } });
+    check (jam.tracks.size() == 48 && jam.tracks[0].id == idOf (0), "Jam tracks: the newest is in front");
+
+    JamTracks::Filter f;
+    const auto all = jam.matching (f).size();
+    auto agree = all == jam.tracks.size();
+    for (int facet = 0; facet < JamTracks::numFacets; ++facet)
+    {
+        const auto options = jam.options (f, (JamTracks::Facet) facet);
+        agree = agree && options.size() > 1;
+        for (size_t i = 0; i < juce::jmin ((size_t) 12, options.size()); ++i)
+        {
+            auto g = f;
+            g.chosen[(size_t) facet] = options[i].value;
+            agree = agree && (int) jam.matching (g).size() == options[i].count && options[i].count > 0;
+        }
+    }
+    check (agree, "Jam tracks: every choice leaves as many as it says");
+    f.search = "  MINOR  blues slow ";
+    const auto one = jam.matching (f);
+    f.search = "slow blues minor";
+    check (! one.empty() && one == jam.matching (f), "Jam tracks: words are found in any order (" + juce::String (one.size()) + ")");
+
+    jam.toggleFavourite (jam.tracks[5].id);
+    jam.toggleFavourite (jam.tracks[9].id);
+    jam.toggleFavourite (jam.tracks[5].id);
+    for (int i = 0; i < 40; ++i)
+        jam.noteRecent (jam.tracks[(size_t) i].id);
+    jam.noteRecent (jam.tracks[20].id);
+    jam.volume = 40;
+    jam.scale = music::dorian;
+    jam.instrument = 2;
+    jam.tuning = 1;
+    jam.save();
+    {
+        JamTracks again (file);
+        check (again.matching ({ JamTracks::View::favourites }) == std::vector<int> { 9 } && again.matching ({ JamTracks::View::recent }).size() == 30 && again.matching ({ JamTracks::View::recent })[0] == 20
+                   && again.volume == 40 && again.scale == music::dorian && again.instrument == 2 && again.tuning == 1, "Jam tracks: stars, recent ones and choices are kept");
+    }
+    file.replaceWithText ("<JAMTRACKS favourites=\"../../x testVideo01 javascript:\" scale=\"99\" root=\"-4\" instrument=\"7\" tuning=\"88\" volume=\"900\"><TRACK id=\"testVideo01\" name=\"ok\"/><TRACK id=\"&quot;&gt;&lt;script&gt;\" name=\"x\"/><TRACK id=\"testVideo02\"/></JAMTRACKS>");
+    JamTracks odd (file);
+    check (odd.tracks.size() == 1 && odd.matching ({ JamTracks::View::favourites }).size() == 1 && odd.scale < (int) music::scales().size() && odd.root == 0 && odd.volume == 100 && odd.tuning < (int) music::instruments()[(size_t) odd.instrument].tunings.size(), "Jam tracks: a damaged file does no harm");
+    // The player's own
+    {
+        for (auto* link : { "https://www.youtube.com/watch?v=abcDEF_-123", "youtu.be/abcDEF_-123?si=x", "https://m.youtube.com/watch?app=desktop&v=abcDEF_-123&t=30s", "https://www.youtube.com/shorts/abcDEF_-123",
+                            "look: https://youtube.com/embed/abcDEF_-123", "  abcDEF_-123 ", "https://music.youtube.com/watch?v=abcDEF_-123" })
+            check (JamTracks::videoIdIn (link) == "abcDEF_-123", juce::String ("Own jam tracks: the video in ") + link);
+        for (auto* link : { "", "hello", "https://example.com/watch?v=abcDEF_-123", "https://notyoutube.com/watch?v=abcDEF_-123", "https://youtu.be/abcDEF_-1234", "https://www.youtube.com/playlist?list=abcDEF_-123", "abc DEF_-123" })
+            check (JamTracks::videoIdIn (link).isEmpty(), juce::String ("Own jam tracks: no video in \"") + link + "\"");
+        struct Title { const char* text; const char* key; int bpm; };
+        for (auto& x : { Title { "Slow Blues Backing Track in A minor (60 bpm)", "Am", 60 }, { "Funk Rock Guitar Backing Track Jam in Em", "Em", 0 }, { "Bb Major Ballad 72BPM", "Bb", 72 }, { "Dorian groove - D Dorian | 110 BPM", "D dorian", 110 },
+                         { "Blues in the key of G", "G", 0 }, { "C# minor Metal", "C#m", 0 }, { "F sharp minor jam", "F#m", 0 }, { "A major headache", "A", 0 }, { "Have a minor groove", "", 0 }, { "A Groove Jam 2024", "", 0 } })
+        {
+            const auto d = JamTracks::readTitle (x.text);
+            check (d.key == x.key && d.bpm == x.bpm, juce::String ("Own jam tracks: \"") + x.text + "\" is in " + (d.key.isEmpty() ? juce::String ("no known key") : d.key) + ", " + juce::String (d.bpm) + " BPM");
+        }
+        check (JamTracks::readTitle ("Blues Rock Backing Track").styles == std::vector<int> { 2 } && JamTracks::readTitle ("Funk / Soul Jam").styles == (std::vector<int> { 7, 8 }), "Own jam tracks: styles from the title");
+
+        const auto own = t.folder.getChildFile ("own.xml");
+        JamTracks mine (own);
+        mine.add ({ "testVideo01", "First", {}, {}, 0, {} });
+        const auto before = mine.tracks.size();
+        const auto korean = juce::String (u8"내 <블루스> & \"잼\"");
+        check (mine.add ({ "abcDEF_-123", korean, juce::String (u8"채널"), "Bbm", 72, { 0 } }) && mine.tracks.size() == before + 1 && mine.tracks[0].id == "abcDEF_-123", "Own jam tracks: one is added");
+        check (! mine.add ({ "testVideo01", "x", {}, {}, 0, {} }) && ! mine.add ({ "short", "x", {}, {}, 0, {} }) && ! mine.add ({ "abcDEF_-124", "  ", {}, {}, 0, {} }), "Own jam tracks: not one that is there, without a video or without a title");
+        mine.toggleFavourite ("abcDEF_-123");
+        JamTracks again (own);
+        const auto* x = again.find ("abcDEF_-123");
+        check (x != nullptr && x->name == korean && x->keyName() == "Bb minor" && x->bpm == 72 && x->styles == std::vector<int> { 0 } && again.channels[x->channel] == juce::String (u8"채널") && again.isFavourite (x->id), "Own jam tracks: kept with everything");
+        check (again.matching ({ JamTracks::View::all, juce::String (u8"블루스") }).size() == 1 && again.matching ({ JamTracks::View::all, "bbm" }).size() == 1, "Own jam tracks: searched");
+        again.change ({ "abcDEF_-123", "Changed", {}, "nonsense", 0, { 99, 1, 1 } });
+        check (again.tracks.size() == before + 1 && again.find ("abcDEF_-123")->name == "Changed" && ! again.find ("abcDEF_-123")->key && again.find ("abcDEF_-123")->styles == std::vector<int> { 1 } && again.matching ({ JamTracks::View::all, "changed" }).size() == 1, "Own jam tracks: changed");
+        again.remove ("abcDEF_-123");
+        check (again.tracks.size() == before && ! again.isFavourite ("abcDEF_-123") && JamTracks (own).tracks.size() == before, "Own jam tracks: deleted");
+
+        check (! again.change ({ "abcDEF_-999", "x", {}, {}, 0, {} }), "Own jam tracks: one that isn't there can't be changed");
+    }
+
+    // Scales
+    const auto notes = [] (int root, int scale) { juce::StringArray n; for (auto s : music::scales()[(size_t) scale].steps) n.add (music::noteName (root + s, music::usesFlats (root, scale))); return n.joinIntoString (" "); };
+    check (notes (11, music::majorPentatonic) == "B C# D# F# G#" && notes (9, music::minorPentatonic) == "A C D E G" && notes (0, music::minorPentatonic) == "C Eb F G Bb" && notes (5, music::major) == "F G A Bb C D E"
+               && notes (2, music::dorian) == "D E F G A B C" && notes (10, music::mixolydian) == "Bb C D Eb F G Ab" && notes (4, music::harmonicMinor) == "E F# G A B C D#",
+           "Scales: notes and their names: " + notes (11, music::majorPentatonic) + " / " + notes (0, music::minorPentatonic));
+    check (music::parseKey ("Bbm")->root == 10 && music::parseKey ("F# dorian")->mode == music::Mode::dorian && ! music::parseKey ("H") && ! music::parseKey ("") && ! music::parseKey ("Cx"), "Scales: keys are read");
+}
+
+void testSongBook (TempFolder& t)
+{
+    const auto file = t.folder.getChildFile ("songs.xml");
+    const auto song = [&t] (int i) { return juce::Array<juce::File> { t.folder.getChildFile (juce::String (u8"노래 ") + juce::String (i) + ".wav") }; };
+    {
+        SongBook book (file);
+        for (int i = 0; i < 25; ++i)
+            book.opened (song (i));
+        book.addPart (song (20), { "b", 5, 9 });
+        book.addPart (song (20), { "a", 1, 2 });
+        book.addPart (song (20), { "backwards", 4, 3 });
+        book.addPart (song (1), { "forgotten", 1, 2 });
+        book.opened (song (20));
+    }
+    SongBook book (file);
+    check (book.songs().size() == SongBook::mostSongs && book.find (song (20)) == &book.songs()[0] && book.find (song (1)) == nullptr, "Songs: the last ones are kept, newest first");
+    check (book.songs()[0].parts.size() == 2 && book.songs()[0].parts[0].name == "a", "Songs: with their loops, in order");
+    book.removePart (song (20), 0);
+    check (SongBook (file).songs()[0].parts.size() == 1, "Songs: a loop can be deleted");
+}
+
 void testRecorder (TempFolder& t)
 {
     Engine e;
@@ -518,6 +715,355 @@ void testRecorder (TempFolder& t)
     e.stop();
 }
 
+/** Runs the tools in blocks of `size`, adding what was heard. */
+Signal playIn (Practice& p, const Signal& guitar, size_t from, size_t n, size_t size)
+{
+    Signal l (guitar.begin() + (std::ptrdiff_t) from, guitar.begin() + (std::ptrdiff_t) (from + n)), r = l;
+    for (size_t pos = 0; pos < n; pos += size)
+        p.process (l.data() + pos, r.data() + pos, nullptr, (int) juce::jmin (size, n - pos));
+    return l;
+}
+
+void testCountIn (TempFolder& t)
+{
+    // Every sample of this guitar is a different number, so what a take begins with tells when it began
+    const auto guitar = noise ((int) sr * 14, 0.2f, 21);
+    const auto beganAt = [&] (const Signal& take) -> int
+    {
+        for (size_t i = 0; take.size() > 64 && i + 64 < guitar.size(); ++i)
+            if (std::abs (guitar[i] - take[0]) < 1e-6f && std::abs (guitar[i + 1] - take[1]) < 1e-6f && std::abs (guitar[i + 63] - take[63]) < 1e-6f)
+                return (int) i;
+        return -1;
+    };
+    const auto loopOf = [] (Practice& p)
+    {
+        const auto b = p.looper.copy();
+        return b.getNumSamples() == 0 ? Signal() : Signal (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+    };
+    const auto clicksIn = [&] (const Signal& heard, size_t from)
+    {
+        auto x = heard;
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = std::abs (x[i] - guitar[from + i]) < 1e-6f ? 0.0f : 1.0f;
+        std::vector<int> starts;
+        for (int i = 0, last = -9999; i < (int) x.size(); ++i)
+            if (x[(size_t) i] != 0)
+            {
+                if (i - last > 3000)
+                    starts.push_back (i);
+                last = i;
+            }
+        return starts;
+    };
+
+    for (const size_t size : { (size_t) 64, (size_t) 441, (size_t) 1024 })
+    {
+        std::atomic<float> bpm { 97 };
+        Practice p (bpm);
+        p.prepare ({ sr, 1024 });
+        p.countInBars = 2;
+        p.pressLooper (97);
+        check (p.isCounting (Practice::looperTake) && p.isActive() && p.looper.state() == Looper::State::empty, "Count-in: the looper waits");
+        const auto heard = playIn (p, guitar, 0, (size_t) sr * 6, size);
+        const auto beat = 60 * sr / 97;
+        const auto clicks = clicksIn (heard, 0);
+        auto exact = clicks.size() == 8;
+        for (size_t k = 0; exact && k < 8; ++k)
+            exact = clicks[k] == (int) std::floor ((double) k * beat + 1e-6);
+        check (exact, "Count-in: two bars are eight clicks, each in its sample, in blocks of " + juce::String (size) + ": " + list (clicks, 9));
+        check (! p.isCounting() && p.looper.state() == Looper::State::recording, "... then the looper records");
+        p.pressLooper (97);
+        playIn (p, guitar, 0, size, size);
+        const auto at = beganAt (loopOf (p));
+        check (at == (int) std::floor (8 * beat + 1e-6), "... from the sample of the ninth beat on, with no click in the loop: " + juce::String (at) + " of " + str (8 * beat));
+    }
+
+    // Along with a rhythm: from its bar line, on its beats, however it swings and whenever one presses
+    auto right = 0, tries = 0;
+    juce::StringArray wrong;
+    for (const auto* id : { "click-8ths", "click", "rock" })
+        for (const auto tempo : { 83.0f, 120.0f, 171.3f, 300.0f })
+            for (const size_t before : { (size_t) 64, (size_t) 10048, (size_t) 31040 })
+            {
+                std::atomic<float> bpm { tempo };
+                Practice p (bpm);
+                p.prepare ({ sr, 512 });
+                auto pattern = builtIn (id);
+                pattern.swing = 0.7f;
+                p.rhythm.setPattern (pattern);
+                p.rhythm.gainDb = -60; // out of the way
+                p.rhythm.start();
+                p.countInBars = 1;
+                playIn (p, guitar, 0, before, 64);
+                p.pressLooper (55); // not this tempo: the rhythm's
+                playIn (p, guitar, before, (size_t) sr * 9 - before, 448);
+                p.pressLooper (55);
+                playIn (p, guitar, 0, 448, 448);
+                const auto bar = 60 * sr / tempo * pattern.beatsPerBar;
+                const auto expected = (int) std::floor ((std::ceil ((double) before / bar) + 1) * bar + 1e-3);
+                const auto at = beganAt (loopOf (p));
+                ++tries;
+                if (std::abs (at - expected) <= 1 && p.looper.bars() > 0)
+                    ++right;
+                else
+                    wrong.add (juce::String (id) + " " + str (tempo) + " +" + juce::String (before) + ": " + juce::String (at) + " not " + juce::String (expected));
+            }
+    check (right == tries, "Count-in: with the rhythm running, takes begin on its bar line (" + juce::String (right) + " of " + juce::String (tries) + ") " + wrong.joinIntoString ("; "));
+
+    // A take with a song, and a marked part of it
+    std::atomic<float> bpm { 120 };
+    Practice p (bpm);
+    p.prepare ({ sr, 512 });
+    Signal song ((size_t) sr * 6);
+    for (size_t i = 0; i < song.size(); ++i)
+        song[i] = (float) (i % 30000) / 65536.0f;
+    writeWav (t.folder.getChildFile ("counted.wav"), song, song, 24);
+    loadSong (p.player, { t.folder.getChildFile ("counted.wav") });
+    p.countInBars = 1;
+    p.player.seek (1);
+    playIn (p, guitar, 0, 512, 512);
+    const auto folder = t.folder.getChildFile ("counted take");
+    juce::String error, done = "pending";
+    p.player.beginTake (0, true);
+    check (p.recorder.start (folder, 0, 0, error, true) && p.recorder.isRecording() && p.recorder.isWaiting() && ! p.player.isPlaying(), "Count-in: the take waits, and so does the song");
+    p.countIn (Practice::recorderTake, 120);
+    playIn (p, guitar, 0, (size_t) sr * 3, 448);
+    check (! p.recorder.isWaiting() && p.player.isPlaying(), "... and both begin");
+    p.player.endTake();
+    p.recorder.stop ([&] (juce::String e) { done = e; });
+    pumpUntil ([&] { return done != "pending"; });
+    const auto g = readWav (folder.getChildFile ("Guitar.wav")), b = readWav (folder.getChildFile ("Backing.wav"));
+    check (g.l.size() == 48000 && beganAt (g.l) == 96000, "Count-in: the take begins a bar later, to the sample (" + juce::String (beganAt (g.l)) + ")");
+    const Signal part (song.begin() + 48000, song.begin() + 96000);
+    check (b.l.size() == 48000 && maxDifference (b.l, part) < 1e-4, "... with the song from where it stood, and no click in Backing.wav (" + str (maxDifference (b.l, part), 6) + ")");
+    checkNear (p.takeStart.load(), 1, 1e-6, "... which is noted as the take's place");
+
+    p.player.setLoop (2, 3);
+    p.player.seek (2);
+    p.countIn (Practice::songLoop, 120);
+    const auto heard = playIn (p, guitar, 0, (size_t) sr * 5 / 2, 448);
+    Signal looped ((size_t) sr / 4), expected (looped.size());
+    for (size_t i = 0; i < looped.size(); ++i)
+    {
+        looped[i] = heard[96000 + i] - guitar[96000 + i];
+        expected[i] = song[96000 + i];
+    }
+    check (p.player.isPlaying() && maxDifference (looped, expected) < 0.01, "Count-in: a marked part starts at its first sample after the last beat (" + str (maxDifference (looped, expected), 4) + ")");
+    p.player.pause();
+
+    // Second thoughts
+    const auto none = t.folder.getChildFile ("no take");
+    p.recorder.start (none, 0, 0, error, true);
+    p.countIn (Practice::recorderTake, 120);
+    p.pressLooper (120);
+    playIn (p, guitar, 0, 48000, 448);
+    check (p.countedBeat() == 2 + (48000 > 24000 * 2 ? 1 : 0) && p.isCounting (Practice::looperTake) && p.isCounting (Practice::recorderTake), "Count-in: two things can wait for one count, at beat " + juce::String (p.countedBeat()));
+    check (p.cancelCount (Practice::recorderTake) && ! p.cancelCount (Practice::recorderTake) && p.recorder.isWaiting(), "... and one of them can be cancelled, once");
+    done = "pending";
+    p.recorder.stop ([&] (juce::String e) { done = e; });
+    check (done.isEmpty() && ! none.exists() && ! p.recorder.isRecording() && ! p.recorder.isWaiting(), "... which leaves no files");
+    playIn (p, guitar, 48000, 48000 + 448, 448);
+    check (p.looper.state() == Looper::State::recording && ! p.recorder.isRecording(), "... while the other starts");
+    p.looper.clear();
+    playIn (p, guitar, 0, 448, 448);
+    p.pressLooper (120);
+    playIn (p, guitar, 0, 30000, 448);
+    p.pressLooper (120);
+    playIn (p, guitar, 0, 448, 448);
+    p.pressLooper (120);
+    playIn (p, guitar, 0, 90000, 448);
+    check (p.isCounting() && p.looper.state() == Looper::State::empty, "A press while it counts cancels; the next one counts from the start");
+    p.prepare ({ 44100, 512 });
+    check (! p.isCounting(), "Another device ends the count");
+    p.countInBars = 0;
+    p.pressLooper (120);
+    playIn (p, guitar, 0, 448, 448);
+    check (p.looper.state() == Looper::State::recording, "Without a count-in it starts at once");
+    p.looper.clear();
+    p.countInBars = 1;
+    p.looper.autoStart = true;
+    p.pressLooper (120);
+    playIn (p, Signal (448), 0, 448, 448);
+    check (! p.isCounting() && p.looper.state() == Looper::State::armed, "Waiting for the first note needs no count-in");
+}
+
+void testPunch (TempFolder& t)
+{
+    const auto file = [&] (const char* name) { return t.folder.getChildFile (name); };
+    const auto old = quantised (noise (48000, 0.3f, 41)), fresh = quantised (noise (30000, 0.3f, 42));
+    writeWav (file ("old.wav"), old, old, 24);
+    writeWav (file ("fresh.wav"), fresh, fresh, 24);
+    const auto load = [&] { std::vector<float> x; Player::readMono (file ("joined.wav"), sr, x); return x; };
+    const auto off = [] (const Signal& a, size_t i, const Signal& b, size_t j, size_t n) { float d = 0; for (size_t k = 0; k < n; ++k) d = juce::jmax (d, std::abs (a[i + k] - b[j + k])); return d; };
+    const auto power = [] (const Signal& a, size_t i, size_t n) { double sum = 0; for (size_t k = 0; k < n; ++k) sum += a[i + k] * a[i + k]; return std::sqrt (sum / (double) n); };
+    constexpr size_t fade = 480;
+
+    auto to = 0.5;
+    auto error = Recorder::punch (file ("old.wav"), file ("fresh.wav"), file ("joined.wav"), 2, 0.1, 0.25, to);
+    auto x = load();
+    check (error.isEmpty() && x.size() == old.size() && to == 0.5, "Punch-in: the take stays as long as it was " + error);
+    check (off (x, 0, old, 0, 12000 - fade) < 1e-6f && off (x, 24000 + fade, old, 24000 + fade, 24000 - fade) < 1e-6f, "... and around the part as it was, sample for sample");
+    check (off (x, 12000, fresh, 12000 - 4800, 12000) < 1e-6f, "... the part is the new recording, where it was played");
+    checkNear (power (x, 12000 - fade, fade) / power (old, 0, 48000), 1, 0.1, "... and neither joint is louder or softer");
+    checkNear (power (x, 24000, fade) / power (old, 0, 48000), 1, 0.1, "... nor the other");
+
+    to = 1.6; // past the end of both: as far as was played
+    error = Recorder::punch (file ("old.wav"), file ("fresh.wav"), file ("joined.wav"), 1, 0.9, 0.95, to);
+    x = load();
+    check (error.isEmpty() && x.size() == 43200 + 30000 && std::abs (to - (73200 - 480) / sr) < 1e-9 && off (x, 45600, fresh, 2400, 27000) < 1e-6f, "Punch-in: a take can grow at its end, and a part that ended early is kept");
+    to = 0.2; // before its start
+    error = Recorder::punch (file ("old.wav"), file ("fresh.wav"), file ("joined.wav"), 2, -0.3, -0.2, to);
+    x = load();
+    check (error.isEmpty() && x.size() == 48000 + 9600 && off (x, 9600 + 9600 + fade, old, 9600 + fade, 30000) < 1e-6f && off (x, 0, fresh, 4800, 19000) < 1e-6f, "... and at its start");
+    file ("joined.wav").deleteFile();
+    to = 0.9;
+    check (Recorder::punch (file ("old.wav"), file ("fresh.wav"), file ("joined.wav"), 2, 0.1, 0.8, to).isEmpty() && to < 0.8 && ! file ("joined.wav").existsAsFile(), "Punch-in: stopped before the part, nothing is written");
+    check (Recorder::punch (file ("none.wav"), file ("fresh.wav"), file ("joined.wav"), 2, 0, 0.1, to).isNotEmpty(), "... and a take that is gone gives an error");
+
+    // An old take at another sample rate
+    const auto tone = sine (440, 44100, 44100, 0.3f);
+    {
+        std::unique_ptr<juce::OutputStream> stream = file ("slow.wav").createOutputStream();
+        auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100).withNumChannels (1).withBitsPerSample (24));
+        const float* ch[] { tone.data() };
+        writer->writeFromFloatArrays (ch, 1, (int) tone.size());
+    }
+    to = 0.5;
+    error = Recorder::punch (file ("slow.wav"), file ("fresh.wav"), file ("joined.wav"), 1, 0.1, 0.25, to);
+    x = load();
+    const auto wanted = sine (440, sr, 48000, 0.3f);
+    check (error.isEmpty() && x.size() == 48000 && off (x, 30000, wanted, 30000, 17000) < 0.02f && off (x, 12000, fresh, 7200, 12000) < 1e-6f, "Punch-in: a take made at another sample rate keeps its pitch and place (" + str (off (x, 30000, wanted, 30000, 17000), 4) + ")");
+}
+
+void testReamp (TempFolder& t)
+{
+    Engine e;
+    e.start ({ sr, block });
+    auto& p = e.practice;
+    const auto silence = Signal ((size_t) sr * 3, 0.0f);
+    writeWav (t.folder.getChildFile ("reamp song.wav"), silence, silence);
+    loadSong (p.player, { t.folder.getChildFile ("reamp song.wav") });
+    const auto live = noise ((int) sr * 3, 0.3f, 31); // what is plugged in meanwhile, which mustn't be heard
+    Signal dry ((size_t) sr);
+    for (size_t i = 0; i < dry.size(); ++i) // plucked notes
+        dry[i] = 0.25f * (float) (std::sin ((double) i * 0.0288) * std::exp (-(double) (i % 12000) / 5000.0));
+    writeWav (t.folder.getChildFile ("DI.wav"), dry, dry, 24);
+    const auto wait = [&] (const std::function<void (std::function<void (juce::String)>)>& start)
+    {
+        juce::String error = "pending";
+        start ([&] (juce::String x) { error = x; });
+        pumpUntil ([&] { return error != "pending"; });
+        return error;
+    };
+    const auto onLane = [&] (double at, float speed)
+    {
+        const auto error = wait ([&] (auto done) { p.player.loadTake (0, t.folder.getChildFile ("DI.wav"), at, speed, done); });
+        return error + wait ([&] (auto done) { p.player.reamp (0, t.folder.getChildFile ("DI.wav"), done); });
+    };
+    const auto from = [&] (double seconds, size_t n)
+    {
+        p.player.pause();
+        p.player.seek (seconds);
+        run (e, Signal ((size_t) sr / 2), block); // what was there rings out
+        p.player.play();
+        return run (e, Signal (live.begin(), live.begin() + (std::ptrdiff_t) n), block);
+    };
+    const auto off = [] (const Signal& a, size_t i, const Signal& b, size_t j, size_t n)
+    {
+        float d = 0;
+        for (size_t k = 0; k < n; ++k)
+            d = juce::jmax (d, std::abs (a[i + k] - b[j + k]));
+        return d;
+    };
+
+    check (onLane (0.5, 1).isEmpty() && p.player.laneReamped() == 0, "Re-amp: a take's input is read");
+    const auto all = from (0, (size_t) sr * 2);
+    const auto silent = *std::max_element (all.begin() + 200, all.begin() + 24000);
+    check (silent < 1e-6f && off (all, 24000, dry, 0, 48000) < 1e-5f, "Re-amp: it is heard where the take lies, once, and the guitar that is plugged in isn't (" + str (off (all, 24000, dry, 0, 48000), 7) + ")");
+    p.player.pause();
+    run (e, live, block);
+    check (off (run (e, live, block), 0, live, 0, live.size()) < 1e-6f, "... which is back when the song stands");
+
+    p.player.setLoop (0.7, 0.9);
+    const auto looped = from (0.7, 30000); // 9600 a round
+    auto worst = 0.0f;
+    for (size_t round = 0; round < 3; ++round)
+        worst = juce::jmax (worst, off (looped, round * 9600 + 200, dry, 9600 + 200, 9400));
+    check (worst < 1e-5f, "Re-amp: a loop comes round on its sample (" + str (worst, 7) + ")");
+    p.player.clearLoop();
+
+    p.player.speed = 0.5f;
+    check (onLane (0.5, 0.5f).isEmpty(), "Re-amp: a take played at half speed");
+    const auto slow = from (0.5, 40000);
+    auto best = 1.0f;
+    for (size_t lag = 0; lag <= 64; ++lag)
+        best = juce::jmin (best, off (slow, 2000, dry, 2000 + lag, 36000), off (slow, 2000 + lag, dry, 2000, 36000));
+    check (best < 1e-4f, "... is heard as it was played (" + str (best, 6) + ")");
+    p.player.speed = 1;
+    check (off (from (0.5, 24000), 200, live, 200, 20000) < 1e-6f, "... and leaves the guitar alone at another");
+
+    // Through a pedal with latency: live, re-amped and rendered are one and the same sound at one and the same place
+    Session session (e);
+    for (auto& b : Engine::Blocks (session.blocks()))
+        session.remove (b->uid);
+    session.add (BlockType::overdrive);
+    const auto latency = session.chainLatencySamples();
+    check (latency > 0, "Re-amp: the drive is " + juce::String (latency) + " samples late");
+    p.player.stopReamp();
+    p.player.pause();
+    run (e, Signal ((size_t) sr), block);
+    auto played = dry;
+    played.resize (dry.size() + (size_t) sr / 2);
+    const auto once = run (e, played, block);
+    check (onLane (0.5, 1).isEmpty(), "Re-amp: on again");
+    p.player.diAhead = latency;
+    const auto again = from (0, (size_t) sr * 2);
+    const auto loud = *std::max_element (once.begin(), once.end());
+    check (loud > 0.02f && off (again, 24000 + 300, once, (size_t) latency + 300, 40000) < 0.01f * loud, "Re-amp: through the drive as it was live, on time (" + str (off (again, 24300, once, (size_t) latency + 300, 40000) / loud, 5) + " of its peak)");
+
+    p.player.pause();
+    e.muted = true;
+    std::atomic<bool> running { true };
+    std::atomic<float> device { 0 }, progress { 0 };
+    std::atomic<int> silentBlocks { 0 };
+    std::thread sound ([&] // a device that goes on all the while
+    {
+        std::vector<float> in (block, 0.2f), l (block), r (block);
+        const float* i[] { in.data() };
+        float* o[] { l.data(), r.data() };
+        while (running)
+        {
+            e.process (i, 1, o, 2, block);
+            silentBlocks += *std::max_element (l.begin(), l.end()) == 0 ? 1 : 0;
+            juce::Thread::sleep (1);
+        }
+    });
+    Signal made;
+    const auto before = juce::Time::getMillisecondCounter();
+    const auto keep = [&] (const float* l, const float*, int n) { made.insert (made.end(), l, l + n); return true; };
+    const auto rendered = e.render (played, latency, keep, progress);
+    const auto took = juce::Time::getMillisecondCounter() - before;
+    check (rendered && made.size() == played.size() && progress == 1.0f, "Render: as long as what went in, in " + juce::String (took) + " ms");
+    check (off (made, 300, once, (size_t) latency + 300, 60000) < 0.01f * loud && silentBlocks > 0, "Render: the sound it had live, on time, muted or not (" + str (off (made, 300, once, (size_t) latency + 300, 60000) / loud, 5) + " of its peak)");
+    check (! e.render (played, latency, [] (const float*, const float*, int) { return false; }, progress), "Render: can be stopped");
+    std::atomic<int> result { -1 };
+    const Signal longer ((size_t) sr * 600, 0.1f);
+    std::thread worker ([&] { result = e.render (longer, 0, [] (const float*, const float*, int) { return true; }, progress) ? 1 : 0; });
+    while (progress < 0.001f || progress > 0.9f)
+        juce::Thread::sleep (1);
+    running = false;
+    sound.join();
+    e.start ({ 44100, block });
+    worker.join();
+    check (result == 0, "Render: another device ends it");
+    check (pumpUntil ([&] { return p.player.take (0) && ! p.player.isLoading(); }) && p.player.laneReamped() == 0, "Re-amp: ... and the input is read again at its rate");
+    e.muted = false;
+    p.player.clearTake (0);
+    check (p.player.laneReamped() == -1, "Re-amp: ends with its take");
+    check (! e.render (played, 0, keep, progress), "Render: without a device that runs there is none");
+    e.stop();
+}
+
 void testOffAndAllocations (TempFolder& t)
 {
     // Used and put away again, the practice tools leave the sound exactly as it was.
@@ -546,9 +1092,19 @@ void testOffAndAllocations (TempFolder& t)
     p.player.play();
     p.rhythm.setPattern (builtIn ("rock"));
     p.rhythm.start (1);
-    p.looper.press();
+    p.countInBars = 1;
+    p.pressLooper (120);
     juce::String error;
-    p.recorder.start (t.folder.getChildFile ("alloc take"), 256, 0, error);
+    p.recorder.start (t.folder.getChildFile ("alloc take"), 256, 0, error, true);
+    p.countIn (Practice::recorderTake, 120);
+    juce::String read = "pending";
+    Engine other; // a take can't be recorded and re-amped at once
+    other.start ({ sr, block });
+    auto& op = other.practice.player;
+    op.loadTake (0, t.folder.getChildFile ("alloc.wav"), 0, 1, [&] (juce::String) { op.reamp (0, t.folder.getChildFile ("alloc.wav"), [&] (juce::String x) { read = x; }); });
+    pumpUntil ([&] { return read != "pending"; });
+    op.setLoop (0.1, 0.3);
+    op.play();
     const auto guitar = noise (block, 0.2f);
     std::vector<float> l (block), r (block);
     const float* i[] { guitar.data() };
@@ -556,15 +1112,17 @@ void testOffAndAllocations (TempFolder& t)
     trackedAllocations = 0;
     for (int k = 0; k < (int) (3 * sr) / block; ++k)
     {
-        if (k % 750 == 0)
+        if (k % 375 == 0 && ! p.isCounting())
             p.looper.press(); // record, play, overdub, play...
         trackAllocations = true;
         e.process (i, 1, o, 2, block);
+        other.process (i, 1, o, 2, block);
         trackAllocations = false;
     }
+    other.stop();
     check (trackedAllocations == 0, "No new/delete on the audio thread with drums, slowed and transposed backing, looper and recorder ("
                                     + juce::String (trackedAllocations.load()) + ")");
-    check (! p.recorder.failed() && p.looper.state() != Looper::State::empty, "All of them ran");
+    check (! p.recorder.failed() && ! p.recorder.isWaiting() && p.looper.state() != Looper::State::empty, "All of them ran");
     juce::String done = "pending";
     p.recorder.stop ([&] (juce::String err) { done = err; });
     pumpUntil ([&] { return done != "pending"; });
@@ -614,6 +1172,7 @@ void testState()
     a.player.semitones = -3;
     a.player.gainDb = -1;
     a.looper.gainDb = 2;
+    a.countInBars = 2;
     const auto tree = a.toTree();
     b.fromTree (juce::ValueTree::fromXml (*tree.createXml()));
     check (b.toTree().isEquivalentTo (tree), "Practice settings survive a round trip");
@@ -698,6 +1257,16 @@ void testTakes (TempFolder& t)
         check (bad == x.size(), "Both play back together (first difference at " + juce::String ((int) bad) + ": " + (bad < x.size() ? str (x[bad], 6) + " / " + str (guitar[bad], 6) + " + " + str (second[bad], 6) : juce::String()) + ", lanes at " + str (first->start * sr, 3) + " and " + str (p.player.take (1)->start * sr, 3) + ")");
     }
     check (maxDifference (record (1, first->start - 5.0 * block / sr, second), both) < 1e-6, "Recording over a lane silences its old take");
+    {
+        // Punch-in: beside the part the lane's old take goes on, to play along with
+        const auto begin = p.player.take (1)->start;
+        p.player.setPunch (begin + 8000 / sr, begin + 16000 / sr);
+        const auto x = record (1, begin - 5.0 * block / sr, Signal (24000, 0.0f));
+        p.player.clearPunch();
+        const auto off = [&] (size_t a, size_t b, const Signal& y) { float d = 0; for (auto i = a; i < b; ++i) d = juce::jmax (d, std::abs (x[i] - y[i])); return d; };
+        check (off (0, 7900, both) < 1e-6f && off (8000 + 2 * block, 15900, guitar) < 1e-6f && off (16000 + 2 * block, 23900, both) < 1e-6f, "Punch-in: the old take is silent in the part only");
+        record (1, begin - 5.0 * block / sr, second);
+    }
     p.player.guitars[0].muted = true;
     check (maxDifference (after (first->start, 24000), second) < 1e-6, "Each lane mutes");
     p.player.guitars[0].muted = false;
@@ -759,8 +1328,14 @@ void testPractice()
     testPlayer (t);
     testAnalysis (t);
     testLooper();
+    testLooperMore();
+    testJamTracks (t);
+    testSongBook (t);
     testRecorder (t);
     testTakes (t);
+    testCountIn (t);
+    testPunch (t);
+    testReamp (t);
     testOffAndAllocations (t);
     testStretchCost (t);
     testState();

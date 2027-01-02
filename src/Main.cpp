@@ -168,6 +168,7 @@ private:
             session.setLightNam (! firstRun && settings->getBoolAttribute ("lightNam")); // before anything is loaded
             engine.limiterOn = firstRun || settings->getBoolAttribute ("limiter", true);
             engine.standbyMinutes = firstRun ? 10.0f : (float) juce::jlimit (0, 120, settings->getIntAttribute ("standbyMinutes", 10));
+            engine.inputSemitones = firstRun ? 0.0f : (float) juce::jlimit (-12, 12, settings->getIntAttribute ("inputSemitones"));
             session.loadDefault();
             // Nobody wants a surprise feedback loop between a laptop's microphone and its speakers.
             engine.muted = firstRun || settings->getBoolAttribute ("muted");
@@ -212,6 +213,7 @@ private:
             main->setMuted (engine.muted);
             main->setZoom (firstRun ? 1.0f : (float) settings->getDoubleAttribute ("zoom", 1));
             main->setToolsVisible (firstRun || settings->getBoolAttribute ("tools", true));
+            main->setFlowVisible (settings != nullptr && settings->getBoolAttribute ("flow", false));
             main->onLanguageChanged = [this] { saveSettings(); };
             main->onSaveAll = [this] { write(); };
             main->onQuitWanted = [] { JUCEApplication::getInstance()->systemRequestedQuit(); };
@@ -297,11 +299,13 @@ private:
             juce::XmlElement settings ("SETTINGS");
             settings.setAttribute ("muted", engine.muted.load());
             settings.setAttribute ("inputChannel", engine.inputChannel.load());
+            settings.setAttribute ("inputSemitones", juce::roundToInt (engine.inputSemitones.load()));
             settings.setAttribute ("lightNam", session.isNamLight());
             settings.setAttribute ("limiter", engine.limiterOn.load());
             settings.setAttribute ("standbyMinutes", juce::roundToInt (engine.standbyMinutes.load()));
             settings.setAttribute ("zoom", main != nullptr ? main->getZoom() : 1.0f);
             settings.setAttribute ("tools", main == nullptr || main->areToolsVisible());
+            settings.setAttribute ("flow", main != nullptr && main->isFlowVisible());
             settings.setAttribute ("checkForUpdates", main == nullptr || main->checksForUpdates());
             settings.setAttribute ("language", language::toString (language::choice()));
             settings.writeTo (folders.settings());

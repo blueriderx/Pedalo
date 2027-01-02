@@ -101,6 +101,16 @@ else()
   endif()
 endif()
 
+# ---- The YouTube player of the jam tracks: desktop only; phones open YouTube itself ----
+if(WIN32)
+  include(cmake/WebView2.cmake)
+endif()
+if(IOS OR ANDROID)
+  set(PEDALO_VIDEO 0)
+else()
+  set(PEDALO_VIDEO 1)
+endif()
+
 # ---- Documents and pictures inside the app ----
 include(cmake/Notices.cmake)
 # The support QR codes stay out of the phone and tablet apps: store payment rules.
@@ -133,6 +143,9 @@ add_library(pedalo_core STATIC
   src/practice/SongAnalysis.h src/practice/SongAnalysis.cpp
   src/practice/Looper.h   src/practice/Looper.cpp
   src/practice/Recorder.h src/practice/Recorder.cpp
+  src/practice/JamTracks.h src/practice/JamTracks.cpp
+  src/practice/SongBook.h src/practice/SongBook.cpp
+  src/practice/Scales.h
   src/session/Session.h       src/session/Session.cpp
   src/session/FactoryPresets.h src/session/FactoryPresets.cpp
   src/session/PluginScanner.h src/session/PluginScanner.cpp
@@ -141,6 +154,7 @@ add_library(pedalo_core STATIC
   src/session/Setlist.h      src/session/Setlist.cpp
   src/session/Backup.h       src/session/Backup.cpp
   src/session/Packages.h     src/session/Packages.cpp
+  src/session/Tone3000.h     src/session/Tone3000.cpp
   src/session/MidiController.h src/session/MidiController.cpp
   src/ui/Skin.h src/ui/Skin.cpp
   src/ui/Gear.h src/ui/Gear.cpp
@@ -149,12 +163,17 @@ add_library(pedalo_core STATIC
   src/ui/AboutPanel.h    src/ui/AboutPanel.cpp
   src/ui/AudioPanel.h    src/ui/AudioPanel.cpp
   src/ui/BlockCard.h     src/ui/BlockCard.cpp
+  src/ui/BlockPicker.h   src/ui/BlockPicker.cpp
+  src/ui/InputPitch.h
+  src/ui/FlowView.cpp src/ui/FlowView.h
   src/ui/MidiPanel.h     src/ui/MidiPanel.cpp
   src/ui/KnobPicker.h    src/ui/KnobPicker.cpp
   src/ui/SetlistPanel.h  src/ui/SetlistPanel.cpp
   src/ui/PackagesPanel.h src/ui/PackagesPanel.cpp
+  src/ui/Tone3000Panel.h src/ui/Tone3000Panel.cpp
   src/ui/PracticePanel.h src/ui/PracticePanel.cpp
   src/ui/PracticeParts.h src/ui/RecordingPage.cpp
+  src/ui/JamPage.cpp     src/ui/BackingPage.cpp src/ui/LooperPage.cpp
   src/ui/ToolsPanel.h    src/ui/ToolsPanel.cpp
   src/ui/MainComponent.h src/ui/MainComponent.cpp)
 target_include_directories(pedalo_core PUBLIC src)
@@ -167,7 +186,8 @@ if(PEDALO_SEPARATION)
 endif()
 target_compile_definitions(pedalo_core PUBLIC PEDALO_SEPARATION=${PEDALO_SEPARATION})
 target_compile_definitions(pedalo_core PUBLIC
-  JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+  PEDALO_VIDEO=${PEDALO_VIDEO} JUCE_WEB_BROWSER=${PEDALO_VIDEO} JUCE_USE_CURL=0
+  $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
   JUCE_PLUGINHOST_VST3=1
   JUCE_USE_MP3AUDIOFORMAT=1
   $<$<BOOL:${WIN32}>:JUCE_ASIO=1> $<$<BOOL:${WIN32}>:JUCE_WASAPI=1> $<$<BOOL:${WIN32}>:JUCE_DIRECTSOUND=1>
@@ -177,6 +197,9 @@ target_compile_definitions(pedalo_core PUBLIC
 target_link_libraries(pedalo_core
   PRIVATE PedaloData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_cryptography
   PUBLIC juce::juce_recommended_config_flags)
+if(WIN32)
+  target_link_libraries(pedalo_core PRIVATE pedalo_webview2 crypt32)
+endif()
 # JUCE modules are compiled once here; consumers only need their headers and definitions.
 target_include_directories(pedalo_core INTERFACE $<TARGET_PROPERTY:pedalo_core,INCLUDE_DIRECTORIES>)
 target_compile_definitions(pedalo_core INTERFACE $<TARGET_PROPERTY:pedalo_core,COMPILE_DEFINITIONS>)
@@ -240,7 +263,7 @@ if(PEDALO_BUILD_TESTS)
   target_link_libraries(HostFixture PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(PedaloTests PRODUCT_NAME "PedaloTests")
-  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/UpdaterTests.cpp tests/RigTests.cpp tests/Screenshots.cpp tests/NamReference.cpp)
+  target_sources(PedaloTests PRIVATE tests/Tests.cpp tests/EffectTests.cpp tests/AmpTests.cpp tests/PracticeTests.cpp tests/UpdaterTests.cpp tests/Tone3000Tests.cpp tests/RigTests.cpp tests/Screenshots.cpp tests/NamReference.cpp)
   target_include_directories(PedaloTests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INCLUDE_DIRECTORIES>)
   set_source_files_properties(tests/NamReference.cpp PROPERTIES
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST" COMPILE_OPTIONS "${NAM_ARCH_OPTIONS}")
@@ -250,7 +273,7 @@ if(PEDALO_BUILD_TESTS)
     TEST_MODEL_DIR="${namcore_SOURCE_DIR}/example_models"
     TEST_FIXTURE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:HostFixture_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
   add_dependencies(PedaloTests HostFixture_VST3)
-  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice updater rig)
+  foreach(group dsp effects amps nam ir engine lanes session midi plugin tuner ui practice updater tone3000 rig)
     add_test(NAME ${group} COMMAND PedaloTests ${group})
     set_tests_properties(${group} PROPERTIES TIMEOUT 120)
   endforeach()

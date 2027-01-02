@@ -17,6 +17,8 @@ class Session : public juce::ChangeBroadcaster,
                 private juce::Timer
 {
 public:
+    BlockPtr makeBlock (BlockType) const; // new, and in no chain yet
+
     explicit Session (Engine&);
     ~Session() override;
 
@@ -84,7 +86,6 @@ public:
     juce::AudioPluginFormatManager formats;
 
 private:
-    BlockPtr makeBlock (BlockType) const;
     BlockPtr makePluginPlaceholder (const juce::PluginDescription&, juce::MemoryBlock state) const;
     void instantiate (int uid, std::optional<juce::PluginDescription> other = {});
     void instantiateNow (int uid, const std::optional<juce::PluginDescription>& other);

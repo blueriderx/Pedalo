@@ -3,7 +3,7 @@
 
 namespace
 {
-constexpr const char* const files[] { "settings.xml", "audio.xml", "midi.xml", "practice.xml", "session.pedalo", "setlists.xml" };
+constexpr const char* const files[] { "settings.xml", "audio.xml", "midi.xml", "practice.xml", "session.pedalo", "setlists.xml", "jamtracks.xml" };
 constexpr const char* const marker = "pedalo-backup.txt";
 constexpr juce::int64 largestFile = 64 * 1024 * 1024; // presets hold the state of plug-ins, which can be big
 constexpr int mostFiles = 20000;

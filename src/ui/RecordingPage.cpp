@@ -65,7 +65,10 @@ struct LaneHead : juce::Component
         {
             const auto t = p.take (lane);
             bin.setEnabled (t.has_value() && ! recording);
-            now = recording && p.laneBeingRecorded() == lane ? tr (u8"녹음 중 ", u8"Recording ") + clock (host.practice.recorder.seconds())
+            now = recording && p.laneBeingRecorded() == lane && host.practice.recorder.isWaiting() ? tr (u8"카운트인", u8"Count-in")
+                : recording && p.laneBeingRecorded() == lane && host.punchNow() && p.position() < host.punchNow()->from ? tr (u8"곧 녹음", u8"Get ready")
+                : recording && p.laneBeingRecorded() == lane ? tr (u8"녹음 중 ", u8"Recording ") + clock (host.practice.recorder.seconds())
+                : t && p.laneReamped() == lane ? tr (u8"리앰프로 듣는 중", u8"Through the chain")
                 : ! t ? tr (u8"비어 있음", u8"Empty")
                 : std::abs (t->speed - p.pace()) > 1.0e-4f ? tr (u8"%1%에서만 들림", u8"Heard at %1% only").replace ("%1", juce::String (juce::roundToInt (t->speed * 100)))
                 : clock (t->length);
@@ -283,7 +286,18 @@ struct TimeLine : juce::Component, private juce::ScrollBar::Listener
         drawClip (g, songLane, 0, songLength, songPeaks, songShown.size() == 1 ? songShown[0].getFileName() : tr (u8"트랙 %1개", u8"%1 tracks").replace ("%1", juce::String (songShown.size())), ! player.songMuted);
         for (int lane = 0; lane < Player::numGuitars; ++lane)
         {
-            if (lane == recordingTo)
+            if (const auto part = host.punchNow(); lane == recordingTo && part)
+            {
+                if (const auto t = player.take (lane))
+                    drawClip (g, lane, t->start, t->length, takePeaks[(size_t) lane], t->file.getParentDirectory().getFileName(), ! player.guitars[(size_t) lane].muted);
+                if (const auto to = juce::jmin (player.position(), part->to); to > part->from)
+                {
+                    g.setColour (background);
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x (part->from), (float) row (lane).getY(), x (to), (float) row (lane).getBottom()));
+                    drawClip (g, lane, part->from, to - part->from, host.livePeaks, tr (u8"펀치 인", u8"Punch-in"), true);
+                }
+            }
+            else if (lane == recordingTo)
             {
                 const auto start = host.practice.takeStart.load();
                 drawClip (g, lane, start, player.position() - start, host.livePeaks, tr (u8"녹음 중", u8"Recording"), true);
@@ -388,19 +402,25 @@ struct RecordingPage : PracticePanel::Page
         fit.setTooltip (tr (u8"처음부터 끝까지 보기", u8"Show it from start to end"));
         fit.onClick = [this] { line.setZoom (1); };
 
-        exportAll.setButtonText (tr (u8"전체 내보내기…", u8"Export all…"));
-        exportAll.setTooltip (tr (u8"기타와 백킹트랙을 들리는 그대로 WAV 한 파일로", u8"Guitars and backing track in one WAV, as they are heard"));
-        exportAll.onClick = [this] { save (0, player.totalLength()); };
-        exportPart.setButtonText (tr (u8"선택 구간 내보내기…", u8"Export selection…"));
-        exportPart.setTooltip (tr (u8"타임라인에서 끌어 고른 구간만", u8"Only the part marked by dragging on the time line"));
-        exportPart.onClick = [this] { save (player.loopStartSeconds(), juce::jmin (player.loopEndSeconds(), player.totalLength())); };
-        clearPart.setButtonText (tr (u8"선택 해제", u8"Clear selection"));
-        clearPart.onClick = [this] { player.clearLoop(); };
-        reveal.setButtonText (tr (u8"폴더 열기", u8"Show folder"));
-        reveal.onClick = [this] { host.lastTake.revealToUser(); };
-        loadMix.setButtonText (tr (u8"백킹트랙으로 열기", u8"Open as backing track"));
-        loadMix.setTooltip (tr (u8"마지막 녹음의 Mix.wav를 백킹트랙으로", u8"The last take's Mix.wav becomes the backing track"));
-        loadMix.onClick = [this] { host.load ({ host.lastTake.getChildFile ("Mix.wav") }); };
+        listen.setColour (juce::TextButton::buttonOnColourId, accent);
+        listen.onClick = [this] { host.listenThroughChain (player.laneReamped() != host.armedGuitar); };
+        listen.setTooltip (tr (u8"재생할 때 기타 대신 녹음한 원음(DI.wav)이 지금 체인을 지나갑니다", u8"While it plays, the recorded input (DI.wav) goes through the chain as it is now, in place of your guitar"));
+        render.onClick = [this] { host.isRendering() ? host.cancelRender() : host.renderTake(); };
+        render.setTooltip (tr (u8"고른 레인의 테이크를 지금 체인 소리로 다시 만듭니다. 이전 파일은 남습니다", u8"Makes the chosen lane's take again with the chain as it is now. The file it had stays"));
+        reampNote.justification = juce::Justification::centredLeft;
+        reampNote.setText (tr (u8"기타 레인을 고르고 ‘리앰프로 듣기’를 켠 뒤 재생하세요. 들으면서 홈에서 톤을 바꾸고, 마음에 들면 적용합니다.",
+                               u8"Choose a guitar lane, turn on Re-amp and press Play. Change the tone on the home view, and apply it once you like it."));
+        punch.setButtonText (tr (u8"고른 구간만 녹음", u8"Record the part only"));
+        punch.setColour (juce::TextButton::buttonOnColourId, accent);
+        punch.setTooltip (tr (u8"켜면 고른 레인의 테이크에서 표시한 구간만 새로 녹음한 것으로 바꿉니다. 이전 파일은 남습니다", u8"When on, recording replaces only the marked part of the chosen lane's take. The files of the old one stay"));
+        punch.onClick = [this] { host.punching = ! host.punching; refresh(); };
+        undo.setButtonText (tr (u8"이전 테이크로", u8"Undo punch-in"));
+        undo.setTooltip (tr (u8"마지막 펀치 인 전의 테이크로 되돌립니다", u8"Brings back the take as it was before the last punch-in"));
+        undo.onClick = [this] { host.undoPunch(); };
+        punchNote.justification = juce::Justification::centredLeft;
+        more.setButtonText (tr (u8"메뉴 ▾", u8"Menu ▾"));
+        more.setTooltip (tr (u8"내보내기, 선택 구간, 백킹트랙으로 열기, 폴더", u8"Export, the selection, opening a take as backing track, the folder"));
+        more.onClick = [this] { menu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (more).withDeletionCheck (*this)); };
        #if JUCE_IOS
         const auto where = tr (u8"파일 앱의 Pedalo › Recordings", u8"Pedalo › Recordings in the Files app");
        #else
@@ -409,10 +429,7 @@ struct RecordingPage : PracticePanel::Page
         info.setText (tr (u8"끌어서 구간을 고르면 반복하며, 녹음 중에는 반복하지 않습니다. 같은 레인에 다시 녹음하면 화면의 테이크만 바뀌고 이전 파일은 남습니다. 녹음마다 Guitar.wav, DI.wav, Backing.wav, Mix.wav를 저장합니다: ",
                           u8"Drag to mark a part: it loops, except while recording. Recording to a lane again replaces the take you see; the files of the old one stay. Each take is saved as Guitar.wav, DI.wav, Backing.wav and Mix.wav in: ")
                       + where);
-        show (time, whole, transport.rewind, transport.play, transport.record, transport.stop, out, zoom, in, fit, line, exportAll, exportPart, clearPart, loadMix, info);
-       #if ! (JUCE_IOS || JUCE_ANDROID) // revealToUser() does nothing there
-        addAndMakeVisible (reveal);
-       #endif
+        show (time, whole, transport.rewind, transport.play, transport.record, transport.stop, countIn, out, zoom, in, fit, more, line, punch, undo, punchNote, listen, render, reampNote, info);
     }
 
     void save (double from, double to)
@@ -423,64 +440,122 @@ struct RecordingPage : PracticePanel::Page
     int layout (int width) override
     {
         Cursor c (width, 1600);
-        const auto narrow = c.w < 640;
-        auto row = c.take (40, narrow ? 8 : 12);
+        const auto narrow = c.w < 640, twoRows = c.w < 940;
+        auto row = c.take (40, twoRows ? 8 : 12);
         time.setBounds (row.removeFromLeft (100));
         whole.setBounds (row.removeFromLeft (64).withTrimmedTop (3));
-        auto zoomRow = narrow ? c.take (36, 10) : row.removeFromRight (250);
+        auto zoomRow = twoRows ? c.take (36, 10) : row.removeFromRight (350);
+        more.setBounds (zoomRow.removeFromRight (90));
+        zoomRow.removeFromRight (10);
         for (auto* b : { &transport.rewind, &transport.play, &transport.record, &transport.stop })
         {
             b->setBounds (row.removeFromLeft (narrow ? 38 : 52));
             row.removeFromLeft (4);
         }
+        if (! narrow) // else below
+            countIn.setBounds (row.withTrimmedLeft (8).withTrimmedRight (12).removeFromLeft (170).reduced (0, 2));
         fit.setBounds (zoomRow.removeFromRight (56));
         zoomRow.removeFromRight (6);
         in.setBounds (zoomRow.removeFromRight (34));
         out.setBounds (zoomRow.removeFromLeft (34));
         zoom.setBounds (zoomRow);
+        if (narrow)
+            countIn.setBounds (c.take (36, 10));
         line.setBounds (c.take (TimeLine::height(), 12));
-
-        std::vector<std::pair<juce::Button*, int>> buttons { { &exportAll, 140 }, { &exportPart, 170 }, { &clearPart, 130 }, { &loadMix, 190 } };
-       #if ! (JUCE_IOS || JUCE_ANDROID)
-        buttons.push_back ({ &reveal, 120 });
-       #endif
-        const juce::Rectangle<int> area (c.x, c.y, c.w, 0);
-        int x = area.getX();
-        for (auto [b, w] : buttons)
+        const auto place = [&] (juce::Rectangle<int>& card, juce::Button& first, juce::Button& second, Note& note, int noteHeight)
         {
-            if (x > area.getX() && x + w > area.getRight())
+            const auto top = c.y;
+            c.y += 34;
+            const juce::Rectangle<int> inside (c.x + 12, 0, c.w - 24, 0);
+            if (narrow)
             {
-                x = area.getX();
-                c.y += 42;
+                first.setBounds (inside.withY (c.take (40, 8).getY()).withHeight (40));
+                second.setBounds (inside.withY (c.take (40, 8).getY()).withHeight (40));
+                note.setBounds (inside.withY (c.take (noteHeight, 10).getY()).withHeight (noteHeight));
             }
-            b->setBounds (x, c.y, juce::jmin (w, c.w), 36);
-            x += w + 8;
-        }
-        c.y += 46;
+            else
+            {
+                auto r = inside.withY (c.take (40, 12).getY()).withHeight (40);
+                first.setBounds (r.removeFromLeft (190));
+                r.removeFromLeft (8);
+                second.setBounds (r.removeFromLeft (190));
+                r.removeFromLeft (14);
+                note.setBounds (r);
+            }
+            card = { c.x, top, c.w, c.y - top };
+            c.y += 12;
+        };
+        place (punchCard, punch, undo, punchNote, 56); // its text changes
+        place (card, listen, render, reampNote, reampNote.heightFor (c.w - 24));
+
         info.setBounds (c.take (info.heightFor (c.w), 6));
         return c.y + 4;
+    }
+
+    void paint (juce::Graphics& g) override 
+    {
+        paintCard (g, punchCard, tr (u8"펀치 인", u8"Punch-in"));
+        paintCard (g, card, tr (u8"리앰프", u8"Re-amp"));
     }
 
     void refresh() override
     {
         transport.refresh();
         line.refresh();
+        const auto making = host.isRendering(), able = host.diOf (host.armedGuitar) != juce::File() && ! host.practice.recorder.isRecording();
+        const auto lane = juce::String (host.armedGuitar + 1);
+        listen.setButtonText (tr (u8"기타 %1 리앰프로 듣기", u8"Re-amp guitar %1").replace ("%1", lane));
+        listen.setToggleState (player.laneReamped() == host.armedGuitar, juce::dontSendNotification);
+        listen.setEnabled (able && ! making);
+        render.setButtonText (making ? tr (u8"취소  ", u8"Cancel  ") + juce::String (juce::roundToInt (host.renderProgress() * 100)) + "%" : tr (u8"기타 %1에 이 소리 적용", u8"Apply tone to guitar %1").replace ("%1", lane));
+        render.setEnabled (able || making);
+        const auto recording = host.practice.recorder.isRecording();
+        punch.setToggleState (host.punching, juce::dontSendNotification);
+        punch.setEnabled (! recording && ! host.isStopping());
+        undo.setEnabled (host.canUndoPunch());
+        if (! recording && ! host.isStopping())
+        {
+            const auto problem = host.punchProblem().fromFirstOccurrenceOf (": ", false, false);
+            const auto tenths = [] (double s) { return juce::String ((int) s / 60) + ":" + juce::String (std::fmod (std::floor (s * 10) / 10, 60.0), 1).paddedLeft ('0', 4); };
+            punchNote.setText (problem.isNotEmpty() ? problem
+                               : tr (u8"녹음을 누르면 %1~%2만 바꿉니다. ", u8"Recording replaces %1 to %2 only. ").replace ("%1", tenths (player.loopStartSeconds())).replace ("%2", tenths (player.loopEndSeconds()))
+                                     + (host.practice.countInBars > 0 ? tr (u8"박자를 센 뒤 구간에서 바로 시작하고 저절로 멈춥니다.", u8"It starts there after the count-in, and stops by itself.")
+                                        : player.loopStartSeconds() < 1 ? tr (u8"바로 앞이 곡의 처음입니다. 준비할 시간이 필요하면 카운트인을 켜세요.", u8"The song begins just before it: turn on the count-in if you need time to get ready.")
+                                                                      : tr (u8"2초 앞에서 재생을 시작하고 저절로 멈춥니다.", u8"It plays from two seconds before, and stops by itself.")));
+        }
+        countIn.refresh();
         const auto at = player.position();
-        time.setText (juce::String ((int) at / 60).paddedLeft ('0', 2) + ":" + juce::String (std::fmod (std::floor (at * 10) / 10, 60.0), 1).paddedLeft ('0', 4));
+        const auto counted = host.countedBeat (Practice::recorderTake | Practice::songLoop);
+        time.setInk (counted.isNotEmpty() ? accent : text);
+        time.setText (counted.isNotEmpty() ? counted : juce::String ((int) at / 60).paddedLeft ('0', 2) + ":" + juce::String (std::fmod (std::floor (at * 10) / 10, 60.0), 1).paddedLeft ('0', 4));
         whole.setText ("/ " + clock (player.totalLength()));
+    }
+
+    juce::PopupMenu menu() override
+    {
         const auto recording = host.practice.recorder.isRecording(), any = player.totalLength() > 0 && ! recording;
-        exportAll.setEnabled (any);
-        exportPart.setEnabled (any && player.hasLoop());
-        clearPart.setEnabled (player.hasLoop());
-        reveal.setEnabled (host.lastTake.isDirectory());
-        loadMix.setEnabled (host.mixReady && ! recording);
+        juce::PopupMenu m;
+        m.addItem (tr (u8"전체 내보내기…", u8"Export all…"), any, false, [this] { save (0, player.totalLength()); });
+        m.addItem (tr (u8"선택 구간 내보내기…", u8"Export selection…"), any && player.hasLoop(), false, [this] { save (player.loopStartSeconds(), juce::jmin (player.loopEndSeconds(), player.totalLength())); });
+        m.addItem (tr (u8"선택 해제", u8"Clear selection"), player.hasLoop(), false, [this] { player.clearLoop(); });
+        m.addSeparator();
+        m.addItem (tr (u8"기타 %1에 녹음 불러오기…", u8"Open a recording on guitar %1…").replace ("%1", juce::String (host.armedGuitar + 1)), ! recording && ! host.isRendering(), false, [this] { host.openTake(); });
+        m.addItem (tr (u8"백킹트랙으로 열기", u8"Open as backing track"), host.mixReady && ! recording, false, [this] { host.load ({ host.lastTake.getChildFile ("Mix.wav") }); });
+       #if ! (JUCE_IOS || JUCE_ANDROID) // revealToUser() does nothing there
+        m.addItem (tr (u8"폴더 열기", u8"Show folder"), host.lastTake.isDirectory(), false, [this] { host.lastTake.revealToUser(); });
+       #endif
+        return m;
     }
 
     Player& player;
     Note time { 25.0f, text }, whole { 15.0f }, info { 13.0f };
     Transport transport;
-    juce::TextButton out, in, fit, exportAll, exportPart, clearPart, reveal, loadMix;
+    Note reampNote { 13.5f };
+    Note punchNote { 13.5f };
+    juce::Rectangle<int> card, punchCard;
+    juce::TextButton out, in, fit, more, listen, render, punch, undo;
     juce::Slider zoom { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    CountBox countIn { host.practice };
     TimeLine line;
 };
 }

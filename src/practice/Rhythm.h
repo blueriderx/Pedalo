@@ -52,6 +52,9 @@ public:
     /** Adds the drums to l and r; returns whether anything sounded. */
     bool process (float* l, float* r, int n) noexcept;
     double barSamples() const noexcept; // 0 while stopped
+    int barBeats() const noexcept { return beatsPerBar.load (std::memory_order_relaxed); }
+    /** From the next sample to the next beat, or bar line, at the tempo as it is now. Below 1: it is that sample. */
+    double samplesToBeat (bool barLine) const noexcept;
 
 private:
     struct Voice

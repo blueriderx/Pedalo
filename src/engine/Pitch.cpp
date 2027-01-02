@@ -176,6 +176,8 @@ PitchBlock::PitchBlock()
 
 float PitchBlock::wantedShift() const noexcept
 {
+    if (shiftBy != nullptr)
+        return shiftBy->load (std::memory_order_relaxed);
     return (float) semitones[(size_t) juce::jlimit (0, (int) semitones.size() - 1, juce::roundToInt (interval.get()))] * position.get() / 100;
 }
 

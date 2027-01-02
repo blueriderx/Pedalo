@@ -116,14 +116,14 @@ void PackagesPanel::refresh()
     };
     if (std::any_of (packages.all().begin(), packages.all().end(), [this] (auto& p) { return packages.placeOf (p) == Packages::Place::withApp; }))
     {
-        heading (tr (u8"Pedalo와 함께 설치됨", u8"Installed with Pedalo"), tr (u8"자유롭게 배포할 수 있는 플러그인입니다. ‘+ 블록’의 VST3에서 고르세요.", u8"Plug-ins whose licences let anyone pass them on. Find them in ‘+ Block’ under VST3."));
+        heading (tr (u8"Pedalo와 함께 설치됨", u8"Installed with Pedalo"), tr (u8"자유롭게 배포할 수 있는 플러그인입니다. 체인 위의 ‘VST3’에서 고르세요.", u8"Plug-ins whose licences let anyone pass them on. Find them under ‘VST3’ above the chain."));
         section (true);
     }
     heading (tr (u8"내려받아 설치", u8"Download and install"),
              tr (u8"누르면 제작자의 배포 페이지(GitHub)에서 받아 확인한 뒤 Pedalo에만 설치합니다. 각자의 라이선스가 적용됩니다.", u8"Downloaded from the maker's release page (GitHub), checked, and installed for Pedalo only. Each has its own licence."));
     section (false);
     heading (tr (u8"제작자 페이지에서 받기", u8"From the makers' own pages"),
-             tr (u8"무료지만 제작자가 직접 배포합니다. 설치한 뒤 ‘+ 블록’에서 VST3를 스캔하세요.", u8"Free, but handed out by their makers only. After installing one, scan for VST3 in ‘+ Block’."));
+             tr (u8"무료지만 제작자가 직접 배포합니다. 설치한 뒤 체인 위의 ‘VST3’에서 스캔하세요.", u8"Free, but handed out by their makers only. After installing one, scan under ‘VST3’ above the chain."));
     for (auto& l : packages.links())
         addRow (new Row (*this, nullptr, &l), 46);
     content.setSize (width, y + 8);

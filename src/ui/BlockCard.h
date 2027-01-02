@@ -14,10 +14,14 @@ public:
         virtual void openEditor (int uid) = 0;
         virtual void choosePlugin (BlockCard&) {} // another one, for this place
         virtual void chooseKnobs (int /*uid*/) {} // those of a plug-in, for its card
+        virtual void browseTones (BlockCard&) {} // TONE3000, for this block
+        virtual bool canBrowseTones() const { return false; }
         virtual void showKnobMenu (BlockCard&, const juce::String& /*id*/, juce::Component& /*knob*/) {}
     };
 
-    BlockCard (Session&, BlockPtr, Listener&);
+    /** `asPanel`: not a pedal but a flat plate with large knobs, for the view of the signal flow. It takes the size it is given. */
+    BlockCard (Session&, BlockPtr, Listener&, bool asPanel = false);
+    void showMenu();
 
     juce::String details() const; // the lines under the title
     static juce::String basis (BlockType, int model = 0); // the well-known pedal, amp or speaker behind it, if there is one
@@ -48,13 +52,14 @@ private:
     void showFiles();
     void change();
     bool canChange() const { return block->type == BlockType::plugin || isFileBlock(); } // by a click on the case
-    void showMenu();
     juce::String title() const;
     void paintCurve (juce::Graphics&, juce::Rectangle<float>) const;
     void chooseModel (int index);
     void showModels();
     void layoutMixer (juce::Rectangle<int>);
     void layoutGear();
+    void layoutPanel();
+    void paintPanel (juce::Graphics&);
     void showGear();
     void paintGear (juce::Graphics&);
     juce::String gearText() const;
@@ -66,16 +71,18 @@ private:
     bool isModelBlock() const { return block->type == BlockType::amp || block->type == BlockType::cabinet; } // the same row, for what is built in
     bool hasReading() const // on its second line: the gain, or the time in effect
     {
-        return block->type == BlockType::compressor || block->type == BlockType::studioCompressor || block->type == BlockType::delay || block->type == BlockType::digitalDelay;
+        return block->type == BlockType::compressor || block->type == BlockType::studioCompressor || block->type == BlockType::delay || block->type == BlockType::digitalDelay
+               || block->type == BlockType::noiseReducer;
     }
     bool hasCurve() const { return block->type == BlockType::eq || isCabinet (block->type); }
 
     Session& session;
     Listener& listener;
     const juce::Colour colour;
+    const bool flat; // the plate
 
     style::PowerButton power;
-    juce::TextButton removeButton { juce::String (u8"✕") }, previous { juce::String (u8"◀") }, next { juce::String (u8"▶") }, main;
+    juce::TextButton removeButton { juce::String (u8"✕") }, previous { juce::String (u8"◀") }, next { juce::String (u8"▶") }, main, more;
     juce::OwnedArray<style::Knob> knobs;
     juce::OwnedArray<juce::TextButton> toggles;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -85,12 +92,8 @@ private:
     std::vector<PluginBlock::Shown> shownKnobs;
     int knobTicks = 0;
     std::map<juce::String, float> seen; // where each parameter stood last time
-    void refreshLearning (GateBlock&);
-    int learningProgress = 0;                  // the gate's, as last seen
-    juce::uint32 learningSince = 0;            // when that, or the state, last changed
-    GateBlock::Learning learningShown = GateBlock::Learning::idle;
     juce::String shownLive; // details() as last drawn, for the blocks whose text changes while playing
-    juce::Rectangle<int> curveArea, detailArea;
+    juce::Rectangle<int> curveArea, detailArea, titleArea;
     const style::Gear* gear = nullptr; // the picture it is shown as
     float gearScale = 1;               // smaller than 1 only in a window too low for it
     juce::Point<float> gearOrigin;

@@ -411,6 +411,46 @@
    "write": "f0f1ec",
    "ink": "f0f1ec"
   },
+  "noiseReducer": {
+   "w": 232,
+   "h": 372,
+   "knobs": {
+    "reduction": [
+     49.33333333333333,
+     86
+    ],
+    "sensitivity": [
+     116.0,
+     86
+    ],
+    "release": [
+     182.66666666666669,
+     86
+    ]
+   },
+   "r": 23,
+   "knob": "fluted-white",
+   "toggles": {},
+   "lamp": [
+    116.0,
+    276,
+    6
+   ],
+   "switch": [
+    116.0,
+    319,
+    25
+   ],
+   "text": [
+    22,
+    246,
+    188,
+    16
+   ],
+   "pedal": true,
+   "write": "",
+   "ink": "f0f1ec"
+  },
   "eq": {
    "w": 372,
    "h": 372,

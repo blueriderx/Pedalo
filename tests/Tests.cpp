@@ -100,96 +100,219 @@ static std::vector<float> pickupNoise (double sr, double seconds, float level, i
     return v;
 }
 
-static void testGateLearning()
+static void testNoiseReducer()
 {
-    using L = GateBlock::Learning;
-    const auto peakOf = [] (const std::vector<float>& v, size_t from = 0) { float p = 0; for (auto i = from; i < v.size(); ++i) p = juce::jmax (p, std::abs (v[i])); return p; };
+    const auto make = [] (double sr, int block, float reduction = 18) { auto r = std::make_unique<NoiseReducerBlock>(); r->param ("reduction")->set (reduction); r->prepareBlock ({ sr, block }); return r; };
+    const auto rms = [] (const std::vector<float>& v, double sr, double from, double to)
+    {
+        double sum = 0;
+        for (auto i = (size_t) (from * sr); i < (size_t) (to * sr); ++i)
+            sum += (double) v[i] * v[i];
+        return dB (std::sqrt (sum / ((to - from) * sr)));
+    };
+    // What lies above a frequency: where the hiss is, and hardly any of the string
+    const auto above = [] (std::vector<float> v, double hz, double sr)
+    {
+        const auto k = (float) std::exp (-juce::MathConstants<double>::twoPi * hz / sr);
+        for (int pass = 0; pass < 4; ++pass)
+        {
+            float x1 = 0, y = 0;
+            for (auto& x : v)
+            {
+                y = k * (y + x - x1);
+                x1 = std::exchange (x, y);
+            }
+        }
+        return v;
+    };
+    // A plucked string: harmonics that fall off, the higher ones faster
     const auto addNote = [] (std::vector<float>& v, double sr, double at, float level, double halfLife)
     {
         for (auto i = (size_t) (at * sr); i < v.size(); ++i)
         {
             const auto t = (double) i / sr - at;
+            for (int h = 1; h <= 6; ++h)
+                v[i] += (float) (level / h * std::pow (0.5, t * std::sqrt (h) / halfLife) * std::sin (juce::MathConstants<double>::twoPi * 196 * h * t));
+        }
+    };
+    for (auto [sr, block] : { std::pair { 48000.0, 64 }, { 44100.0, 480 }, { 96000.0, 32 } })
+        for (auto level : { 0.0003f, 0.001f, 0.004f })
+        {
+            const auto name = juce::String (juce::Decibels::gainToDecibels (level), 0) + " dB of noise at " + juce::String (sr / 1000, 1) + " kHz";
+            auto reducer = make (sr, block);
+            const auto first = pickupNoise (sr, 3, level, 1);
+            const auto before = run (*reducer, first, block);
+            check (maxDifference (std::vector<float> (before.begin(), before.begin() + (int) (1.9 * sr)), std::vector<float> (first.begin(), first.begin() + (int) (1.9 * sr))) < 1e-6f && reducer->knowsNoise, "Noise reducer leaves everything alone until it knows the noise: " + name);
+            const auto pause = pickupNoise (sr, 3, level, 2);
+            checkNear (rms (run (*reducer, pause, block), sr, 1, 3) - rms (pause, sr, 1, 3), -18, 1.5, "... takes it down in a pause (dB)");
+
+            auto in = pickupNoise (sr, 4, level, 3);
+            addNote (in, sr, 1, level * 60, 1.5);
+            const auto out = run (*reducer, in, block);
+            const auto slice = [sr = sr] (const std::vector<float>& v, double from, double to) { return std::vector<float> (v.begin() + (int) (from * sr), v.begin() + (int) (to * sr)); };
+            checkNear (rms (out, sr, 1, 1.02) - rms (in, sr, 1, 1.02), 0, 0.3, "... keeps the attack of a note (dB)");
+            checkNear (dB (amplitude (slice (out, 1, 2), 196, sr, (int) (sr / 2))) - dB (amplitude (slice (in, 1, 2), 196, sr, (int) (sr / 2))), 0, 0.2, "... and the note (dB)");
+            checkNear (dB (amplitude (slice (out, 1, 2), 588, sr, (int) (sr / 2))) - dB (amplitude (slice (in, 1, 2), 588, sr, (int) (sr / 2))), 0, 0.5, "... with its harmonics (dB)");
+            const auto hiss = rms (above (out, 9000, sr), sr, 2, 4) - rms (above (in, 9000, sr), sr, 2, 4);
+            check (hiss < -5, "... while the hiss is down during the note: " + juce::String (hiss, 1) + " dB");
+        }
+    constexpr double sr = 48000;
+    {
+        // A note that dies away into the noise goes down with it, and not before
+        auto reducer = make (sr, 64);
+        run (*reducer, pickupNoise (sr, 3, 0.001f, 1), 64);
+        auto in = pickupNoise (sr, 6, 0.001f, 2);
+        addNote (in, sr, 0.5, 0.1f, 0.5);
+        const auto out = run (*reducer, in, 64);
+        juce::String lost;
+        auto good = true;
+        for (auto t = 1.0; t < 3.0; t += 0.5) // down to 12 dB over the noise
+        {
+            const auto of = [t] (const std::vector<float>& v) { return dB (amplitude (std::vector<float> (v.begin(), v.begin() + (int) ((t + 0.1) * sr)), 196, sr, 9600)); };
+            const auto d = of (out) - of (in);
+            good = good && std::abs (d) < 1.0;
+            lost << juce::String (d, 2) << " ";
+        }
+        check (good, "Noise reducer leaves a note its decay (dB at 1, 1.5, 2, 2.5 s): " + lost);
+        const auto known = reducer->noiseDb.load();
+        in = pickupNoise (sr, 12, 0.001f, 3);
+        for (int i = 0; i < 12; ++i)
+            addNote (in, sr, i, 0.006f, 1.0); // soft, and never a pause
+        run (*reducer, in, 64);
+        checkNear (reducer->noiseDb.load(), known, 1.5, "Noise reducer doesn't take soft playing for noise (dB)");
+        run (*reducer, pickupNoise (sr, 3, 0.004f, 4), 64);
+        checkNear (reducer->noiseDb.load() - known, 12, 2, "Noise reducer follows noise that grows (dB)");
+        run (*reducer, pickupNoise (sr, 1.5, 0.001f, 5), 64);
+        checkNear (reducer->noiseDb.load(), known, 2, "... and that goes away again (dB)");
+    }
+    {
+        auto reducer = make (sr, 64, 0);
+        const auto in = pickupNoise (sr, 5, 0.001f, 1);
+        check (reducer->latencySamples() == 0 && maxDifference (run (*reducer, in, 64), in) < 1e-6f, "Noise reducer at 0 dB changes nothing, and it is never late");
+        // The size of the blocks makes no difference
+        auto one = make (sr, 64), other = make (sr, 480);
+        auto played = pickupNoise (sr, 5, 0.001f, 1);
+        addNote (played, sr, 3, 0.2f, 0.5);
+        check (maxDifference (run (*one, played, 64), run (*other, played, 480)) < 1e-6f, "Noise reducer sounds the same with any block size");
+        juce::AudioBuffer<float> b (2, 64);
+        trackedAllocations = 0;
+        trackAllocations = true;
+        const auto start = juce::Time::getHighResolutionTicks();
+        for (int i = 0; i < 7500; ++i) // ten seconds
+            one->processBlock (b);
+        const auto seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start);
+        trackAllocations = false;
+        check (trackedAllocations == 0 && seconds < 0.3, "Noise reducer takes no memory on the audio thread, and " + juce::String (seconds * 10, 2) + " % of real time");
+    }
+}
+
+static void testAutomaticGate()
+{
+    const auto peakOf = [] (const std::vector<float>& v, size_t from, size_t to) { float p = 0; for (auto i = from; i < to; ++i) p = juce::jmax (p, std::abs (v[i])); return p; };
+    const auto addNote = [] (std::vector<float>& v, double sr, double at, double until, float level, double halfLife)
+    {
+        for (auto i = (size_t) (at * sr); i < juce::jmin (v.size(), (size_t) (until * sr)); ++i)
+        {
+            const auto t = (double) i / sr - at;
             v[i] += (float) (level * std::pow (0.5, t / halfLife) * std::sin (juce::MathConstants<double>::twoPi * 196 * t));
         }
     };
-
-    for (auto [sr, block] : { std::pair { 44100.0, 441 }, { 48000.0, 64 }, { 96000.0, 512 } })
-        for (auto level : { 0.0003f, 0.003f, 0.02f }) // -70, -50 and -34 dBFS
+    const auto make = [] (double sr, int block) { auto g = std::make_unique<GateBlock>(); g->param ("auto")->set (1); g->prepareBlock ({ sr, block }); return g; };
+    for (auto [sr, block] : { std::pair { 48000.0, 64 }, { 44100.0, 480 }, { 96000.0, 32 } })
+        for (auto level : { 0.0003f, 0.001f, 0.004f }) // about -70, -60 and -48 dBFS
         {
-            const auto name = juce::String (sr / 1000, 1) + " kHz, noise at " + juce::String (juce::roundToInt (dB (level))) + " dB";
-            GateBlock gate;
-            gate.prepareBlock ({ sr, block });
-            gate.startLearning();
-            run (gate, pickupNoise (sr, 4.2, level, 1), block);
-            const auto threshold = gate.param ("threshold")->get();
-            check (gate.learningState() == L::learned && ! gate.isLearning(), "Gate learns: " + name + " gives " + juce::String (threshold, 1) + " dB");
-
-            // Other noise of the same kind, for longer than it listened
-            const auto later = run (gate, pickupNoise (sr, 15, level, 2), block);
-            check (peakOf (later, (size_t) (2 * sr)) < 1e-6f, "... and is then silent while nobody plays: " + name);
-
-            // A soft note, 15 dB over the noise, comes through; after it the gate closes again
-            auto in = pickupNoise (sr, 4, level, 3);
-            const auto tone = sine (196, sr, (int) sr, level * 5.6f);
-            for (size_t i = 0; i < tone.size(); ++i)
-                in[i + (size_t) sr] += tone[i];
-            const auto out = run (gate, in, block);
-            const auto from = (size_t) (1.1 * sr), to = (size_t) (1.9 * sr);
-            check (maxDifference ({ in.begin() + (long long) from, in.begin() + (long long) to }, { out.begin() + (long long) from, out.begin() + (long long) to }) < level * 0.01f
-                       && peakOf (out, (size_t) (3.5 * sr)) < 1e-5f, "... lets a soft note through whole, and closes after it: " + name);
+            const auto name = juce::String (juce::Decibels::gainToDecibels (level), 0) + " dB of noise at " + juce::String (sr / 1000, 1) + " kHz";
+            auto gate = make (sr, block);
+            run (*gate, pickupNoise (sr, 3, level, 1), block);
+            check (gate->knowsNoise(), "Auto gate knows the noise after a pause: " + name + ", threshold " + juce::String (gate->param ("threshold")->get(), 1) + " dB");
+            const auto later = run (*gate, pickupNoise (sr, 10, level, 2), block);
+            check (peakOf (later, (size_t) sr, later.size()) < 1e-5f, "... and keeps it out");
+            // A note 20 dB over the noise comes through, rings for two seconds, and after it the gate closes again
+            auto in = pickupNoise (sr, 6, level, 3);
+            addNote (in, sr, 1, 6, level * 10, 0.4);
+            const auto out = run (*gate, in, block);
+            check (maxDifference (std::vector<float> (out.begin() + (int) (1.1 * sr), out.begin() + (int) (1.9 * sr)), std::vector<float> (in.begin() + (int) (1.1 * sr), in.begin() + (int) (1.9 * sr))) < level * 0.02f
+                       && peakOf (out, (size_t) (5.5 * sr), out.size()) < 1e-5f, "... but not a note: " + name);
         }
 
-    const double sr = 48000;
-    const auto outcome = [&] (const std::vector<float>& in, L expected, bool moves, const juce::String& what)
+    constexpr double sr = 48000;
     {
-        GateBlock gate;
-        gate.param ("threshold")->set (-37);
-        gate.prepareBlock ({ sr, 64 });
-        gate.startLearning();
-        run (gate, in, 64);
-        check (gate.learningState() == expected && juce::exactlyEqual (gate.param ("threshold")->get(), -37.0f) != moves, what);
-    };
-    auto in = pickupNoise (sr, 4.2, 0.001f, 1);
-    addNote (in, sr, 2, 0.1f, 0.5);
-    outcome (in, L::unsteady, false, "A note while the gate learns leaves the threshold alone");
-    in = pickupNoise (sr, 4.2, 0.001f, 1);
-    addNote (in, sr, 0, 0.3f, 0.7);
-    outcome (in, L::unsteady, false, "... so does a chord that is still ringing");
-    in = pickupNoise (sr, 4.2, 0.001f, 1);
-    addNote (in, sr, 3.95, 0.02f, 0.002);
-    outcome (in, L::unsteady, false, "... and a tap on the strings at the very end");
-    in = pickupNoise (sr, 4.2, 0.001f, 1);
-    addNote (in, sr, 0.2, 0.3f, 0.02);
-    outcome (in, L::learned, true, "The first second, in which the hand gets to the strings, doesn't count");
-    outcome (pickupNoise (sr, 4.2, 0.2f, 1), L::tooLoud, false, "Noise as loud as playing is not learned");
-    outcome (std::vector<float> ((size_t) (4.2 * sr)), L::silent, false, "Neither is an input without a signal");
-
-    GateBlock gate, plain;
-    for (auto* g : { &gate, &plain })
-        g->prepareBlock ({ sr, 64 });
-    in = pickupNoise (sr, 2, 0.001f, 1);
-    addNote (in, sr, 0.5, 0.2f, 0.3);
-    gate.startLearning();
-    check (maxDifference (run (gate, in, 64), run (plain, in, 64)) == 0, "What is heard doesn't change while the gate learns");
-    check (gate.isLearning() && gate.learningSecondsLeft() == 2, "It counts down: " + juce::String (gate.learningSecondsLeft()));
-    gate.stopLearning();
-    run (gate, pickupNoise (sr, 4.2, 0.001f, 1), 64);
-    check (gate.learningState() == L::idle && juce::exactlyEqual (gate.param ("threshold")->get(), gate.param ("threshold")->defaultValue), "Cancelled, it changes nothing");
-    gate.startLearning();
-    const auto again = pickupNoise (sr, 4.2, 0.001f, 1);
-    std::vector<float> l (64), r (64);
-    float* ch[] { l.data(), r.data() };
-    trackedAllocations = 0;
-    for (size_t pos = 0; pos + 64 <= again.size(); pos += 64)
-    {
-        std::copy_n (again.data() + pos, 64, l.data());
-        r = l;
-        juce::AudioBuffer<float> view (ch, 2, 64);
-        trackAllocations = true;
-        gate.processBlock (view);
-        trackAllocations = false;
+        // More noise (another pick-up), then less
+        auto gate = make (sr, 64);
+        run (*gate, pickupNoise (sr, 3, 0.0005f, 1), 64);
+        const auto quiet = gate->param ("threshold")->get();
+        run (*gate, pickupNoise (sr, 3, 0.003f, 2), 64);
+        const auto loud = gate->param ("threshold")->get();
+        run (*gate, pickupNoise (sr, 1.5, 0.0005f, 3), 64);
+        checkNear (loud - quiet, 15.6, 2.5, "Auto gate follows noise that grows (dB)");
+        checkNear (gate->param ("threshold")->get(), quiet, 2, "... and that goes away again (dB)");
     }
-    check (gate.learningState() == L::learned && trackedAllocations == 0, "It can start over, and learning takes no memory on the audio thread");
+    {
+        // Long soft notes that die away slowly are not noise: the threshold stays where the noise put it
+        auto gate = make (sr, 64);
+        run (*gate, pickupNoise (sr, 3, 0.0005f, 1), 64);
+        const auto before = gate->param ("threshold")->get();
+        for (auto halfLife : { 1.0, 2.5, 4.0 }) // 6, 2.4 and 1.5 dB a second
+        {
+            auto in = pickupNoise (sr, 8, 0.0005f, 2);
+            addNote (in, sr, 0, 8, 0.06f, halfLife);
+            run (*gate, in, 64);
+            checkNear (gate->param ("threshold")->get(), before, 1.5, "Auto gate doesn't take a ringing string for noise, half-life " + juce::String (halfLife, 1) + " s (dB)");
+        }
+    }
+    {
+        // Nothing connected; and off, it leaves the knob alone
+        auto gate = make (sr, 64);
+        run (*gate, std::vector<float> (48000 * 4), 64);
+        check (! gate->knowsNoise() && juce::exactlyEqual (gate->param ("threshold")->get(), gate->param ("threshold")->defaultValue), "Auto gate: silence teaches it nothing");
+        gate->param ("auto")->set (0);
+        gate->param ("threshold")->set (-37);
+        run (*gate, pickupNoise (sr, 4, 0.001f, 1), 64);
+        check (juce::exactlyEqual (gate->param ("threshold")->get(), -37.0f), "Auto off: the threshold is the knob's");
+        gate->param ("auto")->set (1);
+        const auto again = pickupNoise (sr, 4, 0.001f, 1);
+        std::vector<float> l (64), r (64);
+        float* ch[] { l.data(), r.data() };
+        trackedAllocations = 0;
+        for (size_t pos = 0; pos + 64 <= again.size(); pos += 64)
+        {
+            std::copy_n (again.data() + pos, 64, l.data());
+            r = l;
+            juce::AudioBuffer<float> view (ch, 2, 64);
+            trackAllocations = true;
+            gate->processBlock (view);
+            trackAllocations = false;
+        }
+        check (gate->knowsNoise() && trackedAllocations == 0, "Auto gate takes no memory on the audio thread");
+    }
+}
+
+static void testInputPitch()
+{
+    constexpr double sr = 48000;
+    Engine e;
+    e.limiterOn = false;
+    e.start ({ sr, 64 });
+    const auto in = sine (220, sr, 96000, 0.2f);
+    run (e, in, 64); // the output fades in
+    check (maxDifference (run (e, in, 64), in) < 1e-6, "Input pitch at 0 leaves the sound as it is");
+    for (auto semitones : { -2, -1, 3, 12 })
+    {
+        e.inputSemitones = (float) semitones;
+        run (e, in, 64);
+        const auto out = run (e, in, 64);
+        const auto wanted = 220 * std::pow (2.0, semitones / 12.0);
+        check (amplitude (out, wanted, sr, 48000) > 0.15 && amplitude (out, 220, sr, 48000) < 0.03, "Input pitch " + juce::String (semitones) + ": the guitar sounds at " + juce::String (wanted, 1) + " Hz");
+    }
+    e.tunerListening = true;
+    run (e, in, 64);
+    std::vector<float> window;
+    e.readTunerWindow (window);
+    checkNear (PitchDetector::detect (window.data(), (int) window.size(), sr).value_or (0.0f), 220, 0.5, "... while the tuner has it as it is played (Hz)");
+    e.inputSemitones = 0;
+    run (e, in, 64);
+    check (maxDifference (run (e, in, 64), in) < 1e-6, "... and back at 0 it is untouched again");
+    e.stop();
 }
 
 static void testDsp()
@@ -233,7 +356,9 @@ static void testDsp()
             residue = juce::jmax (residue, std::abs (out[i]));
         check (residue < 1e-6f, "Gate silences hiss below the threshold");
     }
-    testGateLearning();
+    testAutomaticGate();
+    testNoiseReducer();
+    testInputPitch();
     {
         EqBlock eq;
         eq.param ("level")->set (12);
@@ -1572,6 +1697,149 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     block();
     check (p.looper.state() == Looper::State::empty, "... to empty");
 
+    // Count-in: from the same buttons, with the beat to be seen on them
+    {
+        p.countInBars = 1;
+        const auto cut = [&] (PracticePanel& x, const juce::String& name)
+        {
+            for (auto [w, h] : { std::pair { 1100, 560 }, { 720, 560 }, { 360, 640 } })
+            {
+                x.setSize (w, h);
+                pump (60);
+                check (PracticePanel::cutOff (x).isEmpty(), "Count-in: " + name + " fits at " + juce::String (w) + " " + PracticePanel::cutOff (x).joinIntoString (" | "));
+                save (x, "count-" + name + "-" + juce::String (w));
+            }
+        };
+        click ("Record");
+        block (5);
+        pump (60);
+        check (p.isCounting (Practice::looperTake) && find (looperPanel, "1") != nullptr, "Count-in: the looper's button shows the beat");
+        cut (looperPanel, "looper");
+        check (click ("1") && ! p.isCounting() && find (looperPanel, "Record") != nullptr, "... and cancels it");
+
+        host.load ({ song });
+        loaded();
+        on = &songPanel;
+        p.player.setLoop (1, 2);
+        pump (60); // the page sees the song
+        check (click ("Play") && p.isCounting (Practice::songLoop) && ! p.player.isPlaying() && host.isPlaying(), "Count-in: Play counts before a marked part");
+        block (5);
+        pump (60);
+        cut (songPanel, "backing");
+        host.togglePlay();
+        check (! p.isCounting() && ! host.isPlaying(), "... and pressed again, doesn't play");
+        p.player.clearLoop();
+        host.togglePlay();
+        check (p.player.isPlaying(), "Count-in: without a marked part the song starts at once");
+        host.stopPlaying();
+
+        const auto before = host.lastTake;
+        on = &panel;
+        check (host.startRecording() && p.recorder.isWaiting() && host.lastTake != before, "Count-in: recording counts first");
+        const auto empty = host.lastTake;
+        block (5);
+        pump (60);
+        cut (panel, "recording");
+        check (host.livePeaks.empty(), "... with nothing drawn yet");
+        bool closed = false;
+        host.stopRecording ([&] { closed = true; });
+        check (closed && ! p.recorder.isRecording() && host.lastTake == before && ! empty.exists(), "... and stopped while counting, leaves no take");
+        host.unload();
+        p.countInBars = 0;
+        on = &looperPanel;
+    }
+
+    // Jam tracks: the list, and a scale that goes with the track
+    {
+        {
+            for (auto lang : { language::Choice::korean, language::Choice::english })
+            {
+                language::choose (lang);
+                PracticePanel x (host, PracticePanel::jam);
+                x.setSize (792, 390);
+                pump (60);
+                check (PracticePanel::cutOff (x).isEmpty(), "Jam tracks: an empty list says what to do " + PracticePanel::cutOff (x).joinIntoString (" | "));
+                save (x, juce::String ("practice-jam-empty-") + (lang == language::Choice::korean ? "ko" : "en"));
+            }
+        }
+        for (int i = 0; i < 24; ++i)
+            host.jam().add ({ "testVideo" + juce::String (i).paddedLeft ('0', 2), (i % 3 == 0 ? "Slow Blues Jam in Bb minor " : "Funk Groove Backing Track ") + juce::String (i + 1), "Test channel " + juce::String (i % 4), i % 3 == 0 ? "Bbm" : i % 3 == 1 ? "E" : "D dorian", 60 + i * 4, { i % 3 == 0 ? 0 : 7 } });
+        PracticePanel jamPanel (host, PracticePanel::jam);
+        jamPanel.setSize (1212, 476);
+        pump (60);
+        juce::ListBox* list = nullptr;
+        juce::TextEditor* search = nullptr;
+        std::map<juce::String, juce::ComboBox*> boxes;
+        std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+        {
+            if (auto* l = dynamic_cast<juce::ListBox*> (&c)) list = l;
+            if (auto* t = dynamic_cast<juce::TextEditor*> (&c); t != nullptr && search == nullptr) search = t;
+            if (auto* b = dynamic_cast<juce::ComboBox*> (&c)) boxes[b->getTitle()] = b;
+            for (auto* child : c.getChildren())
+                look (*child);
+        };
+        look (jamPanel);
+        auto* rows = list->getListBoxModel();
+        const auto all = rows->getNumRows();
+        search->setText ("blues bb minor", true);
+        pump (60);
+        const auto few = rows->getNumRows();
+        check (all == (int) host.jam().tracks.size() && few == 8, "Jam tracks: " + juce::String (all) + " in the list, " + juce::String (few) + " after a search");
+        list->selectRow (0);
+        pump (60);
+        check (boxes["Root"]->getText() == "Bb" && boxes["Scale"]->getText() == "Minor pentatonic", "Jam tracks: the fretboard takes the key of the track: " + boxes["Root"]->getText() + " " + boxes["Scale"]->getText());
+        for (auto [width, height] : { std::pair { 1212, 476 }, { 792, 390 }, { 360, 1500 } })
+        {
+            jamPanel.setSize (width, height);
+            pump (60);
+            check (PracticePanel::cutOff (jamPanel).isEmpty(), "Jam tracks: a chosen track fits at " + juce::String (width) + " " + PracticePanel::cutOff (jamPanel).joinIntoString (" | "));
+            save (jamPanel, "practice-jam-" + juce::String (width));
+        }
+        boxes["Instrument"]->setSelectedId (4);
+        pump (60);
+        check (boxes["Tuning"]->getNumItems() == 1, "Jam tracks: each instrument has its tunings");
+        boxes["Instrument"]->setSelectedId (1);
+        search->setText ("no such track at all", true);
+        pump (60);
+        check (rows->getNumRows() == 0, "Jam tracks: a search can find nothing");
+
+        // Adding one
+        jamPanel.setSize (792, 390);
+        const auto field = [&] (const juce::String& title) -> juce::TextEditor*
+        {
+            juce::TextEditor* found = nullptr;
+            std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+            {
+                if (auto* e = dynamic_cast<juce::TextEditor*> (&c); e != nullptr && e->getTitle() == title)
+                    found = e;
+                for (auto* child : c.getChildren())
+                    visit (*child);
+            };
+            visit (jamPanel);
+            return found;
+        };
+        const auto pressIn = [&] (const juce::String& name) { auto* b = find (jamPanel, name); if (b != nullptr) b->onClick(); pump (60); return b != nullptr; };
+        check (pressIn ("+ Add") && field ("YouTube link") != nullptr && field ("YouTube link")->getParentComponent()->isVisible(), "Jam tracks: a form to add one");
+        check (PracticePanel::cutOff (jamPanel).isEmpty(), "Jam tracks: the form fits " + PracticePanel::cutOff (jamPanel).joinIntoString (" | "));
+        save (jamPanel, "practice-jam-add");
+        pressIn ("Save");
+        check (host.jam().tracks.size() == 24, "Jam tracks: nothing is added without a link");
+        field ("YouTube link")->setText ("https://youtu.be/abcDEF_-123", true);
+        field ("Title")->setText ("My jam", true);
+        field ("BPM")->setText ("95", true);
+        boxes.clear();
+        look (jamPanel);
+        boxes["Key"]->setSelectedItemIndex (4, juce::sendNotificationSync); // D
+        boxes["Mode"]->setSelectedItemIndex (1, juce::sendNotificationSync);
+        pressIn ("Save");
+        const auto* added = host.jam().find ("abcDEF_-123");
+        check (added != nullptr && added->keyText == "Dm" && added->bpm == 95 && rows->getNumRows() == 25 && boxes["Root"]->getText() == "D", "Jam tracks: one is added, chosen and shown with the scale of its key");
+        save (jamPanel, "practice-jam-own");
+        check (pressIn ("Edit") && field ("Title")->getText() == "My jam" && boxes["Key"]->getText() == "D" && boxes["Mode"]->getText() == "minor", "Jam tracks: it can be changed");
+        pressIn ("Delete");
+        check (host.jam().find ("abcDEF_-123") != nullptr && pressIn ("Really delete") && host.jam().find ("abcDEF_-123") == nullptr, "Jam tracks: ... and deleted, after asking");
+    }
+
     // Recording
     on = &panel;
     pump (40);
@@ -1580,6 +1848,179 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     check (click ("Stop recording") && pumpUntil ([&] { return host.mixReady; }, 10000), "... and Stop writes Mix.wav");
     check (host.lastTake.getChildFile ("Guitar.wav").existsAsFile() && host.lastTake.getChildFile ("DI.wav").existsAsFile() && host.lastTake.getParentDirectory() == folder.getChildFile ("Recordings"), "... in a folder of its own");
     check (pumpUntil ([&] { return p.player.take (0).has_value(); }, 10000) && (pump (80), true) && find (*on, "Clear Guitar 1 (its files stay)")->isEnabled(), "Practice: the take lies on the first guitar lane");
+    {
+        const auto original = p.player.take (0)->file;
+        check (find (panel, "Re-amp guitar 1")->isEnabled() && host.diOf (0) == original.getSiblingFile ("DI.wav") && click ("Re-amp guitar 1") && pumpUntil ([&] { return p.player.laneReamped() == 0; }, 10000), "Re-amp: the button sends the take's DI through the chain");
+        pump (60);
+        check (find (panel, "Re-amp guitar 1")->getToggleState(), "... and is lit");
+        for (auto lang : { language::Choice::korean, language::Choice::english })
+        {
+            language::choose (lang);
+            for (auto [w, h] : { std::pair { 1100, 560 }, { 720, 560 }, { 360, 640 } })
+            {
+                PracticePanel x (host, PracticePanel::recording);
+                x.setSize (w, h);
+                pump (60);
+                check (PracticePanel::cutOff (x).isEmpty(), "Re-amp: fits at " + juce::String (w) + " " + PracticePanel::cutOff (x).joinIntoString (" | "));
+                int boxes = 0;
+                std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+                {
+                    if (dynamic_cast<juce::ComboBox*> (&c) != nullptr && c.getWidth() >= 150 && c.isShowing() == x.isShowing())
+                        ++boxes;
+                    for (auto* child : c.getChildren())
+                        look (*child);
+                };
+                look (x);
+                const auto* stop = find (x, lang == language::Choice::korean ? tr (u8"멈추고 처음으로", u8"") : juce::String ("Stop and go to the start"));
+                check (boxes == 1 && stop != nullptr && stop->getWidth() >= 32, "Recording: the count-in and Stop have their room at " + juce::String (w));
+                save (x, juce::String ("reamp-") + (lang == language::Choice::korean ? "ko-" : "en-") + juce::String (w));
+            }
+        }
+        std::atomic<bool> going { true };
+        std::thread device ([&]
+        {
+            std::vector<float> in (64), l (64), r (64);
+            const float* i[] { in.data() };
+            float* o[] { l.data(), r.data() };
+            for (; going; juce::Thread::sleep (1))
+                e.process (i, 1, o, 2, 64);
+        });
+        check (click ("Apply tone to guitar 1") && pumpUntil ([&] { return ! host.isRendering() && p.player.take (0) && p.player.take (0)->file != original; }, 20000), "Re-amp: the take is made again");
+        going = false;
+        device.join();
+        const auto now = p.player.take (0)->file;
+        check (now.getFileName() == "Guitar re-amp.wav" && now.getParentDirectory() == original.getParentDirectory() && original.existsAsFile() && p.player.laneReamped() == -1 && host.diOf (0) == original.getSiblingFile ("DI.wav"),
+               "... beside the one before, which stays, and can be made yet again");
+        host.armedGuitar = 1;
+        host.openTake (original.getSiblingFile ("DI.wav"));
+        check (pumpUntil ([&] { return p.player.take (1).has_value(); }, 10000) && host.diOf (1).existsAsFile(), "Re-amp: a recording from before can be opened on a lane");
+        p.player.clearTake (1);
+        host.listenThroughChain (true);
+        check (p.player.laneReamped() == -1, "... and an empty lane has nothing to send");
+        pump (60);
+    }
+    {
+        // Punch-in, through the host: what was played in the part, where it was heard, and the rest as it was
+        const auto was = p.player.take (0);
+        const auto folder = host.newTake().getParentDirectory().getChildFile ("long take");
+        folder.createDirectory();
+        const auto wav = [] (const juce::File& f, const std::vector<float>& x)
+        {
+            f.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream = f.createOutputStream();
+            auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000).withNumChannels (1).withBitsPerSample (24));
+            const float* ch[] { x.data() };
+            writer->writeFromFloatArrays (ch, 1, (int) x.size());
+        };
+        const auto oldGuitar = noise (4 * 48000, 0.2f, 51), oldDi = noise (4 * 48000, 0.2f, 52), played = noise (12 * 48000, 0.1f, 53);
+        wav (folder.getChildFile ("Guitar.wav"), oldGuitar);
+        wav (folder.getChildFile ("DI.wav"), oldDi);
+        host.armedGuitar = 0;
+        p.player.seek (0);
+        block();
+        host.openTake (folder.getChildFile ("Guitar.wav"));
+        pumpUntil ([&] { return p.player.take (0) && p.player.take (0)->file.getParentDirectory() == folder; }, 10000);
+        p.player.clearLoop();
+        pump (60);
+        check (click ("Record the part only") && host.punching && ! host.startRecording() && host.messageIsError && ! p.recorder.isRecording(), "Punch-in: without a part nothing is recorded over: " + host.message);
+        p.player.setLoop (0.1, 3.0); // the longest note
+        {
+            PracticePanel x (host, PracticePanel::recording);
+            for (auto [w, h] : { std::pair { 360, 900 }, { 720, 700 } })
+            {
+                x.setSize (w, h);
+                pump (60);
+                check (PracticePanel::cutOff (x).isEmpty(), "Punch-in: fits at the start of the song " + PracticePanel::cutOff (x).joinIntoString (" | "));
+            }
+        }
+        p.player.setLoop (2.5, 3.0);
+        for (auto lang : { language::Choice::korean, language::Choice::english })
+        {
+            language::choose (lang);
+            for (auto [w, h] : { std::pair { 1100, 700 }, { 720, 700 }, { 360, 900 } })
+            {
+                PracticePanel x (host, PracticePanel::recording);
+                x.setSize (w, h);
+                pump (60);
+                check (PracticePanel::cutOff (x).isEmpty(), "Punch-in: fits at " + juce::String (w) + " " + PracticePanel::cutOff (x).joinIntoString (" | "));
+                save (x, juce::String ("punch-") + (lang == language::Choice::korean ? "ko-" : "en-") + juce::String (w));
+            }
+        }
+        const auto wasLatency = e.deviceLatencySamples.load();
+        e.deviceLatencySamples = 300;
+        size_t fed = 0;
+        std::vector<float> heardAt (6 * 48000); // what was played, by the song's frame that was heard just then
+        const auto feed = [&] (const std::function<bool()>& until)
+        {
+            std::vector<float> l (64), r (64);
+            float* o[] { l.data(), r.data() };
+            for (int k = 0; fed + 64 <= played.size() && ! until(); ++k, fed += 64)
+            {
+                const float* i[] { played.data() + fed };
+                const auto going = p.player.isPlaying();
+                e.process (i, 1, o, 2, 64);
+                const auto at = (size_t) std::llround (p.player.blockStart() * 48000);
+                if (going && at + 64 <= heardAt.size())
+                    std::copy_n (i[0], 64, heardAt.begin() + (std::ptrdiff_t) at);
+                if (k % 32 == 0)
+                {
+                    host.poll();
+                    pump (2);
+                }
+            }
+        };
+        const auto apart = [] (const std::vector<float>& a, size_t i, const std::vector<float>& b, size_t j, size_t n) { float d = 0; for (size_t k = 0; k < n; ++k) d = juce::jmax (d, std::abs (a[i + k] - b[j + k])); return d; };
+        for (auto bars : { 0, 1 })
+        {
+            const auto name = bars == 0 ? juce::String ("Punch-in") : juce::String ("Punch-in after a count-in");
+            p.countInBars = bars;
+            const auto before = p.player.take (0)->file;
+            fed = 0;
+            check (host.startRecording(), name + ": starts " + host.message);
+            feed ([&] { return p.player.isPlaying() && p.player.position() > 2.7; });
+            checkNear (p.takeStart.load(), bars == 0 ? 0.5 : 2.5, 0.01, name + ": begins");
+            pump (80);
+            if (bars == 0)
+                save (panel, "punch-running");
+            feed ([&] { return ! p.recorder.isRecording(); });
+            check (pumpUntil ([&] { return ! host.isStopping() && p.player.take (0)->file != before; }, 10000), name + ": stops by itself: " + host.message);
+            const auto now = p.player.take (0)->file;
+            std::vector<float> di, guitar;
+            Player::readMono (now.getSiblingFile ("DI.wav"), 48000, di);
+            Player::readMono (now, 48000, guitar);
+            check (now.getFileName() == "Guitar.wav" && di.size() == oldDi.size() && guitar.size() == oldGuitar.size() && p.player.take (0)->start == 0, name + ": the take keeps its length and place");
+            const size_t joint = bars == 0 ? 0 : 144; // after a count-in there is nothing before the part to fade in
+            check (apart (di, 120000 + joint, heardAt, 120300 + joint, 24000 - joint) < 1e-6f, name + ": the part is what was played to it, without the latency (" + juce::String (apart (di, 120000 + joint, heardAt, 120300 + joint, 24000 - joint), 6) + ")");
+            check (apart (di, 0, oldDi, 0, 119500) < 1e-6f && apart (di, 144500, oldDi, 144500, 47000) < 1e-6f && apart (guitar, 0, oldGuitar, 0, 119500) < 1e-6f && apart (guitar, 144500, oldGuitar, 144500, 47000) < 1e-6f
+                   && apart (guitar, 121000, oldGuitar, 121000, 20000) > 0.05f, name + ": the rest is as it was, DI and guitar");
+            check (before.existsAsFile() && host.diOf (0) == now.getSiblingFile ("DI.wav"), name + ": the files of the old take stay, and it can be re-amped");
+            pump (60);
+            check (click ("Undo punch-in") && pumpUntil ([&] { return p.player.take (0)->file == before; }, 10000) && ! host.canUndoPunch(), name + ": can be undone");
+        }
+        p.countInBars = 0;
+        fed = 0;
+        const auto folders = host.newTake().getParentDirectory().findChildFiles (juce::File::findDirectories, true).size();
+        check (host.startRecording(), "Punch-in: once more");
+        feed ([&] { return p.player.position() > 1.0 && p.player.isPlaying(); });
+        host.stopRecording();
+        check (pumpUntil ([&] { return ! host.isStopping(); }, 10000) && p.player.take (0)->file.getParentDirectory() == folder && host.newTake().getParentDirectory().findChildFiles (juce::File::findDirectories, true).size() == folders && ! host.messageIsError, "Punch-in: stopped before the part, the take is as it was: " + host.message);
+        p.player.speed = 0.5f;
+        check (p.player.isLoaded() ? host.punchProblem().isNotEmpty() : host.punchProblem().isEmpty(), "Punch-in: only at the speed of the take");
+        p.player.speed = 1;
+        e.deviceLatencySamples = wasLatency;
+        pump (60);
+        check (click ("Record the part only") && ! host.punching, "Punch-in: off again");
+        p.player.clearLoop();
+        if (was)
+        {
+            p.player.seek (was->start);
+            block();
+            host.openTake (was->file);
+            pumpUntil ([&] { return p.player.take (0)->file == was->file; }, 10000);
+        }
+        p.player.seek (0);
+        block();
+    }
     host.armedGuitar = 1;
     check (click ("Start recording"), "Practice: a take for the second guitar");
     host.load ({ song }); // must wait for it
@@ -1596,7 +2037,19 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     p.player.unload();
     pumpUntil ([&] { return host.mixReady; }, 10000);
     pump (60);
-    check (click ("Open as backing track") && loaded() && p.player.files()[0] == host.lastTake.getChildFile ("Mix.wav"), "Practice: the last Mix.wav opens as the backing track");
+    check (find (panel, juce::String (u8"Export all…")) == nullptr && find (panel, juce::String (u8"Menu ▾")) != nullptr, "Practice: exporting and the folder are in a menu at the top");
+    const auto choose = [&] (const juce::String& name)
+    {
+        const auto menu = panel.menu(); // the iterator keeps a reference
+        for (juce::PopupMenu::MenuItemIterator i (menu); i.next();)
+            if (i.getItem().text == name && i.getItem().isEnabled && i.getItem().action != nullptr)
+            {
+                i.getItem().action();
+                return true;
+            }
+        return false;
+    };
+    check (choose ("Open as backing track") && loaded() && p.player.files()[0] == host.lastTake.getChildFile ("Mix.wav"), "Practice: the last Mix.wav opens as the backing track");
     p.player.unload();
     save (panel, "practice-en-after-take");
 
@@ -1610,7 +2063,7 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
     // In the main window, like the tuner
     on = &m;
     const auto inView = [&] { return m.practicePanel() != nullptr && m.practicePanel()->isVisible() && m.practicePanel()->getParentComponent() == &m; };
-    for (auto [name, kind] : { std::pair { "Backing track", PracticePanel::backing }, { "Recording", PracticePanel::recording }, { "Looper", PracticePanel::looper } })
+    for (auto [name, kind] : { std::pair { "Backing track", PracticePanel::backing }, { "Recording", PracticePanel::recording }, { "JamTrack", PracticePanel::jam }, { "Looper", PracticePanel::looper } })
     {
         check (click (name) && inView() && m.practicePanel()->kind == kind && find (m, name)->getToggleState(), juce::String ("Practice: a button of its own opens it in the main window: ") + name);
         save (m, "practice-main-" + juce::String ((int) kind));
@@ -1711,7 +2164,7 @@ static void testPracticeUi (Engine& e, MainComponent& m, const juce::File& folde
         juce::FileOutputStream stream (f);
         juce::PNGImageFormat().writeImageToStream (m.createComponentSnapshot (m.getLocalBounds()), stream);
     }
-    for (auto* name : { "Backing track", "Looper", "Recording", "Rhythm" })
+    for (auto* name : { "Backing track", "JamTrack", "Looper", "Recording", "Rhythm" })
         if (auto* b = find (m, name))
             check (m.getLocalBounds().contains (b->getBounds()) && b->getWidth() >= 34, "Practice: the button fits the phone's top bar");
     m.setSize (1240, 640);
@@ -2036,7 +2489,7 @@ static void testUi (const juce::File& snapshots)
         pump (100);
         snap ("loaded");
         {
-            // The gate's learn button
+            // The gate's Auto button
             const auto gate = std::dynamic_pointer_cast<GateBlock> (s.blocks()[0]);
             const auto card = [&]
             {
@@ -2045,47 +2498,26 @@ static void testUi (const juce::File& snapshots)
                 look (m);
                 return found;
             };
-            const auto button = [&] (const juce::String& label)
-            {
-                juce::Button* found = nullptr;
-                for (auto* c : card()->getChildren())
-                    if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->getButtonText() == label)
-                        found = b;
-                return found;
-            };
-            const auto learn = tr (u8"학습", u8"Learn"), cancel = tr (u8"취소", u8"Cancel");
-            const auto hiss = noise (48000 * 3 / 2, 0.003f); // -50 dBFS
-            const auto old = gate->param ("threshold")->get();
-            check (button (learn) != nullptr && button (learn)->isEnabled(), "The gate has a learn button");
-            button (learn)->onClick();
-            run (e, hiss, 64);
-            pump (60);
-            check (gate->isLearning() && button (cancel) != nullptr && card()->details().contains ("3"), "It counts down on the card: " + card()->details().replace ("\n", " / "));
-            snap ("gate-learning");
-            run (e, hiss, 64);
-            run (e, hiss, 64);
-            pump (60);
-            juce::Slider* knob = nullptr;
+            juce::Button* automatic = nullptr;
+            style::Knob* knob = nullptr;
             for (auto* c : card()->getChildren())
-                if (auto* k = dynamic_cast<style::Knob*> (c); k != nullptr && k->slider.getTitle() == gate->param ("threshold")->name)
-                    knob = &k->slider;
-            check (gate->learningState() == GateBlock::Learning::learned && gate->param ("threshold")->get() > old && knob != nullptr
-                       && std::abs (knob->getValue() - gate->param ("threshold")->get()) < 0.01 && button (learn) != nullptr,
-                   "When it is done the knob has moved to the new threshold: " + knob->getTextFromValue (knob->getValue()));
-            snap ("gate-learned");
-
-            button (learn)->onClick();
-            button (cancel)->onClick();
-            check (gate->learningState() == GateBlock::Learning::idle && button (learn) != nullptr, "A second press cancels");
-            button (learn)->onClick();
-            s.setBypassed (gate->uid, true);
+            {
+                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->getButtonText() == tr (u8"자동", u8"Auto"))
+                    automatic = b;
+                if (auto* k = dynamic_cast<style::Knob*> (c); k != nullptr && k->getComponentID() == "threshold")
+                    knob = k;
+            }
+            const auto old = gate->param ("threshold")->get();
+            check (automatic != nullptr && knob != nullptr && ! automatic->getToggleState() && knob->isEnabled(), "The gate has an Auto button, off at first");
+            automatic->onClick();
+            run (e, noise (48000 * 3, 0.003f), 64); // -50 dBFS
+            pump (300);
+            check (automatic->getToggleState() && ! knob->isEnabled() && gate->param ("threshold")->get() > old && std::abs (knob->slider.getValue() - gate->param ("threshold")->get()) < 0.06,
+                   "On, it has moved the knob to the noise: " + card()->details());
+            snap ("gate-auto");
+            automatic->onClick();
             pump (60);
-            check (! gate->isLearning() && button (learn) != nullptr && ! button (learn)->isEnabled(), "Switching the gate off ends it");
-            s.setBypassed (gate->uid, false);
-            pump (60);
-            button (learn)->onClick();
-            check (pumpUntil ([&] { return gate->learningState() == GateBlock::Learning::silent; }, 5000), "Without running audio it says so instead of waiting for ever");
-            gate->stopLearning();
+            check (! automatic->getToggleState() && knob->isEnabled(), "Off, the knob is the player's again");
             const auto inside = [&] { bool fits = true; for (auto* c : card()->getChildren()) fits = fits && card()->getLocalBounds().contains (c->getBounds()) && ! c->getBounds().isEmpty(); return fits; };
             const auto usual = inside();
             m.setSize (820, 560);
@@ -2184,7 +2616,7 @@ static void testUi (const juce::File& snapshots)
                                                   BlockType::phaser, BlockType::chorus, BlockType::tremolo, BlockType::delay, BlockType::reverb,
                                                   BlockType::studioCompressor, BlockType::highGain, BlockType::flanger, BlockType::digitalDelay, BlockType::amp, BlockType::cabinet,
                                                   BlockType::trebleBoost, BlockType::transparentDrive, BlockType::goldDrive, BlockType::bluesDrive, BlockType::orangeDistortion, BlockType::opAmpFuzz,
-                                                  BlockType::cleanBoost, BlockType::graphicEq, BlockType::acoustic, BlockType::vibrato, BlockType::octaver, BlockType::pitch, BlockType::volume };
+                                                  BlockType::cleanBoost, BlockType::graphicEq, BlockType::acoustic, BlockType::vibrato, BlockType::octaver, BlockType::pitch, BlockType::volume, BlockType::noiseReducer };
             const auto cardsFit = [&]
             {
                 bool fits = true;
@@ -2270,7 +2702,7 @@ static void testUi (const juce::File& snapshots)
                         // Every control has its place on the picture, and every place its control
                         std::set<juce::String> ids, places;
                         for (auto& p : block->params)
-                            if (p->id != "model")
+                            if (p->id != "model" && ! (block->type == BlockType::gate && p->id == "auto")) // buttons of the card
                                 ids.insert (p->id);
                         for (auto& [id, place] : gear->controls)
                             places.insert (id);
@@ -2316,7 +2748,7 @@ static void testUi (const juce::File& snapshots)
                     s.remove (block->uid);
                 }
                 check (worst >= 4.5f, "Everything written on the built-in blocks has a contrast of at least " + juce::String (worst, 1) + " (" + where + ")");
-                check (pictured == 48 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
+                check (pictured == 49 && wrong.isEmpty(), "Every built-in block has a picture that fits its controls " + wrong);
                 {
                     // A knob on a picture points where its value is, and the dial of it is really drawn
                     const auto drawn = [] (float angle)
@@ -2494,65 +2926,202 @@ static void testUi (const juce::File& snapshots)
                 pump (60);
             }
             {
-                // The add menu itself, by keyboard: down to the entry whose submenu is wanted, right, down to the pedal, return
-                const auto pick = [&] (int downs, int inside, const juce::String& picture)
+                // The chain as a diagram
                 {
-                    juce::TextButton* add = nullptr;
-                    std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+                    while (! s.blocks().empty())
+                        s.remove (s.blocks()[0]->uid);
+                    loadFileChain (s);
+                    s.split();
+                    const auto fuzz = s.add (BlockType::fuzz, -1, Lane::b);
+                    pump (60);
+                    m.setFlowVisible (true);
+                    auto& flow = *m.flowView();
+                    const auto under = [&] (const std::function<bool (juce::Component&)>& wanted)
                     {
-                        if (auto* b = dynamic_cast<juce::TextButton*> (&c); b != nullptr && b->getTitle() == juce::String (u8"블록 추가"))
-                            add = b;
-                        for (auto* child : c.getChildren())
-                            visit (*child);
-                    };
-                    visit (m);
-                    if (add == nullptr || add->onClick == nullptr)
-                        return false;
-                    auto& desktop = juce::Desktop::getInstance();
-                    const auto windows = desktop.getNumComponents();
-                    add->onClick();
-                    if (desktop.getNumComponents() <= windows)
-                        return false;
-                    const auto press = [&] (int key) // to the innermost menu; shadows are windows as well
-                    {
-                        for (int i = desktop.getNumComponents(); --i >= 0;)
-                            if (auto* c = desktop.getComponent (i); c->getName() == "menu")
-                            {
-                                c->keyPressed (juce::KeyPress (key));
-                                return;
-                            }
-                    };
-                    for (int i = 0; i < downs; ++i)
-                        press (juce::KeyPress::downKey);
-                    press (juce::KeyPress::rightKey);
-                    if (snapshots != juce::File())
-                        for (int i = windows; i < desktop.getNumComponents(); ++i)
+                        std::vector<juce::Component*> all;
+                        std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
                         {
-                            const auto f = snapshots.getChildFile (picture + "-" + juce::String (i - windows) + ".png");
-                            f.deleteFile();
-                            juce::FileOutputStream stream (f);
-                            auto* c = desktop.getComponent (i);
-                            juce::PNGImageFormat().writeImageToStream (c->createComponentSnapshot (c->getLocalBounds()), stream);
+                            if (c.isVisible() && wanted (c))
+                                all.push_back (&c);
+                            for (auto* child : c.getChildren())
+                                visit (*child);
+                        };
+                        visit (flow);
+                        return all;
+                    };
+                    const auto buttonsNamed = [&] (const juce::String& name) { return under ([&] (auto& c) { auto* b = dynamic_cast<juce::Button*> (&c); return b != nullptr && b->getName() == name; }); };
+                    const auto boxes = buttonsNamed ("Block"), lamps = buttonsNamed ("Lamp"), pluses = buttonsNamed ("+");
+                    check (flow.isVisible() && boxes.size() == s.blocks().size() && lamps.size() == boxes.size(), "Flow: a box for each of " + juce::String (s.blocks().size()) + " blocks");
+                    check (pluses.size() == boxes.size() + 3, "Flow: a + at every place: " + juce::String (pluses.size())); // one after each, one in front of each lane and of all
+                    auto apart = true;
+                    for (auto* a : boxes)
+                        for (auto* b : boxes)
+                            apart = apart && (a == b || ! a->getBounds().intersects (b->getBounds()));
+                    check (apart, "Flow: no box covers another");
+                    // Every kind of block has all of its knobs on the plate, large enough, in every window
+                    for (auto [width, height] : { std::pair { 1240, 640 }, { 820, 560 }, { 375, 740 } })
+                    {
+                        m.setSize (width, height);
+                        pump (40);
+                        snap ("flow-" + juce::String (width));
+                        juce::String bad;
+                        for (auto& b : std::vector<BlockPtr> (s.blocks()))
+                        {
+                            flow.select (b->uid);
+                            for (auto* c : flow.panel()->getChildren())
+                                if (c->isVisible() && (! flow.panel()->getLocalBounds().contains (c->getBounds()) || (dynamic_cast<style::Knob*> (c) != nullptr && (c->getHeight() < 56 || c->getWidth() < 44))))
+                                    bad << b->displayName() << " " << c->getBounds().toString() << "; ";
                         }
-                    for (int i = 0; i < inside; ++i)
-                        press (juce::KeyPress::downKey);
-                    press (juce::KeyPress::returnKey);
+                        for (int type = 0; type <= (int) BlockType::volume; ++type)
+                            if ((BlockType) type != BlockType::plugin && (BlockType) type != BlockType::mix)
+                            {
+                                BlockCard plate (s, s.makeBlock ((BlockType) type), m.cardListener(), true);
+                                plate.setSize (flow.panel()->getWidth(), flow.panel()->getHeight());
+                                int count = 0;
+                                for (auto* c : plate.getChildren())
+                                {
+                                    for (auto* other : plate.getChildren())
+                                        if (c < other && dynamic_cast<style::Knob*> (c) != nullptr && dynamic_cast<style::Knob*> (other) != nullptr && c->getBounds().intersects (other->getBounds()))
+                                            bad << plate.block->displayName() << " overlaps; ";
+                                    if (auto* k = dynamic_cast<style::Knob*> (c))
+                                    {
+                                        ++count;
+                                        if (! plate.getLocalBounds().contains (k->getBounds()) || k->getHeight() < 56 || k->getWidth() < 44)
+                                            bad << plate.block->displayName() << " " << k->getBounds().toString() << "; ";
+                                    }
+                                }
+                                if (count == 0)
+                                    bad << plate.block->displayName() << " has none; ";
+                            }
+                        check (bad.isEmpty(), "Flow: knobs fit at " + juce::String (width) + " " + bad);
+                    }
+                    m.setSize (1240, 640);
+                    flow.select (fuzz);
+                    s.setBypassed (fuzz, true);
+                    pump (60);
+                    check (flow.panel()->block->uid == fuzz && flow.panel()->block->bypassed, "Flow: a block that is switched off stays chosen");
+                    snap ("flow-off");
+                    const auto added = s.add (BlockType::overdrive, 0, Lane::a);
+                    pump (60);
+                    check (flow.selected() == added && flow.panel()->block->type == BlockType::overdrive, "Flow: a new block is the one to turn the knobs of");
+                    s.remove (added);
+                    pump (60);
+                    check (flow.panel() != nullptr && s.find (flow.selected()) != nullptr, "Flow: after it is gone, another one is");
+                    // A place on the line is the place in the chain
+                    m.blockGroups (Lane::b, s.indexOf (fuzz) + 1)[2].entries[0].add();
+                    pump (60);
+                    check (s.blocks()[(size_t) s.indexOf (fuzz) + 1]->lane == Lane::b && s.blocks()[(size_t) s.indexOf (fuzz) + 1]->type == BlockType::overdrive, "Flow: a + adds where it is");
+                    while (! s.blocks().empty())
+                        s.remove (s.blocks()[0]->uid);
+                    pump (60);
+                    check (flow.panel() == nullptr, "Flow: an empty chain");
+                    snap ("flow-empty");
+                    m.setFlowVisible (false);
+                    check (m.flowView() == nullptr, "Flow: back to the pictures");
+                    m.setSize (820, 560);
+                }
+                // The pictures behind the buttons above the chain
+                const auto pick = [&] (const juce::String& kind, int which, const juce::String& picture)
+                {
+                    auto groups = m.blockGroups (Lane::main);
+                    const auto group = std::find_if (groups.begin(), groups.end(), [&] (auto& g) { return g.name == kind; });
+                    if (group == groups.end())
+                        return false;
+                    struct : BlockCard::Listener
+                    {
+                        void cardDragged (BlockCard&, const juce::MouseEvent&, bool) override {}
+                        void openEditor (int) override {}
+                    } nobody;
+                    BlockPicker picker (s, nobody, { *group });
+                    const auto size = picker.sizeFor (m.getLocalBounds());
+                    picker.setSize (size.x, size.y);
+                    pump (1200); // one after the other
+                    if (snapshots != juce::File())
+                    {
+                        const auto f = snapshots.getChildFile (picture + ".png");
+                        f.deleteFile();
+                        juce::FileOutputStream stream (f);
+                        juce::PNGImageFormat().writeImageToStream (picker.createComponentSnapshot (picker.getLocalBounds()), stream);
+                    }
+                    auto done = false;
+                    picker.onDone = [&] { done = true; };
+                    const auto name = group->entries[(size_t) which].name;
+                    std::function<juce::Button* (juce::Component&)> look = [&] (juce::Component& c) -> juce::Button*
+                    {
+                        if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getTitle() == name)
+                            return b;
+                        for (auto* child : c.getChildren())
+                            if (auto* b = look (*child))
+                                return b;
+                        return nullptr;
+                    };
+                    auto* tile = look (picker);
+                    if (tile == nullptr)
+                        return false;
+                    tile->onClick();
                     pump (100);
-                    return true;
+                    return done;
                 };
+                {
+                    juce::StringArray kinds;
+                    for (auto& g : m.blockGroups (Lane::main))
+                        kinds.add (g.name);
+                    juce::StringArray there;
+                    for (auto* c : m.getChildren())
+                        if (auto* shelf = dynamic_cast<BlockShelf*> (c); shelf != nullptr && shelf->isVisible())
+                            there = PracticePanel::cutOff (*shelf), there.insert (0, "shelf");
+                    const auto inBoard = [&]
+                    {
+                        juce::StringArray wrong;
+                        for (auto flowing : { false, true })
+                            for (auto tools : { false, true })
+                                for (auto [w, h] : { std::pair { 820, 560 }, { 1000, 640 }, { 1320, 800 } })
+                                    for (auto lang : { language::Choice::korean, language::Choice::english })
+                                    {
+                                        language::choose (lang);
+                                        MainComponent x (s, devices, list, scanner, midi, AppFolders { t.folder.getChildFile ("board") });
+                                        x.setFlowVisible (flowing);
+                                        x.setToolsVisible (tools);
+                                        x.setSize (w, h);
+                                        pump (60);
+                                        const auto name = juce::String (flowing ? "flow" : "cards") + (tools ? "-tools-" : "-") + juce::String (w) + (lang == language::Choice::korean ? "-ko" : "-en");
+                                        for (auto* c : x.getChildren())
+                                            if (auto* kinds2 = dynamic_cast<BlockShelf*> (c))
+                                            {
+                                                auto* row = dynamic_cast<juce::Viewport*> (kinds2->getChildComponent (0))->getViewedComponent();
+                                                auto roomy = row->getNumChildComponents() == 9;
+                                                for (auto* b : row->getChildren())
+                                                    roomy = roomy && b->getWidth() >= juce::GlyphArrangement::getStringWidthInt (style::font (15), dynamic_cast<juce::Button*> (b)->getButtonText()) + 18;
+                                                if (! roomy || row->getWidth() > kinds2->getWidth() || (flowing && ! x.flowView()->getBounds().contains (kinds2->getBounds())))
+                                                    wrong.add (name);
+                                            }
+                                        if (snapshots != juce::File())
+                                        {
+                                            const auto f = snapshots.getChildFile ("board-" + name + ".png");
+                                            f.deleteFile();
+                                            juce::FileOutputStream stream (f);
+                                            juce::PNGImageFormat().writeImageToStream (x.createComponentSnapshot (x.getLocalBounds()), stream);
+                                        }
+                                    }
+                        language::choose (language::Choice::korean);
+                        return wrong.joinIntoString (" ");
+                    }();
+                    check (inBoard.isEmpty(), "Every kind is in sight inside the panel with the chain, in both views " + inBoard);
+                    check (there.size() == 1, "A button for each kind of block above the chain (" + kinds.joinIntoString (", ") + "), none cut off " + there.joinIntoString (" | "));
+                }
                 while (! s.blocks().empty())
                     s.remove (s.blocks()[0]->uid);
                 s.add (BlockType::nam);
                 s.add (BlockType::ir);
                 const auto order = [&] { juce::StringArray t; for (auto& b : s.blocks()) t.add (b->displayName()); return t.joinIntoString (", "); };
-                const auto opened = pick (8, 0, "menu-drive") && pick (11, 1, "menu-time");
+                const auto opened = pick (tr (u8"드라이브", u8"Drive"), 0, "menu-drive") && pick (tr (u8"딜레이·리버브", u8"Delay, reverb"), 1, "menu-time");
                 check (opened && s.blocks().size() == 4, "The add menu puts pedals into the chain: " + order());
                 snap ("added");
 
                 // The built-in amp and cabinet: from the menu, and their arrows
                 while (! s.blocks().empty())
                     s.remove (s.blocks()[0]->uid);
-                const auto rig = pick (1, 1, "menu-amp") && pick (2, 0, "menu-cabinet");
+                const auto rig = pick (tr (u8"앰프", u8"Amp"), 1, "menu-amp") && pick (tr (u8"캐비닛", u8"Cabinet"), 0, "menu-cabinet") && m.blockGroups (Lane::main).size() == 9;
                 check (rig && order() == "Amp, Cabinet" && s.blocks()[0]->param ("model")->get() == 1, "... and the built-in amps and cabinets: " + order());
                 s.loadDefault();
                 m.setSize (1240, 640);
@@ -3388,6 +3957,7 @@ int main (int argc, char* argv[])
     group ("ui", [&] { testUi (snapshots); });
     group ("practice", testPractice);
     group ("updater", testUpdater);
+    group ("tone3000", [&] { testTone3000 (snapshots); });
     group ("rig", [&] { testRig (snapshots); });
    #if PEDALO_SEPARATION
     group ("separator", testSeparator);

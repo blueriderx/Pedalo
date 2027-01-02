@@ -86,6 +86,7 @@ Player::~Player()
     live = nullptr;
     for (auto& t : liveTakes)
         t = nullptr;
+    liveDi = nullptr;
     while (busy)
         juce::Thread::yield();
 }
@@ -111,11 +112,11 @@ std::optional<Player::TakeInfo> Player::take (int lane) const
     return TakeInfo { t->file, t->start, (double) t->length / t->sampleRate * t->speed, t->speed };
 }
 
-void Player::beginTake (int lane)
+void Player::beginTake (int lane, bool wait)
 {
     recordingSpeed = pace();
     recordingLane = lane;
-    playing = true;
+    playing = ! wait;
 }
 
 void Player::endTake()
@@ -158,7 +159,83 @@ void Player::loadTake (int lane, const juce::File& wav, double startSeconds, flo
 void Player::clearTake (int lane)
 {
     ++takeTickets[(size_t) lane];
+    if (laneReamped() == lane)
+        stopReamp();
     publishTake (lane, nullptr);
+}
+
+juce::String Player::readMono (const juce::File& file, double rate, std::vector<float>& x)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->sampleRate <= 0)
+        return tr (u8"열 수 없는 파일입니다: ", u8"Can't open this file: ") + file.getFileName();
+    if ((double) reader->lengthInSamples / reader->sampleRate > maxSeconds)
+        return tr (u8"15분이 넘는 녹음은 열 수 없습니다: ", u8"Recordings longer than 15 minutes can't be opened: ") + file.getFileName();
+    x.resize ((size_t) std::ceil ((double) reader->lengthInSamples * rate / reader->sampleRate));
+    juce::AudioFormatReaderSource source (reader.get(), false);
+    juce::ResamplingAudioSource resampler (&source, false, 2);
+    resampler.setResamplingRatio (reader->sampleRate / rate);
+    resampler.prepareToPlay (chunk, rate);
+    juce::AudioBuffer<float> buffer (2, chunk);
+    const auto same = reader->sampleRate == rate; // then the samples stay as they are
+    for (size_t at = 0; at < x.size(); at += chunk)
+    {
+        const auto n = (int) juce::jmin ((size_t) chunk, x.size() - at);
+        if (! same)
+            resampler.getNextAudioBlock (juce::AudioSourceChannelInfo (&buffer, 0, n));
+        else if (! reader->read (&buffer, 0, n, (juce::int64) at, true, true))
+            return tr (u8"파일을 읽지 못했습니다: ", u8"Couldn't read the file: ") + file.getFileName();
+        for (int i = 0; i < n; ++i)
+            x[at + (size_t) i] = 0.5f * (buffer.getSample (0, i) + buffer.getSample (1, i)); // a mono file fills both
+    }
+    return {};
+}
+
+void Player::reamp (int lane, const juce::File& file, std::function<void (juce::String)> done)
+{
+    if (const auto t = take (lane))
+        loadDi (lane, file, t->start, t->speed, std::move (done));
+}
+
+void Player::loadDi (int lane, const juce::File& file, double start, float speedThen, std::function<void (juce::String)> done)
+{
+    juce::Thread::launch ([=, this, sr = rate.load(), ticket = ++diTicket, weak = std::weak_ptr<bool> (alive)]
+    {
+        auto next = std::make_shared<Di>();
+        const auto error = readMono (file, sr, next->data);
+        next->sampleRate = sr;
+        next->start = start;
+        next->speed = speedThen;
+        next->lane = lane;
+        next->file = file;
+        juce::MessageManager::callAsync ([=, this]
+        {
+            if (weak.lock() == nullptr || ticket != diTicket)
+                return;
+            if (error.isEmpty())
+                publishDi (next);
+            if (done)
+                done (error);
+            if (error.isEmpty() && next->sampleRate != rate)
+                triggerAsyncUpdate();
+        });
+    });
+}
+
+void Player::stopReamp()
+{
+    ++diTicket;
+    publishDi (nullptr);
+}
+
+void Player::publishDi (std::shared_ptr<Di> next)
+{
+    liveDi = next.get();
+    while (busy) // as in publish()
+        juce::Thread::yield();
+    di = std::move (next);
 }
 
 void Player::publishTake (int lane, std::shared_ptr<Take> next)
@@ -187,6 +264,7 @@ void Player::setLoop (double a, double b)
         return;
     loopStart = a;
     loopEnd = b;
+    passes = 0;
 }
 
 void Player::load (const juce::Array<juce::File>& list, std::function<void (juce::String)> done)
@@ -314,6 +392,8 @@ void Player::handleAsyncUpdate()
     for (int lane = 0; lane < numGuitars; ++lane)
         if (const auto t = takes[(size_t) lane]; t != nullptr && t->sampleRate != rate)
             loadTake (lane, t->file, t->start, t->speed, {});
+    if (const auto d = di; d != nullptr && d->sampleRate != rate)
+        loadDi (d->lane, d->file, d->start, d->speed, {});
 }
 
 std::vector<float> Player::overview (int points) const
@@ -434,6 +514,9 @@ void Player::prepare (double sampleRate, int maxBlock)
     for (auto& t : liveTakes)
         if (const auto* x = t.load(); x != nullptr && x->sampleRate != sampleRate)
             triggerAsyncUpdate();
+    if (const auto* d = liveDi.load(); d != nullptr && d->sampleRate != sampleRate)
+        triggerAsyncUpdate();
+    diNext = diBefore = nowhere;
     busy = false;
 }
 
@@ -469,6 +552,8 @@ void Player::read (juce::int64& f, int n, float* l, float* r) noexcept
     {
         if (looping && (f >= b || f < a))
         {
+            if (f >= b)
+                passes.fetch_add (1, std::memory_order_relaxed);
             tail = f; // what played before the jump fades out while the loop's start fades in
             tailDone = 0;
             f = a;
@@ -491,10 +576,13 @@ void Player::read (juce::int64& f, int n, float* l, float* r) noexcept
 void Player::updateGains() noexcept
 {
     targets = gainsOf (tracks, gainDb.load (std::memory_order_relaxed), songMuted.load (std::memory_order_relaxed));
+    const auto* again = liveDi.load();
+    const auto from = punchFrom.load (std::memory_order_relaxed), to = punchTo.load (std::memory_order_relaxed), at = positionSeconds.load (std::memory_order_relaxed);
+    const auto recorded = to > from && (at < from || at >= to) ? -1 : recordingLane.load (std::memory_order_relaxed);
     for (int lane = 0; lane < numGuitars; ++lane)
     {
         auto& g = guitars[(size_t) lane];
-        takeTargets[(size_t) lane] = g.muted.load (std::memory_order_relaxed) || lane == recordingLane.load (std::memory_order_relaxed)
+        takeTargets[(size_t) lane] = g.muted.load (std::memory_order_relaxed) || lane == recorded || (again != nullptr && again->lane == lane)
                                          ? 0.0f : juce::Decibels::decibelsToGain (g.gainDb.load (std::memory_order_relaxed));
     }
 }
@@ -540,6 +628,67 @@ void Player::addTakes (double at, float speedNow, float* l, float* r, int n) noe
         }
         takeNext[lane] += n;
     }
+}
+
+bool Player::readDi (float* x, int n) noexcept
+{
+    busy = true;
+    const auto* d = liveDi.load();
+    const auto* s = live.load();
+    const auto sr = rate.load (std::memory_order_relaxed);
+    const auto paceNow = s == nullptr ? 1.0 : (double) juce::jlimit (0.25f, 1.5f, speed.load (std::memory_order_relaxed));
+    if (d == nullptr || d->sampleRate != sr || ! playing.load (std::memory_order_relaxed) || recordingLane.load (std::memory_order_relaxed) >= 0
+        || std::abs (paceNow - d->speed) > 1.0e-4)
+    {
+        const auto ending = diNext != nowhere && d != nullptr && d->sampleRate == sr;
+        if (ending) // one short fade, so that the amp gets no click
+            for (int i = 0, length = juce::jmin (n, (int) (0.003 * sr)); i < n; ++i, ++diNext)
+                x[i] = i < length && diNext >= 0 && diNext < (juce::int64) d->data.size() ? d->data[(size_t) diNext] * (1 - (float) i / (float) length) : 0.0f;
+        diNext = diBefore = nowhere;
+        diFade = 0;
+        busy = false;
+        return ending;
+    }
+
+    // Where process() is going to be, in frames of the song
+    const auto wantedSeconds = seekTo.load (std::memory_order_relaxed);
+    auto at = std::round ((wantedSeconds >= 0 ? wantedSeconds : positionSeconds.load (std::memory_order_relaxed)) * sr);
+    const auto total = juce::jmax (s != nullptr ? s->length : 0, endOfTakes (sr));
+    const auto a = std::floor (loopStart.load (std::memory_order_relaxed) * sr), b = juce::jmin ((double) total, std::floor (loopEnd.load (std::memory_order_relaxed) * sr));
+    const auto looping = b > a;
+    if (looping && (at < a || at >= b))
+        at = a;
+    at += diAhead.load (std::memory_order_relaxed) * paceNow;
+    while (looping && at >= b)
+        at -= b - a;
+
+    const auto fadeLength = juce::jmax (1, (int) (0.003 * sr));
+    const auto sample = [d] (juce::int64 f) { return f >= 0 && f < (juce::int64) d->data.size() ? d->data[(size_t) f] : 0.0f; };
+    for (int i = 0; i < n;)
+    {
+        auto count = n - i;
+        if (looping)
+            count = juce::jlimit (1, count, (int) juce::jmin (1.0e9, std::ceil ((b - at) / paceNow)));
+        // At another speed the position wobbles by a few frames: go on evenly unless it jumped
+        if (const auto wanted = (juce::int64) std::llround ((at - std::round (d->start * sr)) / d->speed); diNext == nowhere || std::abs (wanted - diNext) > 64)
+        {
+            diBefore = diNext;
+            diFade = fadeLength;
+            diNext = wanted;
+        }
+        for (const auto end = i + count; i < end; ++i)
+        {
+            x[i] = sample (diNext++);
+            if (diFade > 0)
+            {
+                const auto old = (float) diFade-- / (float) (fadeLength + 1);
+                x[i] += (sample (diBefore++) - x[i]) * old;
+            }
+        }
+        at = looping ? a : at + count * paceNow;
+    }
+    busy = false;
+    return true;
 }
 
 bool Player::process (float* l, float* r, int n) noexcept

@@ -235,7 +235,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     : session (s), devices (d), plugins (l), scanner (sc), midi (mc), folders (std::move (f)), practiceHost (s, folders.root),
       inputKnob ("Input", -24, 24, 0, s.engine.inputGainDb, "dB", accent),
       outputKnob ("Output", -60, 12, 0, s.engine.outputGainDb, "dB", accent, -12),
-      bpmKnob ("Tempo", 30, 300, 120, s.engine.bpm, "BPM", dim)
+      bpmKnob ("Tempo", 30, 300, 120, s.engine.bpm, "BPM", dim), inputPitch (s.engine.inputSemitones)
 {
     auto& e = session.engine;
     inputKnob.onChange = [&e] (float v) { e.inputGainDb = v; };
@@ -243,12 +243,11 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     bpmKnob.onChange = [&e] (float v) { e.bpm = v; };
 
     muteButton.setColour (juce::TextButton::buttonOnColourId, danger);
-    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &addButton, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &homeButton })
+    for (auto* b : { &tunerButton, &midiButton, &audioButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &jamButton, &looperButton, &recordingButton, &toolsButton, &flowButton, &homeButton })
         b->getProperties().set ("bar", true);
     homeButton.onClick = [this] { goHome(); };
     previousPreset.onClick = [this] { stepPreset (-1); };
     nextPreset.onClick = [this] { stepPreset (1); };
-    addButton.onClick = [this] { showAddMenu(); };
     tunerButton.onClick = [this] { setTunerVisible (! tuner.isVisible()); };
     audioButton.onClick = [this] { showAudioSettings(); };
     midiButton.onClick = [this] { showMidiSettings(); };
@@ -262,6 +261,7 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
                 showPractice (kind);
         };
     toolsButton.onClick = [this] { setToolsVisible (! toolsWanted); };
+    flowButton.onClick = [this] { setFlowVisible (! flowWanted); };
     practiceHost.notify = [this] (const juce::String& m) { notify (m); };
     aboutButton.onClick = [this] { showAbout(); };
     saveButton.onClick = [this] { savePresetAs(); };
@@ -304,13 +304,15 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
     setlists.load (folders.setlists());
     inputBox.onChange = [this] { session.engine.inputChannel = juce::jmax (0, inputBox.getSelectedId() - 1); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &addButton, &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &looperButton, &recordingButton, &toolsButton, &homeButton, &presetBox, &inputBox,
-                                                            &inputKnob, &outputKnob, &bpmKnob, &inputMeter, &outputMeter, &viewport })
+    for (auto* c : std::initializer_list<juce::Component*> { &tunerButton, &audioButton, &midiButton, &aboutButton, &saveButton, &previousPreset, &nextPreset, &muteButton, &rhythmButton, &backingButton, &jamButton, &looperButton, &recordingButton, &toolsButton, &flowButton, &homeButton, &presetBox, &inputBox,
+                                                            &inputKnob, &outputKnob, &bpmKnob, &inputPitch, &inputMeter, &outputMeter, &viewport })
         addAndMakeVisible (c);
+    shelf.onChoice = [this] (int kind, juce::Component& button) { showBlocks (Lane::main, button.getScreenBounds(), kind); };
+    addAndMakeVisible (shelf);
     addChildComponent (tuner);
     for (auto* b : { &addToA, &addToB })
     {
-        b->onClick = [this, b] { showAddMenu (b == &addToA ? Lane::a : Lane::b); };
+        b->onClick = [this, b] { showBlocks (b == &addToA ? Lane::a : Lane::b, b->getScreenBounds()); };
         strip.addChildComponent (b);
     }
     canvas.addAndMakeVisible (strip);
@@ -340,11 +342,11 @@ MainComponent::MainComponent (Session& s, juce::AudioDeviceManager& d, juce::Kno
             case MidiController::previousPreset: stepPreset (-1); break;
             case MidiController::tuner:          setTunerVisible (state.value_or (! tuner.isVisible())); break;
             case MidiController::mute:           setMuted (state.value_or (! session.engine.muted)); break;
-            case MidiController::looperPress:    practiceHost.practice.looper.press(); break;
-            case MidiController::looperStop:     practiceHost.practice.looper.stop(); break;
+            case MidiController::looperPress:    practiceHost.pressLooper(); break;
+            case MidiController::looperStop:     practiceHost.practice.stopLooper(); break;
             case MidiController::backingPlay:
             {
-                if (const auto playing = practiceHost.practice.player.isPlaying(); state.value_or (! playing) != playing)
+                if (const auto playing = practiceHost.isPlaying(); state.value_or (! playing) != playing)
                     practiceHost.togglePlay();
                 break;
             }
@@ -411,6 +413,7 @@ MainComponent::~MainComponent()
     aboutWindow.deleteAndZero();
     rhythmWindow.deleteAndZero();
     setlistWindow.deleteAndZero();
+    tonesWindow.deleteAndZero();
     packagesWindow.deleteAndZero();
     knobWindow.deleteAndZero();
     if (packages != nullptr)
@@ -473,6 +476,14 @@ void MainComponent::paint (juce::Graphics& g)
         g.drawRoundedRectangle (dock.toFloat().reduced (0.5f), 8, 1);
     }
 
+    if (viewport.isVisible() && ! tuner.isVisible()) // the diagram has a panel of its own
+    {
+        g.setColour (background.withAlpha (0.55f));
+        g.fillRoundedRectangle (board.toFloat(), 8);
+        g.setColour (outline.withAlpha (0.7f));
+        g.drawRoundedRectangle (board.toFloat().reduced (0.5f), 8, 1);
+    }
+
     // The mark, a knob, and the name
     const auto mark = juce::Rectangle<float> (20, 20).withCentre ({ (float) r.getX() + 24, (float) r.getY() + (narrow ? 24.0f : 25.0f) });
     g.setColour (accent);
@@ -480,7 +491,8 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawLine ({ mark.getCentre().getPointOnCircumference (2, 0.7f), mark.getCentre().getPointOnCircumference (8, 0.7f) }, 2.4f);
     g.setColour (text);
     g.setFont (font (narrow ? 14.0f : 17.0f, true).withExtraKerningFactor (narrow ? 0.08f : 0.16f));
-    g.drawText ("PEDALO", r.getX() + 41, r.getY(), 96, narrow ? 48 : 50, juce::Justification::centredLeft);
+    if (narrow || hasRoomForName())
+        g.drawText ("PEDALO", r.getX() + 41, r.getY(), 96, narrow ? 48 : 50, juce::Justification::centredLeft);
 
     const auto playing = devices.getCurrentAudioDevice() != nullptr && devices.getCurrentAudioDevice()->isPlaying();
     g.setColour (playing ? good : danger);
@@ -522,17 +534,17 @@ void MainComponent::resized()
     const auto narrow = isNarrow();
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
         k->setBeside (! narrow);
-    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &addButton, Icon::add }, { &muteButton, Icon::mute }, { &rhythmButton, Icon::rhythm }, { &backingButton, Icon::backing }, { &looperButton, Icon::looper }, { &recordingButton, Icon::recording }, { &toolsButton, Icon::tools }, { &homeButton, Icon::home } })
+    for (auto [b, icon] : { std::pair { &audioButton, Icon::audio }, { &midiButton, Icon::midi }, { &tunerButton, Icon::tuner }, { &saveButton, Icon::save }, { &muteButton, Icon::mute }, { &rhythmButton, Icon::rhythm }, { &backingButton, Icon::backing }, { &jamButton, Icon::jam }, { &looperButton, Icon::looper }, { &recordingButton, Icon::recording }, { &toolsButton, Icon::tools }, { &flowButton, Icon::flow }, { &homeButton, Icon::home } })
         b->getProperties().set ("icon", (int) (narrow && b == &saveButton ? Icon::none : icon));
     toolsButton.setVisible (! narrow);
-    for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &looperButton, &recordingButton })
+    for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &jamButton, &looperButton, &recordingButton })
         if (narrow)
             b->getProperties().set ("stacked", true);
         else
             b->getProperties().remove ("stacked");
     insets = safeInsets();
     auto r = insets.subtractedFrom (getLocalBounds());
-    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), rhythmWindow.getComponent(), setlistWindow.getComponent(), packagesWindow.getComponent(), knobWindow.getComponent() })
+    for (auto* w : { audioWindow.getComponent(), midiWindow.getComponent(), aboutWindow.getComponent(), rhythmWindow.getComponent(), setlistWindow.getComponent(), packagesWindow.getComponent(), tonesWindow.getComponent(), knobWindow.getComponent() })
         if (w != nullptr && w->getParentComponent() == this)
             w->setBounds (r);
 
@@ -555,16 +567,17 @@ void MainComponent::resized()
         row.removeFromRight (4);
         presetBox.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
-        audioButton.setBounds (row.removeFromRight (112));
+        const auto third = (row.getWidth() - 12) / 3;
+        audioButton.setBounds (row.removeFromRight (third));
         row.removeFromRight (6);
-        midiButton.setBounds (row.removeFromRight (60));
+        midiButton.setBounds (row.removeFromRight (third));
         row.removeFromRight (6);
-        addButton.setBounds (row);
+        flowButton.setBounds (row);
         row = top.removeFromTop (48).reduced (0, 4);
-        const auto fifth = (row.getWidth() - 4 * 6) / 5;
-        for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &looperButton, &recordingButton })
+        const auto sixth = (row.getWidth() - 5 * 6) / 6;
+        for (auto* b : { &tunerButton, &rhythmButton, &backingButton, &jamButton, &looperButton, &recordingButton })
         {
-            b->setBounds (row.removeFromLeft (fifth));
+            b->setBounds (row.removeFromLeft (sixth));
             row.removeFromLeft (6);
         }
 
@@ -579,6 +592,8 @@ void MainComponent::resized()
         auto scenes = r.removeFromBottom (42).reduced (12, 0).withTrimmedTop (4);
         levelButton.setBounds (scenes.removeFromRight (44));
         scenes.removeFromRight (10);
+        inputPitch.setBounds (scenes.removeFromLeft (52));
+        scenes.removeFromLeft (10);
         const auto quarter = (scenes.getWidth() - 3 * 6) / 4;
         for (auto& b : sceneButtons)
         {
@@ -594,8 +609,8 @@ void MainComponent::resized()
         outputKnob.setBounds (controls.removeFromRight (92));
 
         r.reduce (12, 10);
-        viewport.setBounds (r);
         tuner.setBounds (r);
+        layoutBoard (r);
         showWhatFits();
         layoutCards();
         return;
@@ -613,16 +628,15 @@ void MainComponent::resized()
     updateButton.setBounds (bottom.removeFromRight (150));
     zoomOut.setVisible (true);
     zoomIn.setVisible (true);
-    top.removeFromLeft (124);
+    top.removeFromLeft (hasRoomForName() ? 124 : 36);
     homeButton.setBounds (top.removeFromLeft (34));
     top.removeFromLeft (6);
-    for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton })
+    for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &jamButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton, &flowButton })
     {
         b->setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
     }
-    addButton.setBounds (top.removeFromRight (74)); // a little wider than its icon and word
-    top.removeFromRight (12);
+    top.removeFromRight (6);
     // The preset in the middle of the window, or as near to it as there is room
     const auto presetWidth = juce::jmin (430, top.getWidth());
     auto preset = top.withWidth (presetWidth).withX (juce::jlimit (top.getX(), top.getRight() - presetWidth, getWidth() / 2 - presetWidth / 2));
@@ -637,10 +651,10 @@ void MainComponent::resized()
     // One low bar, so that the gear has the whole width: signal in, the knobs, signal out
     r.reduce (14, 0);
     r.removeFromBottom (6);
-    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (910, r.getWidth()), 58);
+    dock = r.removeFromBottom (58).withSizeKeepingCentre (juce::jmin (1000, r.getWidth()), 58);
     auto controls = dock.reduced (10, 6);
     const auto tight = dock.getWidth() < 880;
-    auto in = controls.removeFromLeft (tight ? 130 : 150);
+    auto in = controls.removeFromLeft (tight ? 116 : 150);
     inputBox.setBounds (in.removeFromTop (30).reduced (0, 1));
     inputMeter.setBounds (in.removeFromBottom (12));
     muteButton.setBounds (controls.removeFromRight (34).withSizeKeepingCentre (34, 34));
@@ -656,10 +670,12 @@ void MainComponent::resized()
         controls.removeFromRight (3);
     }
     controls.reduce (tight ? 4 : 10, 0);
+    inputPitch.setBounds (controls.removeFromLeft (tight ? 44 : 100));
     const auto each = controls.getWidth() / 3;
     for (auto* k : { &inputKnob, &bpmKnob, &outputKnob })
         k->setBounds (controls.removeFromLeft (each).withSizeKeepingCentre (juce::jmin (124, each), controls.getHeight()));
-    r.removeFromTop (12);
+    const auto low = getHeight() < 640; // every pixel counts for the knobs in the lanes
+    r.removeFromTop (low ? 6 : 12);
     r.removeFromBottom (6);
     tuner.setBounds (r);
     if (practiceView != nullptr)
@@ -671,9 +687,27 @@ void MainComponent::resized()
         sideTools->setBounds (r.removeFromLeft (SideTools::width));
         r.removeFromLeft (12);
     }
-    viewport.setBounds (r);
+    layoutBoard (r);
     showWhatFits();
     layoutCards();
+}
+
+/** The chain in its panel, below the buttons that add to it. */
+void MainComponent::layoutBoard (juce::Rectangle<int> r)
+{
+    const auto narrow = isNarrow(), low = getHeight() < 640;
+    const auto pad = low ? 4 : 8, rowHeight = low ? BlockShelf::height - 6 : BlockShelf::height;
+    board = narrow ? r.expanded (6, 4) : r;
+    const auto inside = board.reduced (narrow ? 6 : pad, pad).withTrimmedBottom (low ? 2 - pad : 0);
+    const auto height = shelf.heightFor (inside.getWidth(), rowHeight, narrow);
+    shelf.setBounds (inside.withHeight (height));
+    viewport.setBounds (inside.withTrimmedTop (height + (low ? 3 : pad)));
+    if (flow != nullptr)
+    {
+        flow->setBounds (narrow ? r : board);
+        flow->setHeader (narrow ? 0 : pad + height); // on a phone it does without them: its lines have a + at every place
+    }
+    repaint();
 }
 
 //==============================================================================
@@ -697,6 +731,8 @@ void MainComponent::rebuildCards()
         for (auto* c : cards)
             c->sync();
         layoutCards(); // a block may have changed lanes without changing places
+        if (flow != nullptr)
+            flow->sync();
         return;
     }
 
@@ -704,6 +740,8 @@ void MainComponent::rebuildCards()
     for (auto& b : session.blocks())
         strip.addAndMakeVisible (cards.add (new BlockCard (session, b, *this)));
     layoutCards();
+    if (flow != nullptr)
+        flow->sync();
 }
 
 void MainComponent::layoutCards()
@@ -838,12 +876,21 @@ void MainComponent::stepZoom (int direction, std::optional<juce::Point<int>> anc
 void MainComponent::zoomToFit()
 {
     int right = 1, bottom = 1;
+    std::array<int, 2> rows { emptyRow, emptyRow };
     setZoom (1); // where every card has the height it needs, or the window's
     for (auto* c : cards)
     {
         right = juce::jmax (right, c->getRight());
-        bottom = juce::jmax (bottom, c->block->lane == Lane::b ? c->getY() + BlockCard::heightFor (*c->block) : BlockCard::heightFor (*c->block));
+        const auto height = BlockCard::heightFor (*c->block);
+        bottom = juce::jmax (bottom, height);
+        if (c->block->lane != Lane::main)
+        {
+            auto& row = rows[c->block->lane == Lane::a ? 0 : 1];
+            row = juce::jmax (row, height);
+        }
     }
+    if (session.mixer() != nullptr) // not where lane B is now: in a low window lane A has less than it needs
+        bottom = juce::jmax (bottom, rows[0] + gap + rows[1]);
     // Rounded down, so that nothing sticks out
     setZoom (std::floor (100 * juce::jmin (1.0f, (float) viewport.getWidth() / (float) right, (float) viewport.getHeight() / (float) bottom)) / 100);
     viewport.setViewPosition (0, 0);
@@ -942,6 +989,12 @@ void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
 {
     const auto p = strip.getLocalPoint (this, juce::Point<int> (x, y));
     auto [index, lane] = spotAt (p, nullptr);
+    if (flow != nullptr)
+    {
+        const auto spot = flow->spotAt (flow->getLocalPoint (this, juce::Point<int> (x, y)));
+        index = spot.index;
+        lane = spot.lane;
+    }
     for (auto& path : files)
     {
         const juce::File f (path);
@@ -957,6 +1010,14 @@ void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
             for (auto* c : cards)
                 if (c->getBounds().contains (p))
                     target = c;
+        if (flow != nullptr)
+        {
+            const auto hit = files.size() == 1 ? flow->blockAt (flow->getLocalPoint (this, juce::Point<int> (x, y))) : nullptr;
+            target = nullptr;
+            for (auto* c : cards)
+                if (c->block == hit)
+                    target = c;
+        }
         if (target != nullptr && target->block->type == type)
             session.loadFile (target->block->uid, f);
         else if (target != nullptr && (type == BlockType::nam ? target->block->type == BlockType::amp : target->block->type == BlockType::cabinet))
@@ -1050,47 +1111,28 @@ void MainComponent::choosePlugin (BlockCard& card)
    #endif
 }
 
-void MainComponent::showAddMenu (Lane lane)
+std::vector<BlockPicker::Group> MainComponent::blockGroups (Lane lane, std::optional<int> at)
 {
-    juce::PopupMenu m;
+    std::vector<BlockPicker::Group> groups;
     const auto models = [&] (const juce::String& name, BlockType type, const juce::StringArray& entries)
     {
-        juce::PopupMenu sub;
+        auto& g = groups.emplace_back (BlockPicker::Group { name, {}, {} });
         for (int i = 0; i < entries.size(); ++i)
-        {
-            juce::PopupMenu::Item item (entries[i]);
-            item.shortcutKeyDescription = BlockCard::basis (type, i);
-            item.action = [this, type, lane, i]
+            g.entries.push_back ({ entries[i], type, i, true, [this, type, lane, i, at]
             {
-                const auto uid = session.add (type, session.usualPlace (type, lane), lane);
+                const auto uid = session.add (type, at ? *at : session.usualPlace (type, lane), lane);
                 session.find (uid)->param ("model")->set ((float) i);
-            };
-            sub.addItem (std::move (item.setID (i + 1)));
-        }
-        m.addSubMenu (name, sub);
+            } });
     };
-    models (tr (u8"기본 앰프", u8"Built-in amp"), BlockType::amp, AmpBlock().param ("model")->choices);
-    models (tr (u8"기본 캐비닛", u8"Built-in cabinet"), BlockType::cabinet, CabinetBlock().param ("model")->choices);
-    m.addItem (tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), [this, lane] { session.add (BlockType::nam, -1, lane); });
-    m.addItem (tr (u8"캐비닛 IR", u8"Cabinet IR"), [this, lane] { session.add (BlockType::ir, -1, lane); });
-    m.addItem (tr (u8"노이즈 게이트", u8"Noise gate"), [this, lane] { session.add (BlockType::gate, 0, lane); });
-    m.addItem (u8"EQ", [this, lane] { session.add (BlockType::eq, -1, lane); });
-    if (lane == Lane::main)
-        m.addItem (tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), session.mixer() == nullptr, false, [this] { session.split(); });
+    models (tr (u8"앰프", u8"Amp"), BlockType::amp, AmpBlock().param ("model")->choices);
+    models (tr (u8"캐비닛", u8"Cabinet"), BlockType::cabinet, CabinetBlock().param ("model")->choices);
 
     // The built-in pedals go where players usually put them
-    m.addSeparator();
     const auto pedals = [&] (const juce::String& name, std::initializer_list<std::pair<BlockType, juce::String>> entries)
     {
-        juce::PopupMenu sub;
+        auto& g = groups.emplace_back (BlockPicker::Group { name, {}, {} });
         for (auto& [type, label] : entries)
-        {
-            juce::PopupMenu::Item item (label);
-            item.shortcutKeyDescription = BlockCard::basis (type); // dim, at the right
-            item.action = [this, type = type, lane] { session.add (type, session.usualPlace (type, lane), lane); };
-            sub.addItem (std::move (item.setID (sub.getNumItems() + 1)));
-        }
-        m.addSubMenu (name, sub);
+            g.entries.push_back ({ label, type, -1, true, [this, type = type, lane, at] { session.add (type, at ? *at : session.usualPlace (type, lane), lane); } });
     };
     pedals (tr (u8"드라이브", u8"Drive"), { { BlockType::overdrive, tr (u8"오버드라이브 (808)", u8"Overdrive (808)") },
                                            { BlockType::distortion, tr (u8"디스토션 (LM308)", u8"Distortion (LM308)") },
@@ -1104,7 +1146,7 @@ void MainComponent::showAddMenu (Lane lane)
                                            { BlockType::opAmpFuzz, tr (u8"퍼즈 (OP앰프)", u8"Fuzz (op-amp)") },
                                            { BlockType::trebleBoost, tr (u8"트레블 부스터 (게르마늄)", u8"Treble booster (germanium)") },
                                            { BlockType::cleanBoost, tr (u8"클린 부스트", u8"Clean boost") } });
-    pedals (tr (u8"다이내믹·필터", u8"Dynamics and filter"), { { BlockType::compressor, tr (u8"컴프레서 (OTA)", u8"Compressor (OTA)") },
+    pedals (tr (u8"다이내믹·필터", u8"Dynamics"), { { BlockType::compressor, tr (u8"컴프레서 (OTA)", u8"Compressor (OTA)") },
                                                            { BlockType::wah, tr (u8"와우 (인덕터)", u8"Wah (inductor)") },
                                                            { BlockType::studioCompressor, tr (u8"컴프레서 (스튜디오)", u8"Compressor (studio)") },
                                                            { BlockType::graphicEq, tr (u8"그래픽 EQ (7밴드)", u8"Graphic EQ (seven bands)") },
@@ -1115,19 +1157,53 @@ void MainComponent::showAddMenu (Lane lane)
                                                  { BlockType::tremolo, tr (u8"트레몰로 (음량 변조)", u8"Tremolo (volume)") },
                                                  { BlockType::flanger, tr (u8"플랜저 (BBD)", u8"Flanger (BBD)") },
                                                  { BlockType::vibrato, tr (u8"비브라토", u8"Vibrato") } });
-    pedals (tr (u8"옥타브·피치", u8"Octave and pitch"), { { BlockType::octaver, tr (u8"옥타버 (코드 가능)", u8"Octaver (chords too)") },
+    pedals (tr (u8"옥타브·피치", u8"Pitch"), { { BlockType::octaver, tr (u8"옥타버 (코드 가능)", u8"Octaver (chords too)") },
                                                         { BlockType::pitch, tr (u8"피치 페달", u8"Pitch pedal") } });
-    pedals (tr (u8"딜레이·리버브", u8"Delay and reverb"), { { BlockType::delay, tr (u8"딜레이 (아날로그)", u8"Delay (analog)") },
+    pedals (tr (u8"딜레이·리버브", u8"Delay, reverb"), { { BlockType::delay, tr (u8"딜레이 (아날로그)", u8"Delay (analog)") },
                                                          { BlockType::reverb, tr (u8"리버브 (플레이트)", u8"Reverb (plate)") },
                                                          { BlockType::digitalDelay, tr (u8"딜레이 (디지털)", u8"Delay (digital)") } });
-   #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
-    m.addSeparator();
 
-    const auto [vst, effects] = pluginMenu (nullptr, [this, lane] (auto& d) { session.addPlugin (d, -1, lane); });
-    m.addSubMenu (pluginKind(), vst, effects > 0);
-    addScanItems (m);
+    BlockPicker::Group others { tr (u8"NAM·IR·게이트·EQ", u8"NAM, IR, gate, EQ"), {}, {} };
+    for (auto& [type, label, place] : { std::tuple { BlockType::nam, tr (u8"NAM 앰프/페달", u8"NAM amp/pedal"), -1 }, { BlockType::ir, tr (u8"캐비닛 IR", u8"Cabinet IR"), -1 },
+                                        { BlockType::gate, tr (u8"노이즈 게이트", u8"Noise gate"), 0 }, { BlockType::noiseReducer, tr (u8"노이즈 리듀서 (4밴드)", u8"Noise reducer (four bands)"), 0 }, { BlockType::eq, juce::String ("EQ"), -1 } })
+        others.entries.push_back ({ label, type, -1, true, [this, lane, type = type, place = at.value_or (place)] { session.add (type, place, lane); } });
+    if (canBrowseTones())
+        others.entries.insert (others.entries.begin(), { tr (u8"TONE3000에서 찾기…", u8"Find on TONE3000…"), BlockType::nam, -1, true, [this, lane, at] { showTones (0, lane, at); } });
+    if (lane == Lane::main)
+        others.entries.push_back ({ tr (u8"A/B 두 갈래로 나누기", u8"Split into lanes A and B"), BlockType::mix, -1, session.mixer() == nullptr, [this] { session.split(); } });
+    groups.push_back (std::move (others));
+   #if ! (JUCE_IOS || JUCE_ANDROID) // no plug-ins there
+    groups.push_back ({ pluginKind() + juce::String (u8" ▾"), {}, [this, lane, at]
+    {
+        juce::PopupMenu m;
+        const auto [vst, effects] = pluginMenu (nullptr, [this, lane, at] (auto& d) { session.addPlugin (d, at.value_or (-1), lane); });
+        m.addSubMenu (pluginKind(), vst, effects > 0);
+        addScanItems (m);
+        return m;
+    } });
    #endif
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lane == Lane::a ? addToA : lane == Lane::b ? addToB : addButton).withDeletionCheck (*this));
+    return groups;
+}
+
+void MainComponent::showBlocks (Lane lane, juce::Rectangle<int> target, int kind, std::optional<int> at)
+{
+    auto groups = blockGroups (lane, at);
+    if (juce::isPositiveAndBelow (kind, (int) groups.size()))
+    {
+        if (groups[(size_t) kind].menu != nullptr)
+            return groups[(size_t) kind].menu().showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (target).withDeletionCheck (*this));
+        groups = { groups[(size_t) kind] };
+    }
+    auto picker = std::make_unique<BlockPicker> (session, static_cast<BlockCard::Listener&> (*this), std::move (groups));
+    const auto size = picker->sizeFor (insets.subtractedFrom (getLocalBounds()));
+    picker->setSize (size.x, size.y);
+    auto& shown = *picker;
+   #if JUCE_IOS || JUCE_ANDROID
+    auto& box = juce::CallOutBox::launchAsynchronously (std::move (picker), getLocalArea (nullptr, target), this);
+   #else
+    auto& box = juce::CallOutBox::launchAsynchronously (std::move (picker), target, nullptr);
+   #endif
+    shown.onDone = [safe = juce::Component::SafePointer<juce::CallOutBox> (&box)] { if (safe != nullptr) safe->dismiss(); };
 }
 
 void MainComponent::scanPlugins (bool all)
@@ -1167,7 +1243,17 @@ void MainComponent::showPractice (std::optional<PracticePanel::Kind> kind)
 
 void MainComponent::showWhatFits()
 {
-    viewport.setVisible (practiceView == nullptr);
+    viewport.setVisible (practiceView == nullptr && ! flowWanted);
+    if (flow != nullptr)
+        flow->setVisible (practiceView == nullptr && flowWanted && ! tuner.isVisible());
+    shelf.setVisible (practiceView == nullptr && ! tuner.isVisible() && ! (flowWanted && isNarrow()));
+    for (auto* b : { &zoomOut, &zoomIn, &zoomButton }) // the boxes have one size
+        b->setEnabled (! flowWanted);
+    if (! flowWanted)
+    {
+        zoomOut.setEnabled (zoom > minZoom);
+        zoomIn.setEnabled (zoom < maxZoom);
+    }
     const auto tools = toolsWanted && ! isNarrow() && practiceView == nullptr && ! tuner.isVisible();
     if (sideTools != nullptr)
     {
@@ -1175,6 +1261,7 @@ void MainComponent::showWhatFits()
         songStrip->setVisible (tools);
     }
     session.engine.tunerListening = tools;
+    repaint();
 }
 
 void MainComponent::makeTools()
@@ -1186,6 +1273,23 @@ void MainComponent::makeTools()
     songStrip->onLarge = [this] { showPractice (PracticePanel::backing); };
     addChildComponent (*sideTools);
     addChildComponent (*songStrip);
+}
+
+void MainComponent::setFlowVisible (bool show)
+{
+    flowWanted = show;
+    flowButton.setToggleState (show, juce::dontSendNotification);
+    if (show && flow == nullptr)
+    {
+        flow = std::make_unique<FlowView> (session, static_cast<BlockCard::Listener&> (*this));
+        flow->onAdd = [this] (FlowView::Spot spot, juce::Rectangle<int> target) { showBlocks (spot.lane, target, -1, spot.index); };
+        addChildComponent (*flow);
+        shelf.toFront (false);
+        tuner.toFront (false);
+    }
+    else if (! show)
+        flow.reset();
+    resized();
 }
 
 void MainComponent::setToolsVisible (bool show)
@@ -1295,6 +1399,43 @@ void MainComponent::playSong (int i)
     showPresetInBox();
 }
 
+bool MainComponent::canBrowseTones() const
+{
+   #if JUCE_IOS || JUCE_ANDROID
+    return false; // the browser can't come back to the app there, as that is asleep by then
+   #else
+    return true;
+   #endif
+}
+
+void MainComponent::browseTones (BlockCard& card) { showTones (card.block->uid, card.block->lane, {}); }
+
+void MainComponent::showTones (int uid, Lane lane, std::optional<int> at)
+{
+    if (tone3000 == nullptr)
+        tone3000 = std::make_unique<Tone3000> (folders.root);
+    if (tonesWindow == nullptr)
+    {
+        tonesPanel = new Tone3000Panel (*tone3000, uid != 0);
+        tonesWindow = present (tonesPanel, "TONE3000");
+    }
+    else
+        tonesWindow->toFront (true);
+    if (tonesPanel == nullptr)
+        return;
+    tonesPanel->setForBlock (uid != 0);
+    tonesPanel->onFile = [this, uid, lane, at] (const juce::File& file)
+    {
+        const auto isCapture = Session::isModelFile (file);
+        if (const auto b = session.find (uid); b != nullptr && b->type == (isCapture ? BlockType::nam : BlockType::ir))
+            session.loadFile (uid, file);
+        else if (b != nullptr) // the other kind: beside it, a cabinet after the amp
+            session.addFile (file, session.indexOf (uid) + (isCapture ? 0 : 1), b->lane);
+        else
+            session.addFile (file, at.value_or (-1), lane != Lane::main && session.mixer() == nullptr ? Lane::main : lane);
+    };
+}
+
 void MainComponent::showPackages()
 {
     if (packages == nullptr)
@@ -1328,7 +1469,7 @@ void MainComponent::packageInstalled (const juce::String& id, const juce::String
     if (error.isNotEmpty())
         juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (p != packages->all().end() ? p->name : juce::String()).withMessage (error).withButton (tr (u8"확인", u8"OK"), 0).withAssociatedComponent (packagesPanel != nullptr ? (juce::Component*) packagesPanel : this), nullptr);
     else if (p != packages->all().end() && packages->placeOf (*p) != Packages::Place::none)
-        notify (tr (u8"설치했습니다: %1. ‘+ 블록’의 VST3에서 고르세요.", u8"Installed: %1. Choose it in ‘+ Block’ under VST3.").replace ("%1", p->name));
+        notify (tr (u8"설치했습니다: %1. 체인 위의 ‘VST3’에서 고르세요.", u8"Installed: %1. Choose it under ‘VST3’ above the chain.").replace ("%1", p->name));
     if (packagesPanel != nullptr)
         packagesPanel->refresh();
 }
@@ -1488,9 +1629,12 @@ void MainComponent::showMidiSettings()
 /** Puts every text in the language that is chosen now. */
 void MainComponent::retranslate()
 {
-    addButton.setButtonText (tr (u8"블록", u8"Block"));
-    addButton.setTitle (tr (u8"블록 추가", u8"Add block"));
-    addButton.setTooltip (addButton.getTitle());
+    {
+        juce::StringArray kinds;
+        for (auto& g : blockGroups (Lane::main))
+            kinds.add (g.name);
+        shelf.setKinds (kinds);
+    }
     tunerButton.setButtonText (tr (u8"튜너", u8"Tuner"));
     audioButton.setButtonText (tr (u8"오디오 설정", u8"Audio settings"));
     midiButton.setButtonText ("MIDI");
@@ -1511,6 +1655,8 @@ void MainComponent::retranslate()
     levelButton.setTitle (levelButton.getButtonText());
     levelButton.setTooltip (tr (u8"자동 레벨: 8초쯤 연주하면 블록과 프리셋의 음량을 고르게 맞춥니다", u8"Auto level: play for about 8 seconds, and the levels of blocks and presets are evened out"));
     refreshScenes();
+    inputPitch.retranslate();
+    jamButton.setButtonText (tr (u8"잼트랙", u8"JamTrack"));
     backingButton.setButtonText (tr (u8"백킹트랙", u8"Backing track"));
     looperButton.setButtonText (tr (u8"루퍼", u8"Looper"));
     recordingButton.setButtonText (tr (u8"녹음", u8"Recording"));
@@ -1520,9 +1666,11 @@ void MainComponent::retranslate()
         b->setTooltip (b->getButtonText());
     }
     toolsButton.setButtonText (tr (u8"도구", u8"Tools"));
+    flowButton.setButtonText (tr (u8"흐름도", u8"Flow"));
     homeButton.setButtonText (tr (u8"홈", u8"Home"));
     homeButton.setTitle (homeButton.getButtonText());
     homeButton.setTooltip (tr (u8"홈: 앰프와 이펙터가 있는 첫 화면", u8"Home: the amps and effects"));
+    flowButton.setTooltip (tr (u8"장비 그림 대신 신호 흐름도와 큰 노브로 보기", u8"Show the chain as a diagram with large knobs, instead of pictures of gear"));
     toolsButton.setTooltip (tr (u8"체인 옆에 튜너, 리듬, 곡 보이기", u8"Show the tuner, rhythm and song around the chain"));
     rhythmButton.setButtonText (tr (u8"리듬", u8"Rhythm"));
     rhythmButton.setTitle (rhythmButton.getButtonText());
@@ -1560,6 +1708,7 @@ void MainComponent::retranslate()
     }
     setlistWindow.deleteAndZero();
     knobWindow.deleteAndZero();
+    tonesWindow.deleteAndZero(); // the language has changed
     if (packagesWindow != nullptr)
     {
         packagesWindow.deleteAndZero();
@@ -1934,7 +2083,8 @@ void MainComponent::timerCallback()
     // Lit while open, and after that for as long as it goes on
     const auto recording = e.practice.recorder.isRecording();
     backingButton.setToggleState (isShowing (PracticePanel::backing) || (e.practice.player.isPlaying() && ! recording), juce::dontSendNotification);
-    looperButton.setToggleState (isShowing (PracticePanel::looper) || e.practice.isLooping(), juce::dontSendNotification);
+    jamButton.setToggleState (isShowing (PracticePanel::jam), juce::dontSendNotification);
+    looperButton.setToggleState (isShowing (PracticePanel::looper) || e.practice.isLooping() || e.practice.isCounting (Practice::looperTake), juce::dontSendNotification);
     recordingButton.setToggleState (isShowing (PracticePanel::recording) || recording, juce::dontSendNotification);
     rhythmButton.setToggleState (rhythmWindow != nullptr || e.practice.rhythm.isRunning(), juce::dontSendNotification);
     practiceHost.poll();
@@ -1959,6 +2109,8 @@ void MainComponent::timerCallback()
         bpmKnob.slider.setValue (e.bpm.load(), juce::dontSendNotification);
     for (auto* c : cards)
         c->refresh();
+    if (flow != nullptr)
+        flow->refresh();
 
     ++ticks;
     if (sideTools != nullptr && sideTools->isVisible())

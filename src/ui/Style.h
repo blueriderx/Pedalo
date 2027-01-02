@@ -54,6 +54,7 @@ inline juce::Colour colourFor (BlockType t)
         case BlockType::octaver:          return juce::Colour (0xff9a8fe8);
         case BlockType::pitch:            return juce::Colour (0xffe06a78);
         case BlockType::volume:           return juce::Colour (0xffb0b8c0);
+        case BlockType::noiseReducer:     return juce::Colour (0xff6fc3c0);
     }
     return accent;
 }
@@ -72,7 +73,7 @@ inline juce::Font font (float height, bool bold = false)
     return juce::Font (juce::FontOptions (fontName, height, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, tools, guitar, phones, gauge, chip, home };
+enum class Icon { none, tuner, midi, audio, save, add, mute, sound, rhythm, backing, looper, recording, jam, tools, flow, guitar, phones, gauge, chip, home };
 
 /** Line drawings for the buttons around the chain. */
 inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -154,6 +155,17 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.startNewSubPath (at (0.04f, 0.66f));
             p.lineTo (at (0.96f, 0.66f));
             break;
+        case Icon::flow: // boxes on a line that forks
+            p.addRoundedRectangle (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.26f).withCentre (at (0.14f, 0.5f)), 1.5f);
+            p.addRoundedRectangle (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.26f).withCentre (at (0.84f, 0.2f)), 1.5f);
+            p.addRoundedRectangle (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.26f).withCentre (at (0.84f, 0.8f)), 1.5f);
+            p.startNewSubPath (at (0.28f, 0.5f));
+            p.lineTo (at (0.49f, 0.5f));
+            p.startNewSubPath (at (0.70f, 0.2f));
+            p.lineTo (at (0.49f, 0.2f));
+            p.lineTo (at (0.49f, 0.8f));
+            p.lineTo (at (0.70f, 0.8f));
+            break;
         case Icon::looper: // round and round
             p.addCentredArc (r.getCentreX(), r.getCentreY(), r.getWidth() * 0.42f, r.getHeight() * 0.42f, 0, 0.9f, 6.0f, true);
             p.startNewSubPath (at (0.84f, 0.02f));
@@ -164,6 +176,12 @@ inline void paintIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, j
             p.addEllipse (r.reduced (r.getWidth() * 0.05f));
             g.setColour (colour);
             g.fillEllipse (r.reduced (r.getWidth() * 0.29f));
+            break;
+        case Icon::jam: // a screen with a play sign, and a stand
+            p.addRoundedRectangle (r.withTrimmedTop (r.getHeight() * 0.10f).withTrimmedBottom (r.getHeight() * 0.22f), 2.5f);
+            p.addTriangle (at (0.40f, 0.28f), at (0.40f, 0.60f), at (0.68f, 0.44f));
+            p.startNewSubPath (at (0.28f, 0.95f));
+            p.lineTo (at (0.72f, 0.95f));
             break;
         case Icon::backing: // two notes under a beam
             p.addEllipse (juce::Rectangle<float> (r.getWidth() * 0.28f, r.getHeight() * 0.22f).withCentre (at (0.20f, 0.82f)));
@@ -575,6 +593,19 @@ public:
     PowerButton() : Button ("Power") { setTitle (tr (u8"켜기/끄기", u8"On/off")); }
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
+        if (isSwitch)
+        {
+            const auto r = getLocalBounds().toFloat().reduced (1.5f);
+            const auto on = getToggleState();
+            g.setColour (on ? switchColour : background);
+            g.fillRoundedRectangle (r, r.getHeight() / 2);
+            g.setColour (hasKeyboardFocus (true) || over ? style::text : on ? switchColour.brighter (0.3f) : outline.brighter (0.3f));
+            g.drawRoundedRectangle (r, r.getHeight() / 2, 1.2f);
+            const auto d = r.getHeight() - 6;
+            g.setColour (on ? background : dim);
+            g.fillEllipse (on ? r.getRight() - 3 - d : r.getX() + 3, r.getY() + 3, d, d);
+            return;
+        }
         if (gear != nullptr) // the lamp is elsewhere on the picture
         {
             const auto r = getLocalBounds().toFloat();
@@ -609,7 +640,16 @@ public:
         repaint();
     }
 
+    /** A plain sliding switch instead of a lamp. */
+    void setSwitch (juce::Colour c)
+    {
+        isSwitch = true;
+        switchColour = c;
+    }
+
 private:
+    bool isSwitch = false;
+    juce::Colour switchColour;
     const Gear* gear = nullptr;
     float radius = 0;
     juce::Colour colour;

@@ -2,6 +2,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include "Block.h"
 #include "Limiter.h"
+#include "Pitch.h"
 #include "PitchDetector.h"
 #include "practice/Practice.h"
 
@@ -29,6 +30,7 @@ public:
 
     std::atomic<float> inputGainDb { 0 }, outputGainDb { 0 }, bpm { 120 };
     std::atomic<int> inputChannel { 0 };
+    std::atomic<float> inputSemitones { 0 }; // the guitar in another tuning, before the chain; the tuner and DI.wav have it as it is played
     std::atomic<bool> muted { false }, tunerActive { false }; // tunerActive: with the output off
     std::atomic<bool> tunerListening { false };               // for the small tuner, which leaves it on
 
@@ -55,6 +57,11 @@ public:
     /** The whole signal path; public so that tests can drive it without a sound card. */
     void process (const float* const* in, int numIn, float* const* out, int numOut, int numSamples) noexcept;
 
+    /** Worker thread: sends a recording through the chain as it is now, faster than real time, while the device plays silence.
+        `write` gets what leaves the output level, as loud as unmuted, moved earlier by `latency` samples. Returns false if
+        write did, or if the device stopped or changed meanwhile. */
+    bool render (const std::vector<float>& input, int latency, const std::function<bool (const float* l, const float* r, int n)>& write, std::atomic<float>& progress);
+
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override;
     void audioDeviceIOCallbackWithContext (const float* const*, int, float* const*, int, int, const juce::AudioIODeviceCallbackContext&) override;
@@ -72,6 +79,8 @@ private:
         int mix = -1;            // index of the MixBlock
     };
 
+    void processGuitar (const float* source, int numSamples, bool offline) noexcept; // into work, up to the output level
+    void endRender() noexcept;
     void processChunk (int numSamples) noexcept;
     void updateStandby (float rawPeak, int numSamples) noexcept;
     void prepareAll (Chain&);
@@ -83,9 +92,14 @@ private:
     std::atomic<Chain*> pending { nullptr }, retired { nullptr };
     std::unique_ptr<Chain> current { new Chain }; // the audio thread's, while running
 
-    juce::AudioBuffer<float> work, laneB;
+    enum class Chains { live, wanted, away }; // away: the chain is the render thread's, and the audio thread leaves it alone
+    std::atomic<Chains> chains { Chains::live };
+    std::atomic<bool> rendering { false }, renderCancel { false };
+
+    juce::AudioBuffer<float> work, laneB, di;
     float fade = 1;
     Limiter limiter;
+    PitchBlock inputPitch;
     std::atomic<bool> standingBy { false }, wakeWanted { false }, measureReset { false };
     juce::int64 quietSamples = 0;
     float awake = 1; // the fade into and out of standby

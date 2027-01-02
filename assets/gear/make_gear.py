@@ -68,6 +68,7 @@ GEAR = {
     'tremolo': pedal(236, 0xe0cd9c, DARK, row(['rate', 'depth', 'shape'], 236), 'Tremolo', 'VOLUME MODULATION', 'pulse', 'pointer-brown', script=True, size=36, toggles={'stereo': (200, 319)}, switch=(112, 319, 25), lamp=(112, 276, 6)),
     'gate': pedal(204, 0x47555c, WHITE, row(['threshold', 'release'], 204), 'GATE', '', 'none', 'fluted-black', big_y=150, size=22,
                   screen=(28, 168, 148, 42), badge=(28, 216, 148, 30), badge_kind='button', lamp=(102, 275, 6), text=(28, 168, 148, 16)),
+    'noiseReducer': pedal(232, 0x2f6f73, WHITE, row(['reduction', 'sensitivity', 'release'], 232), 'QUIET', 'FOUR BAND NOISE REDUCER', 'none', 'fluted-white', size=44, big_y=188),
     'eq': pedal(372, 0x4c4372, WHITE, row(['bass', 'mid', 'midFreq', 'treble', 'presence', 'level'], 372, 194), 'EQUALIZER', '', 'none', 'fluted-white', r=21, big_y=256, size=20, finish='brushed',
                 grille=(28, 34, 316, 112), lamp=(186, 283, 6), switch=(186, 323, 25)),
     'nam': pedal(300, 0x33373d, WHITE, {'input': (70, 198), 'output': (150, 198)}, 'NAM', '', 'none', 'skirted-black', big_y=258, size=22, finish='brushed',

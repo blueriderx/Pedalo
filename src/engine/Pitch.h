@@ -56,6 +56,7 @@ public:
     PitchBlock();
     juce::String displayName() const override { return "Pitch Pedal"; }
     static constexpr std::array<int, 8> semitones { -24, -12, -7, -5, 5, 7, 12, 24 };
+    const std::atomic<float>* shiftBy = nullptr; // semitones, instead of the knobs; set before it plays
 
 protected:
     void prepare() override;

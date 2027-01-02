@@ -322,6 +322,7 @@ const Skin& skinFor (const Block& b)
     static const auto vibrato = pedal (M::enamel, D::waves, 0xff1f2c3c, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
     static const auto octaver = pedal (M::enamel, D::lanes, 0xff3a2f6a, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
     static const auto pitch = pedal (M::enamel, D::tread, 0xffa81e24, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
+    static const auto noiseReducer = pedal (M::enamel, D::none, 0xff2f6f73, 0xffffffff, 0xff17191b, 0xffffffff, 0xff6fe39a);
     static const auto volume = pedal (M::tolex, D::tread, 0xff26282b, 0xffffffff, 0xff17191b, 0xffffffff, 0xffff4a3d);
 
     // What plays files and plug-ins: rack units with a display
@@ -385,6 +386,7 @@ const Skin& skinFor (const Block& b)
         case BlockType::octaver:          return octaver;
         case BlockType::pitch:            return pitch;
         case BlockType::volume:           return volume;
+        case BlockType::noiseReducer:     return noiseReducer;
         case BlockType::amp:        return ofModel (amps);
         case BlockType::cabinet:    return ofModel (cabinets);
         case BlockType::nam:        return nam;

@@ -15,7 +15,8 @@ enum class BlockType { gate, nam, eq, ir, plugin, mix,
                        amp, cabinet,
                        studioCompressor, highGain, flanger, digitalDelay,
                        trebleBoost, transparentDrive, goldDrive, bluesDrive, orangeDistortion, opAmpFuzz, cleanBoost,
-                       graphicEq, acoustic, vibrato, octaver, pitch, volume };
+                       graphicEq, acoustic, vibrato, octaver, pitch, volume,
+                       noiseReducer };
 
 /** What plays the part of the amp, or of the cabinet: a file, or one that is built in. */
 inline bool isAmp (BlockType t) noexcept { return t == BlockType::nam || t == BlockType::amp; }

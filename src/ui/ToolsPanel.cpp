@@ -213,10 +213,11 @@ void SongStrip::refresh()
     const auto recording = host.practice.recorder.isRecording();
     p.transport.refresh();
     p.wave.refresh();
-    p.name.setText (p.player.isLoading() ? tr (u8"여는 중…", u8"Opening…") : p.player.numTracks() == 1 ? p.player.tracks[0].name
+    p.name.setText (p.player.laneReamped() >= 0 ? tr (u8"리앰프: 기타 ", u8"Re-amp: guitar ") + juce::String (p.player.laneReamped() + 1) : p.player.isLoading() ? tr (u8"여는 중…", u8"Opening…") : p.player.numTracks() == 1 ? p.player.tracks[0].name
                     : p.player.isLoaded() ? tr (u8"트랙 %1개", u8"%1 tracks").replace ("%1", juce::String (p.player.numTracks())) : tr (u8"백킹트랙", u8"Backing track"));
+    const auto counted = host.countedBeat (Practice::recorderTake | Practice::songLoop);
     p.time.setInk (recording ? danger : dim);
-    p.time.setText ((recording ? tr (u8"녹음 중 ", u8"Recording ") : juce::String()) + clock (p.player.position()) + " / " + clock (p.player.totalLength())
+    p.time.setText (counted.isNotEmpty() ? tr (u8"카운트인 ", u8"Count-in ") + counted : (recording ? tr (u8"녹음 중 ", u8"Recording ") : juce::String()) + clock (p.player.position()) + " / " + clock (p.player.totalLength())
                     + (recording || ! p.player.isLoaded() || p.player.isAnalysing() ? juce::String() : "   " + p.player.analysis().heard (p.player.speed, p.player.semitones)));
     p.open.setEnabled (! recording);
     p.speed.slider.setEnabled (! recording);

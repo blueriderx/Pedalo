@@ -143,9 +143,8 @@ struct Cursor
     }
 };
 
-/** The song's peaks, where it is, and the loop. A click seeks; a drag sets the loop. */
 /** The song's peaks, filled up to where it is, and below them a bar whose handle can be dragged to go elsewhere.
-    Dragging over the peaks sets the loop. */
+    Dragging over the peaks sets the loop, and dragging one of its ends moves that. */
 struct Wave : juce::Component
 {
     static constexpr int barHeight = 20;
@@ -188,7 +187,11 @@ struct Wave : juce::Component
         if (player.hasLoop())
         {
             g.setColour (accent.withAlpha (0.18f));
-            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x (player.loopStartSeconds()), r.getY(), x (player.loopEndSeconds()), r.getBottom()));
+            const auto a = x (player.loopStartSeconds()), b = x (player.loopEndSeconds());
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (a, r.getY(), b, r.getBottom()));
+            g.setColour (accent);
+            g.fillRect (a - 1, r.getY(), 2.0f, r.getHeight());
+            g.fillRect (b - 1, r.getY(), 2.0f, r.getHeight());
         }
         const auto at = juce::jlimit (0.0f, r.getRight(), x (dragged >= 0 ? dragged : player.position()));
         const auto mid = r.getCentreY(), half = r.getHeight() / 2 - 4;
@@ -203,6 +206,25 @@ struct Wave : juce::Component
             g.setColour (accent);
             g.fillRect (x (pendingA) - 1, r.getY(), 2.0f, r.getHeight());
         }
+        if (r.getHeight() >= 60) // flags on the ends of the loop
+        {
+            const auto flag = [&] (double seconds, const char* name, bool toTheRight)
+            {
+                const auto box = juce::Rectangle<float> (x (seconds) - (toTheRight ? 0.0f : 16.0f), r.getY(), 16, 16);
+                g.setColour (accent);
+                g.fillRect (box);
+                g.setColour (background);
+                g.setFont (font (12, true));
+                g.drawText (name, box, juce::Justification::centred);
+            };
+            if (pendingA >= 0)
+                flag (pendingA, "A", true);
+            else if (player.hasLoop())
+            {
+                flag (player.loopStartSeconds(), "A", true);
+                flag (player.loopEndSeconds(), "B", false);
+            }
+        }
         g.setColour (text);
         g.fillRect (at - 1, r.getY(), 2.0f, r.getHeight());
 
@@ -215,9 +237,21 @@ struct Wave : juce::Component
         g.fillEllipse (juce::Rectangle<float> (radius * 2, radius * 2).withCentre ({ juce::jlimit (radius, juce::jmax (radius, r.getRight() - radius), at), bar.getCentreY() }));
     }
     bool isOnBar (const juce::MouseEvent& e) const { return shownLength > 0 && e.getMouseDownY() >= getHeight() - barHeight; }
-    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (shownLength > 0 && e.y >= getHeight() - barHeight ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    /** The end of the loop under a point: 1 for A, 2 for B, 0 for neither. */
+    int endAt (juce::Point<int> p) const
+    {
+        if (shownLength <= 0 || ! player.hasLoop() || p.y >= getHeight() - barHeight)
+            return 0;
+        const auto a = std::abs (x (player.loopStartSeconds()) - (float) p.x), b = std::abs (x (player.loopEndSeconds()) - (float) p.x);
+        return juce::jmin (a, b) > 7 ? 0 : a < b ? 1 : 2;
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (shownLength > 0 && e.y >= getHeight() - barHeight ? juce::MouseCursor::PointingHandCursor : endAt (e.getPosition()) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
     void mouseDown (const juce::MouseEvent& e) override
     {
+        held = endAt (e.getPosition());
         if (isOnBar (e))
             dragTo (e);
     }
@@ -233,6 +267,13 @@ struct Wave : juce::Component
     {
         if (isOnBar (e))
             return dragTo (e);
+        if (held != 0)
+        {
+            const auto to = secondsAt ((float) e.x), a = player.loopStartSeconds(), b = player.loopEndSeconds();
+            if (held == 1 ? to < b - 0.1 : to > a + 0.1)
+                player.setLoop (held == 1 ? to : a, held == 1 ? b : to);
+            return repaint();
+        }
         if (shownLength <= 0 || std::abs (e.getDistanceFromDragStartX()) < 6)
             return;
         const auto a = secondsAt ((float) juce::jmin (e.getMouseDownX(), e.x)), b = secondsAt ((float) juce::jmax (e.getMouseDownX(), e.x));
@@ -249,6 +290,8 @@ struct Wave : juce::Component
             repaint();
             return;
         }
+        if (std::exchange (held, 0) != 0 && e.mouseWasDraggedSinceMouseDown())
+            return;
         if (shownLength > 0 && std::abs (e.getDistanceFromDragStartX()) < 6)
             player.seek (secondsAt ((float) e.x));
         else if (shownLength <= 0 && onEmptyClick != nullptr)
@@ -260,6 +303,7 @@ struct Wave : juce::Component
     std::vector<float> peaks;
     juce::Array<juce::File> shownFiles;
     double shownLength = 0, pendingA = -1; // pendingA: a loop start waiting for its end
+    int held = 0;        // the end of the loop that is being dragged, as of endAt()
     double dragged = -1; // where the handle is held, in seconds
     juce::String shown;
 };
@@ -294,7 +338,7 @@ inline void setLevel (SliderRow& row, std::atomic<float>& gain)
     row.slider.onValueChange = [&row, &gain] { gain = (float) row.slider.getValue(); };
 }
 
-enum class Glyph { rewind, play, pause, record, stop, expand, trash };
+enum class Glyph { rewind, play, pause, record, stop, expand, trash, back, ahead };
 
 /** A button with a drawing; its words are for the tooltip and screen readers. */
 struct IconButton : juce::Button
@@ -326,6 +370,14 @@ struct IconButton : juce::Button
             case Glyph::rewind:
                 g.fillRect (r.withWidth (size * 0.16f));
                 p.addTriangle (at (1, 0), at (1, 1), at (0.2f, 0.5f));
+                break;
+            case Glyph::back: // two triangles
+            case Glyph::ahead:
+                for (auto x : { 0.0f, 0.5f })
+                    if (glyph == Glyph::back)
+                        p.addTriangle (at (x + 0.5f, 0.1f), at (x + 0.5f, 0.9f), at (x, 0.5f));
+                    else
+                        p.addTriangle (at (x, 0.1f), at (x, 0.9f), at (x + 0.5f, 0.5f));
                 break;
             case Glyph::play:   p.addTriangle (at (0.12f, 0), at (0.12f, 1), at (1, 0.5f)); break;
             case Glyph::pause:
@@ -369,6 +421,24 @@ struct IconButton : juce::Button
     juce::Colour colour;
 };
 
+/** How many bars are counted before a loop, a take or a marked part begins; one setting, shown on each of their pages. */
+struct CountBox : juce::ComboBox
+{
+    explicit CountBox (Practice& p) : practice (p)
+    {
+        addItem (tr (u8"카운트인 없음", u8"No count-in"), 1);
+        addItem (tr (u8"카운트인 1마디", u8"Count-in: 1 bar"), 2);
+        addItem (tr (u8"카운트인 2마디", u8"Count-in: 2 bars"), 3);
+        setTitle (tr (u8"카운트인", u8"Count-in"));
+        setTooltip (tr (u8"루퍼의 첫 녹음, 녹음, 반복 구간 재생을 박자를 센 뒤 시작합니다. 리듬이 켜져 있으면 리듬의 마디에 맞춰 셉니다",
+                        u8"Counts before the looper's first take, a recording, or a marked part starts. With the rhythm running it counts along, from its next bar"));
+        onChange = [this] { practice.countInBars = getSelectedId() - 1; };
+        refresh();
+    }
+    void refresh() { setSelectedId (practice.countInBars + 1, juce::dontSendNotification); }
+    Practice& practice;
+};
+
 /** The buttons that move through the song and record, the same wherever they are. */
 struct Transport
 {
@@ -387,14 +457,15 @@ struct Transport
         const auto& p = host.practice.player;
         const auto recording = host.practice.recorder.isRecording();
         const auto any = p.totalLength() > 0;
-        play.set (p.isPlaying() && ! recording ? Glyph::pause : Glyph::play, p.isPlaying() && ! recording ? tr (u8"일시정지", u8"Pause") : tr (u8"재생", u8"Play"));
-        play.setToggleState (p.isPlaying() && ! recording, juce::dontSendNotification);
-        play.setEnabled (any && ! recording);
+        const auto playing = host.isPlaying() && ! recording;
+        play.set (playing ? Glyph::pause : Glyph::play, playing ? tr (u8"일시정지", u8"Pause") : tr (u8"재생", u8"Play"));
+        play.setToggleState (playing, juce::dontSendNotification);
+        play.setEnabled (any && ! recording && ! host.isRendering());
         rewind.setEnabled (any && ! recording);
         stop.setEnabled (any || recording);
         record.set (Glyph::record, recording ? tr (u8"녹음 정지", u8"Stop recording") : tr (u8"녹음 시작", u8"Start recording"));
         record.setToggleState (recording, juce::dontSendNotification);
-        record.setEnabled (! host.isStopping());
+        record.setEnabled (! host.isStopping() && ! host.isRendering());
     }
 
     PracticeHost& host;
@@ -468,6 +539,21 @@ struct TapButton : juce::TextButton
     std::vector<double> taps;
 };
 
+/** The plate that belongs together lies on, with an optional heading. */
+inline void paintCard (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& heading = {})
+{
+    if (area.isEmpty())
+        return;
+    const auto r = area.toFloat().reduced (0.5f);
+    g.setColour (background.withAlpha (0.55f));
+    g.fillRoundedRectangle (r, 10);
+    g.setColour (outline.withAlpha (0.7f));
+    g.drawRoundedRectangle (r, 10, 1);
+    g.setColour (dim);
+    g.setFont (font (13, true));
+    g.drawText (heading, area.reduced (14, 0).withHeight (34), juce::Justification::centredLeft);
+}
+
 /** Shows a value that other controls change as well. */
 inline void follow (juce::Slider& s, double value)
 {
@@ -483,6 +569,8 @@ struct PracticePanel::Page : juce::Component
     /** Places everything for this width, and returns the height that takes. */
     virtual int layout (int width) = 0;
     virtual void refresh() {}
+    virtual juce::PopupMenu menu() { return {}; }
+    int viewHeight = 0; // what can be seen of it without scrolling; set before layout()
     void resized() override { layout (getWidth()); }
     template <typename... C>
     void show (C&... c) { (addAndMakeVisible (c), ...); }
@@ -493,3 +581,7 @@ struct PracticePanel::Page : juce::Component
 
 /** Two guitar lanes and the backing track on one time line. */
 std::unique_ptr<PracticePanel::Page> makeRecordingPage (PracticeHost&);
+std::unique_ptr<PracticePanel::Page> makeBackingPage (PracticeHost&);
+std::unique_ptr<PracticePanel::Page> makeLooperPage (PracticeHost&);
+/** Backing tracks on YouTube, with a fretboard for their keys. */
+std::unique_ptr<PracticePanel::Page> makeJamPage (PracticeHost&);

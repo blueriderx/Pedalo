@@ -2,10 +2,13 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "AboutPanel.h"
 #include "AudioPanel.h"
-#include "BlockCard.h"
+#include "BlockPicker.h"
+#include "FlowView.h"
+#include "InputPitch.h"
 #include "MidiPanel.h"
 #include "KnobPicker.h"
 #include "PackagesPanel.h"
+#include "Tone3000Panel.h"
 #include "PracticePanel.h"
 #include "SetlistPanel.h"
 #include "ToolsPanel.h"
@@ -72,11 +75,17 @@ public:
     void showAudioSettings();
     void showMidiSettings();
     void showAbout();
-    void showPractice (std::optional<PracticePanel::Kind>); // backing track, looper or recording in place of the chain; nothing brings that back
+    void showPractice (std::optional<PracticePanel::Kind>); // backing track, jam tracks, looper or recording in place of the chain; nothing brings that back
+    std::vector<BlockPicker::Group> blockGroups (Lane, std::optional<int> at = {}); // what can be added, by kind; without an index, where players usually put it
     void showRhythm(); // in a window of its own
     /** The small tuner, rhythm and song around the chain (not on phones). */
     void setToolsVisible (bool);
     bool areToolsVisible() const { return toolsWanted; }
+    /** The chain as a diagram with the knobs of one block below it, instead of pictures of the gear. */
+    void setFlowVisible (bool);
+    bool isFlowVisible() const { return flowWanted; }
+    FlowView* flowView() const { return flow.get(); }
+    BlockCard::Listener& cardListener() { return *this; }
     PracticeHost& practice() { return practiceHost; }
     PracticePanel* practicePanel() const { return practiceView.get(); } // null while closed
     PracticePanel* rhythmPanel() const;
@@ -108,6 +117,10 @@ public:
     void setMuted (bool);
     void openEditor (int uid) override;
     void choosePlugin (BlockCard&) override;
+    void browseTones (BlockCard&) override;
+    bool canBrowseTones() const override;
+    /** uid: the block that takes the file; 0 for a new one at this place. */
+    void showTones (int uid, Lane, std::optional<int> at);
     void closeEditors();
     /** The size of the chain, 1 being the usual one. What is at the anchor (in this component) stays there; without one, the left edge does. */
     void setZoom (float, std::optional<juce::Point<int>> anchor = {});
@@ -159,7 +172,8 @@ private:
     void layoutCards();
     Spot spotAt (juce::Point<int> inStrip, const BlockCard* ignore) const;
     juce::Rectangle<int> markFor (Spot, const BlockCard* ignore) const;
-    void showAddMenu (Lane = Lane::main);
+    void showBlocks (Lane, juce::Rectangle<int> besideOnScreen, int kind = -1, std::optional<int> at = {}); // pictures of one kind, or of all with tabs
+    bool hasRoomForName() const { return getWidth() >= 900; } // of the app, in the top bar
     /** The scanned effects by maker, and how many there are. */
     std::pair<juce::PopupMenu, int> pluginMenu (const juce::PluginDescription* current, std::function<void (const juce::PluginDescription&)> chosen) const;
     void addScanItems (juce::PopupMenu&);
@@ -183,7 +197,7 @@ private:
     const AppFolders folders;
     PracticeHost practiceHost; // lives on when the view and the window close
 
-    juce::TextButton addButton, tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, looperButton, recordingButton, toolsButton, homeButton; // texts: retranslate()
+    juce::TextButton tunerButton, audioButton, midiButton, aboutButton, saveButton, muteButton, rhythmButton, backingButton, jamButton, looperButton, recordingButton, toolsButton, flowButton, homeButton; // texts: retranslate()
     juce::TextButton updateButton;
     Updater* updater = nullptr;
     bool automaticUpdates = true, updateStarted = false;
@@ -203,16 +217,21 @@ private:
     std::weak_ptr<Block> knobBlock; // whose knobs are being chosen
     std::unique_ptr<juce::FileChooser> chooser;
     style::Knob inputKnob, outputKnob, bpmKnob;
+    InputPitch inputPitch;
     LevelMeter inputMeter, outputMeter;
     TunerPanel tuner; // covers the practice view while it is on
     std::unique_ptr<PracticePanel> practiceView;
     bool isShowing (PracticePanel::Kind k) const { return practiceView != nullptr && practiceView->isVisible() && practiceView->kind == k; }
-    std::array<std::pair<juce::TextButton*, PracticePanel::Kind>, 3> practiceButtons() { return { { { &backingButton, PracticePanel::backing }, { &looperButton, PracticePanel::looper }, { &recordingButton, PracticePanel::recording } } }; }
+    std::array<std::pair<juce::TextButton*, PracticePanel::Kind>, 4> practiceButtons() { return { { { &backingButton, PracticePanel::backing }, { &jamButton, PracticePanel::jam }, { &looperButton, PracticePanel::looper }, { &recordingButton, PracticePanel::recording } } }; }
     std::unique_ptr<SideTools> sideTools;
     std::unique_ptr<SongStrip> songStrip;
-    bool toolsWanted = false;
+    bool toolsWanted = false, flowWanted = false;
+    std::unique_ptr<FlowView> flow;
     void makeTools();
     void showWhatFits(); // either the chain and its tools, or what covers them
+    BlockShelf shelf; // at the top of the panel with the chain
+    juce::Rectangle<int> board; // that panel
+    void layoutBoard (juce::Rectangle<int>);
     juce::Viewport viewport;
     juce::Component canvas; // what the viewport scrolls: as large as the strip looks at the present zoom
     ChainStrip strip;
@@ -229,7 +248,9 @@ private:
     std::unique_ptr<juce::AlertWindow> dialog;
     juce::Component::SafePointer<AudioPanel> audioPanel;
     juce::Component::SafePointer<PackagesPanel> packagesPanel;
-    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow, setlistWindow, packagesWindow, knobWindow; // windows, or Sheets on phones
+    std::unique_ptr<Tone3000> tone3000; // made when it is first wanted
+    juce::Component::SafePointer<Tone3000Panel> tonesPanel;
+    juce::Component::SafePointer<juce::Component> audioWindow, midiWindow, aboutWindow, rhythmWindow, setlistWindow, packagesWindow, knobWindow, tonesWindow; // windows, or Sheets on phones
     juce::Rectangle<int> rhythmBounds; // where its window was last
     juce::Image stage; // the backdrop
     juce::Rectangle<int> dock; // the plate behind the controls of the whole rig

@@ -90,6 +90,7 @@ void testBuiltInRigs(); // AmpTests.cpp
 void testPractice(); // PracticeTests.cpp
 void testSeparator(); // SeparatorTests.cpp
 void testUpdater();
+void testTone3000 (const juce::File& snapshots);
 void testRig (const juce::File& snapshots); // UpdaterTests.cpp
 int updateCommand (const juce::String& pretendedVersion);
 int screenshotsCommand (const juce::File& folder); // Screenshots.cpp

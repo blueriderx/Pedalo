@@ -7,7 +7,8 @@ static const char* const typeIds[] { "gate", "nam", "eq", "ir", "plugin", "mix",
                                        "amp", "cabinet",
                                        "studioCompressor", "highGain", "flanger", "digitalDelay",
                                        "trebleBoost", "transparentDrive", "goldDrive", "bluesDrive", "orangeDistortion", "opAmpFuzz", "cleanBoost",
-                                       "graphicEq", "acoustic", "vibrato", "octaver", "pitch", "volume" };
+                                       "graphicEq", "acoustic", "vibrato", "octaver", "pitch", "volume",
+                                       "noiseReducer" };
 static constexpr int numTypes = (int) std::size (typeIds);
 static const char* const laneIds[] { "", "a", "b" };
 
@@ -111,6 +112,7 @@ BlockPtr Session::makeBlock (BlockType type) const
         case BlockType::octaver:          return std::make_shared<OctaverBlock>();
         case BlockType::pitch:            return std::make_shared<PitchBlock>();
         case BlockType::volume:           return std::make_shared<VolumeBlock>();
+        case BlockType::noiseReducer:     return std::make_shared<NoiseReducerBlock>();
     }
     jassertfalse;
     return std::make_shared<EqBlock>();
@@ -259,7 +261,7 @@ int Session::usualPlace (BlockType type, Lane lane) const
 {
     switch (type)
     {
-        case BlockType::gate:
+        case BlockType::gate: case BlockType::noiseReducer: // in front of a gate: after one there would be silence to learn from
             return 0;
         case BlockType::compressor: case BlockType::wah: case BlockType::fuzz: case BlockType::overdrive: case BlockType::distortion: case BlockType::sustainer:
         case BlockType::studioCompressor: case BlockType::highGain:

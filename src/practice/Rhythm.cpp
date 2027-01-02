@@ -147,6 +147,18 @@ double Rhythm::barSamples() const noexcept
     return 60.0 * sampleRate / juce::jlimit (20.0, 400.0, (double) bpm.load (std::memory_order_relaxed)) * beatsPerBar.load (std::memory_order_relaxed);
 }
 
+double Rhythm::samplesToBeat (bool barLine) const noexcept
+{
+    if (startRequest.load (std::memory_order_relaxed) > 0)
+        return 0; // it starts with the next block
+    const auto spb = juce::jmax (1, stepsPerBeat.load (std::memory_order_relaxed));
+    const auto every = barLine ? juce::jmax (1, spb * beatsPerBar.load (std::memory_order_relaxed)) : spb;
+    const auto steps = (every - counter % every) % every;
+    const auto length = 60.0 * sampleRate / (juce::jlimit (20.0, 400.0, (double) bpm.load (std::memory_order_relaxed)) * spb);
+    const auto late = spb % 2 == 0 && counter % 2 == 1 ? swing.load (std::memory_order_relaxed) * length / 3 : 0.0;
+    return toHit - late + (double) steps * length;
+}
+
 void Rhythm::trigger (Drum d, float amp) noexcept
 {
     auto* v = &voices[0];

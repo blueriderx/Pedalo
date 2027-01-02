@@ -4,6 +4,63 @@
 #include "DspUtils.h"
 #include "NamModel.h"
 
+/** Tells noise from playing. Between notes hum and hiss stay level for as long as they are heard, and a string dies away, so
+    two seconds without a slope are noise. Whatever is quieter than that noise for half a second shows that it has become less.
+    Takes the levels of each tenth of a second: first that of the whole signal, which decides, then any parts of it. */
+template <int numLevels>
+struct NoiseWatch
+{
+    static constexpr int perSecond = 10, all = 2 * perSecond, half = perSecond;
+    using Levels = std::array<float, numLevels>; // dB
+
+    Levels noise {}; // the loudest of it, once it is known
+    bool known = false;
+
+    void reset() noexcept { known = false; numHeard = 0; }
+    void add (const Levels& now) noexcept
+    {
+        if (now[0] < -110.0f) // nothing is connected
+        {
+            numHeard = 0;
+            return;
+        }
+        heard[(size_t) (numHeard % all)] = now;
+        if (++numHeard >= 1000 * all)
+            numHeard -= 999 * all;
+        if (known && numHeard >= 5)
+            for (size_t i = 0; i < (size_t) numLevels; ++i)
+                if (const auto loudest = loudestOf (i, 5); loudest < noise[i] - 1)
+                    noise[i] = loudest;
+        if (numHeard < all)
+            return;
+        auto quietest = back (0)[0], slope = 0.0f;
+        for (int i = 0; i < all; ++i)
+        {
+            quietest = juce::jmin (quietest, back (i)[0]);
+            slope += (i < half ? back (i)[0] : -back (i)[0]) / (float) half; // dB in a second
+        }
+        const auto loudest = loudestOf (0, all);
+        if (loudest - quietest < 4.5f && std::abs (slope) < 0.8f && loudest < -38.0f) // louder than that is playing, or a case for the knob
+        {
+            for (size_t i = 0; i < (size_t) numLevels; ++i)
+                noise[i] = loudestOf (i, all);
+            known = true;
+        }
+    }
+
+private:
+    const Levels& back (int i) const noexcept { return heard[(size_t) ((numHeard - 1 - i) % all)]; }
+    float loudestOf (size_t level, int count) const noexcept
+    {
+        auto m = back (0)[level];
+        for (int i = 1; i < count; ++i)
+            m = juce::jmax (m, back (i)[level]);
+        return m;
+    }
+    std::array<Levels, (size_t) all> heard {}; // of the last two seconds, going round
+    int numHeard = 0;
+};
+
 class GateBlock : public Block
 {
 public:
@@ -11,38 +68,56 @@ public:
     juce::String displayName() const override { return "Noise Gate"; }
     std::atomic<bool> open { false }; // for the UI's indicator
 
-    /** Sets the threshold by listening to the noise while the strings are damped. The first second is left out:
-        that is when the hand goes from the mouse to the strings. Sound goes on through the gate meanwhile. */
-    enum class Learning { idle, requested, listening, // the rest are outcomes, and only `learned` has moved the threshold
-                          learned, unsteady, tooLoud, silent };
-    void startLearning() noexcept { secondsLeft = learnSeconds; learning = Learning::requested; }
-    void stopLearning (Learning outcome = Learning::idle) noexcept { learning = outcome; }
-    bool isLearning() const noexcept { const auto s = learning.load(); return s == Learning::requested || s == Learning::listening; }
-    Learning learningState() const noexcept { return learning; }
-    int learningSecondsLeft() const noexcept { return secondsLeft; }
-    int learningProgress() const noexcept { return windowsHeard; } // moves ten times a second, as long as there is audio
-
-    static constexpr int learnSeconds = 4;
+    /** With Auto on, the threshold follows the noise while one plays: see follow(). */
+    bool isAutomatic() const noexcept { return automatic.get() > 0.5f; }
+    bool knowsNoise() const noexcept { return noiseKnown; }
 
 protected:
     void prepare() override;
     void process (juce::AudioBuffer<float>&) noexcept override;
 
 private:
-    void learn() noexcept;
-    Learning conclude() noexcept;
+    void follow (float windowPeak) noexcept;
 
-    BlockParam &threshold, &release;
+    BlockParam &threshold, &release, &automatic;
     float envelope = 0, gain = 0;
     int hold = 0;
     bool isOpen = false;
 
-    static constexpr int windowsPerSecond = 10;
-    std::array<float, (size_t) ((learnSeconds - 1) * windowsPerSecond)> windowPeaks {}; // of the envelope, which is what the threshold is held against
-    float windowPeak = 0;
-    int windowFill = 0, window = 0;
-    std::atomic<Learning> learning { Learning::idle };
-    std::atomic<int> secondsLeft { 0 }, windowsHeard { 0 };
+    NoiseWatch<1> watch;
+    float followPeak = 0;
+    int followFill = 0;
+    std::atomic<bool> noiseKnown { false };
+};
+
+/** Takes hum and hiss down while one plays as well: in each of four bands, as long as nothing there is louder than the noise.
+    It needs no look-ahead, so it adds no latency. Splitting the signal with one-pole filters whose differences add up to the
+    input again, and opening every band for the attack of a note, are from HUSH Live in RigX (source/dsp/Hush.h,
+    https://github.com/tporret/RigX, GNU AGPL version 3). Through filters that gentle a loud string is heard in every band and
+    would open them all, so here steeper ones, which the sound doesn't pass, decide. What counts as noise is found as in the gate. */
+class NoiseReducerBlock : public Block
+{
+public:
+    NoiseReducerBlock();
+    juce::String displayName() const override { return "Noise Reducer"; }
+    std::atomic<bool> knowsNoise { false };                 // for the UI, as the next ones
+    std::atomic<float> noiseDb { -120 }, gainDb { 0 };      // what there is, and how much all of it is turned down right now
+
+protected:
+    void prepare() override;
+    void process (juce::AudioBuffer<float>&) noexcept override;
+    void wake() noexcept override { prepare(); }
+
+private:
+    static constexpr int numBands = 4;
+    BlockParam &reduction, &sensitivity, &release;
+    struct Band { float envelope = 0, gain = 1, loudest = 0; };
+    std::array<Band, numBands> bands;
+    std::array<std::array<float, numBands - 1>, 2> low {}; // the filters, by channel
+    std::array<std::array<std::array<float, 4>, numBands>, 2> steep {}; // and those that decide: by channel, band and stage
+    NoiseWatch<1 + numBands> watch;
+    float peak = 0, slow = 0, loudest = 0, shownGain = 1;
+    int attack = 0, filled = 0; // attack: samples for which all bands stay open
 };
 
 class NamBlock : public Block

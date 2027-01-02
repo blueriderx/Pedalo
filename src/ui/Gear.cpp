@@ -197,6 +197,7 @@ const Gear* gearFor (const Block& b)
             case BlockType::octaver:          return "octaver";
             case BlockType::pitch:            return "pitch";
             case BlockType::volume:           return "volume";
+            case BlockType::noiseReducer:     return "noiseReducer";
             case BlockType::gate:       return "gate";
             case BlockType::nam:        return "nam";
             case BlockType::eq:         return "eq";
