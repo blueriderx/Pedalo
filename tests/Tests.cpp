@@ -3110,6 +3110,7 @@ static void testUi (const juce::File& snapshots)
                                         x.setFlowVisible (flowing);
                                         x.setToolsVisible (tools);
                                         x.setSize (w, h);
+                                        x.setVisible (true); // or nothing is found at a place in it
                                         pump (60);
                                         const auto name = juce::String (flowing ? "flow" : "cards") + (tools ? "-tools-" : "-") + juce::String (w) + (lang == language::Choice::korean ? "-ko" : "-en");
                                         for (auto* c : x.getChildren())
@@ -3122,6 +3123,16 @@ static void testUi (const juce::File& snapshots)
                                                 if (! roomy || row->getWidth() > kinds2->getWidth() || (flowing && ! x.flowView()->getBounds().contains (kinds2->getBounds())))
                                                     wrong.add (name);
                                             }
+                                        juce::Component *kindsRow = nullptr, *view = nullptr;
+                                        for (auto* c : x.getChildren())
+                                            if (dynamic_cast<BlockShelf*> (c) != nullptr)
+                                                kindsRow = c;
+                                            else if (c->getTitle() == tr (u8"흐름도", u8"Flow"))
+                                                view = c;
+                                        if (view == nullptr || kindsRow == nullptr || ! view->isVisible() || view->getY() != kindsRow->getY()
+                                            || view->getRight() > kindsRow->getX() || view->getRight() < kindsRow->getX() - 12
+                                            || x.getComponentAt (view->getBounds().getCentre()) != view)
+                                            wrong.add (name + "-view");
                                         if (snapshots != juce::File())
                                         {
                                             const auto f = snapshots.getChildFile ("board-" + name + ".png");

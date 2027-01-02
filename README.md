@@ -60,7 +60,7 @@ Windows용은 0.3.3부터 시작할 때 새 버전을 확인합니다. 아래쪽
 
 위쪽 버튼에는 저장, 튜너, 연습, MIDI, 오디오 설정이 있습니다. 마우스를 올리면 이름이 나오고, 켜진 것은 밑줄로 표시됩니다. 블록은 체인 패널 맨 위에 종류별로 놓인 버튼(앰프, 캐비닛, 드라이브 등)을 눌러 그림을 보고 고릅니다. 입력, 입력 피치, 템포, 출력, 음소거는 아래쪽 바에 있습니다.
 
-흐름도 버튼(선으로 이어진 상자 그림)을 누르면 체인을 장비 그림 대신 신호 흐름도로 보여 주고, 아래에 고른 블록의 큰 노브가 나옵니다. 상자를 눌러 고르고, 상자의 램프로 켜고 끄고, 끌어서 옮기고, 선 위의 `+`를 눌러 그 자리에 블록을 넣습니다. 다시 누르면 장비 그림으로 돌아갑니다.
+블록 종류 버튼 왼쪽의 흐름도 버튼(선으로 이어진 상자 그림, 휴대폰에서는 화면 위쪽)을 누르면 체인을 장비 그림 대신 신호 흐름도로 보여 주고, 아래에 고른 블록의 큰 노브가 나옵니다. 상자를 눌러 고르고, 상자의 램프로 켜고 끄고, 끌어서 옮기고, 선 위의 `+`를 눌러 그 자리에 블록을 넣습니다. 다시 누르면 장비 그림으로 돌아갑니다.
 
 1. 처음 실행하면 피드백 방지를 위해 **음소거** 상태로 시작합니다. `오디오 설정`에서 장치(ASIO 권장)와 버퍼를 고른 뒤 아래쪽 바의 빨간 스피커 버튼을 눌러 음소거를 끄세요. 창 아래쪽에 장치에 맞는 버퍼 안내가 나옵니다.
 2. `.nam`이나 IR 파일을 창에 끌어다 놓거나 카드의 파일 버튼을 누릅니다. ◀ ▶는 같은 폴더의 이전/다음 파일입니다.
@@ -403,7 +403,7 @@ The previews have only been checked in the simulator and the emulator, not on re
 
 The buttons at the top are save, tuner, the practice tools, MIDI and audio settings. Point at one to see its name; a line under it means it is on. To add a block, press the button of its kind at the top of the panel with the chain (amp, cabinet, drive and so on) and choose from the pictures. Input, input pitch, tempo, output and mute are in the bar at the bottom.
 
-The flow button (boxes joined by lines) shows the chain as a diagram instead of pictures of gear, with large knobs for the chosen block below it. Click a box to choose it, press its lamp to turn it on or off, drag it to move it, and press a `+` on the line to add a block right there. The same button goes back to the pictures.
+The flow button (boxes joined by lines), left of the buttons for the kinds of blocks and at the top of the screen on a phone, shows the chain as a diagram instead of pictures of gear, with large knobs for the chosen block below it. Click a box to choose it, press its lamp to turn it on or off, drag it to move it, and press a `+` on the line to add a block right there. The same button goes back to the pictures.
 
 1. The first start is **muted** to prevent feedback. Choose your device (ASIO recommended) and buffer size in `Audio settings`, which gives advice for your device at the bottom, then turn it off with the red speaker button in the lower bar.
 2. Drop a `.nam` or IR file on the window, or press the file button on a card. ◀ ▶ step through the files in the same folder.

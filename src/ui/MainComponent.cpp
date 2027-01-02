@@ -639,7 +639,7 @@ void MainComponent::resized()
     top.removeFromLeft (hasRoomForName() ? 124 : 36);
     homeButton.setBounds (top.removeFromLeft (34));
     top.removeFromLeft (6);
-    for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &jamButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton, &flowButton })
+    for (auto* b : { &audioButton, &midiButton, &recordingButton, &looperButton, &jamButton, &backingButton, &rhythmButton, &tunerButton, &toolsButton })
     {
         b->setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
@@ -711,7 +711,13 @@ void MainComponent::layoutBoard (juce::Rectangle<int> r)
     redoButton.setBounds (steps.removeFromRight (34));
     steps.removeFromRight (4);
     undoButton.setBounds (steps.removeFromRight (34));
-    const auto kinds = inside.withTrimmedRight (34 + 4 + 34 + 10);
+    auto kinds = inside.withTrimmedRight (34 + 4 + 34 + 10);
+    flowButton.getProperties().set ("bar", narrow);
+    if (! narrow) // on a phone it is with the buttons at the top, as there the kinds are only above the pictures
+    {
+        flowButton.setBounds (kinds.removeFromLeft (34).withHeight (rowHeight));
+        kinds.removeFromLeft (8);
+    }
     const auto height = shelf.heightFor (kinds.getWidth(), rowHeight, narrow);
     shelf.setBounds (kinds.withHeight (height));
     viewport.setBounds (inside.withTrimmedTop (height + (low ? 3 : pad)));
@@ -1264,6 +1270,7 @@ void MainComponent::showWhatFits()
     shelf.setVisible (practiceView == nullptr && ! tuner.isVisible() && ! (flowWanted && isNarrow()));
     for (auto* b : { &undoButton, &redoButton })
         b->setVisible (practiceView == nullptr && ! tuner.isVisible());
+    flowButton.setVisible (isNarrow() || (practiceView == nullptr && ! tuner.isVisible()));
     for (auto* b : { &zoomOut, &zoomIn, &zoomButton }) // the boxes have one size
         b->setEnabled (! flowWanted);
     if (! flowWanted)
@@ -1302,6 +1309,7 @@ void MainComponent::setFlowVisible (bool show)
         flow->onAdd = [this] (FlowView::Spot spot, juce::Rectangle<int> target) { showBlocks (spot.lane, target, -1, spot.index); };
         addChildComponent (*flow);
         shelf.toFront (false);
+        flowButton.toFront (false);
         undoButton.toFront (false);
         redoButton.toFront (false);
         tuner.toFront (false);
@@ -1704,6 +1712,7 @@ void MainComponent::retranslate()
     }
     toolsButton.setButtonText (tr (u8"도구", u8"Tools"));
     flowButton.setButtonText (tr (u8"흐름도", u8"Flow"));
+    flowButton.setTitle (flowButton.getButtonText());
     homeButton.setButtonText (tr (u8"홈", u8"Home"));
     homeButton.setTitle (homeButton.getButtonText());
     homeButton.setTooltip (tr (u8"홈: 앰프와 이펙터가 있는 첫 화면", u8"Home: the amps and effects"));

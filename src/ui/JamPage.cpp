@@ -119,6 +119,9 @@ public:
         return url.startsWith (root) || url.startsWith (address()) || url == "about:blank" || (id.startsWith ("http://") && url.startsWith ("data:text/html"))
             || (kind != JamTrack::Kind::stream && kind != JamTrack::Kind::file && url.startsWith (playerHost() + "/"));
     }
+    /** Leaving a page for the next one counts as an error too, and JUCE's own page about it would take the place of the next one.
+        Our pages tell about their errors themselves. */
+    bool pageLoadHadNetworkError (const juce::String&) override { return false; }
     void newWindowAttemptingToLoad (const juce::String& url) override
     {
         if (url.startsWith ("https://"))
