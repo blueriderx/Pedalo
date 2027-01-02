@@ -217,6 +217,8 @@ juce_add_gui_app(Pedalo PRODUCT_NAME "Pedalo" COMPANY_NAME "Pedalo" VERSION ${PR
   FILE_SHARING_ENABLED TRUE DOCUMENT_BROWSER_ENABLED TRUE
   # iOS only: the phone layout is made for portrait; iPads keep every orientation
   IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait
+  # macOS: jam tracks at http:// addresses, such as internet radio; only inside the web view
+  PLIST_TO_MERGE "<plist><dict><key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict></dict></plist>"
   ICON_BIG "${CMAKE_SOURCE_DIR}/assets/icon.png" ICON_SMALL "${CMAKE_SOURCE_DIR}/assets/icon-small.png")
 target_sources(Pedalo PRIVATE src/Main.cpp)
 target_link_libraries(Pedalo PRIVATE pedalo_core)

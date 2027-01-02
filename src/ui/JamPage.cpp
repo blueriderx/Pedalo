@@ -3,6 +3,9 @@
  #define WIN32_LEAN_AND_MEAN
  #define NOMINMAX
  #include <windows.h>
+#elif JUCE_MAC
+ #include <objc/message.h>
+ #include <objc/runtime.h>
 #endif
 
 // Backing tracks from elsewhere, in a web view. Those on YouTube, Vimeo and SoundCloud play in the players of these sites; nothing is
@@ -69,6 +72,10 @@ public:
         ++turn;
         asked = juce::Time::getMillisecondCounter();
         started = false;
+       #if JUCE_MAC
+        if (address() != getResourceProviderRoot())
+            return showPage();
+       #endif
         // The page we serve counts as https, where a browser won't play a plain http stream. One without an address may.
         if (kind == JamTrack::Kind::stream && id.startsWith ("http://"))
             goToURL ("data:text/html;charset=utf-8," + juce::URL::addEscapeChars (page(), true));
@@ -103,12 +110,13 @@ public:
         const auto root = getResourceProviderRoot();
         if (url.startsWith (root + "error/")) // how a page says so
         {
-            report (url.fromLastOccurrenceOf ("/", false, false).getIntValue());
+            if (url.startsWith (errorAddress())) // not from the page before, which may fail while it is left
+                report (url.fromLastOccurrenceOf ("/", false, false).getIntValue());
             return false;
         }
         started = started || url != "about:blank";
         // On macOS this is asked for the players inside the page too
-        return url.startsWith (root) || url == "about:blank" || (id.startsWith ("http://") && url.startsWith ("data:text/html"))
+        return url.startsWith (root) || url.startsWith (address()) || url == "about:blank" || (id.startsWith ("http://") && url.startsWith ("data:text/html"))
             || (kind != JamTrack::Kind::stream && kind != JamTrack::Kind::file && url.startsWith (playerHost() + "/"));
     }
     void newWindowAttemptingToLoad (const juce::String& url) override
@@ -130,6 +138,37 @@ private:
                         .withWinWebView2Options (Options::WinWebView2().withUserDataFolder (folder).withStatusBarDisabled().withBackgroundColour (juce::Colours::black))
                         .withResourceProvider ([v] (const juce::String& path) { return v != nullptr ? v->serve (path) : std::nullopt; });
     }
+
+    juce::String errorAddress() const { return getResourceProviderRoot() + "error/" + juce::String (turn) + "/"; }
+
+    /** Where the page is, as the players see it. */
+    juce::String address() const
+    {
+       #if JUCE_MAC
+        // JUCE's own juce:// sends no Referer, and YouTube then refuses (error 153). It asks apps to give their ID as an address.
+        // An http stream needs an http page.
+        if (kind != JamTrack::Kind::file && (kind != JamTrack::Kind::stream || id.startsWith ("http://")))
+            return (kind == JamTrack::Kind::stream ? "http" : "https") + juce::String ("://io.github.blueriderx.pedalo/");
+       #endif
+        return getResourceProviderRoot();
+    }
+
+   #if JUCE_MAC
+    /** [webView loadHTMLString: page() baseURL: address()], which JUCE has no call for. */
+    void showPage()
+    {
+        for (auto* c : getChildren())
+            if (auto* v = dynamic_cast<juce::NSViewComponent*> (c))
+            {
+                const auto call = [] (void* on, const char* name, auto... arguments)
+                {
+                    return reinterpret_cast<void* (*) (void*, SEL, decltype (arguments)...)> (objc_msgSend) (on, sel_registerName (name), arguments...);
+                };
+                const auto string = [&] (const juce::String& s) { return call (objc_getClass ("NSString"), "stringWithUTF8String:", s.toRawUTF8()); };
+                call (v->getView(), "loadHTMLString:baseURL:", string (page()), call (objc_getClass ("NSURL"), "URLWithString:", string (address())));
+            }
+    }
+   #endif
 
     void report (int code)
     {
@@ -168,13 +207,12 @@ private:
     juce::String page() const
     {
         const auto inScript = [] (const juce::String& s) { return juce::JSON::toString (juce::var (s)).replace ("<", "\\u003c"); };
-        const auto root = getResourceProviderRoot();
         juce::String player, script;
         if (kind == JamTrack::Kind::stream || kind == JamTrack::Kind::file)
         {
             player = R"(<div id="t"></div><video id="p" controls autoplay playsinline></video>)";
             script = R"(
-let failed=false;function fail(c){if(!failed){failed=true;location.href=@ROOT+'error/'+c}}
+let failed=false;function fail(c){if(!failed){failed=true;location.href=@ERROR+c}}
 function setVolume(v){p.volume=v/100}
 function pausePlayer(){p.pause()}
 setVolume(@VOLUME);
@@ -188,7 +226,7 @@ if(@FILE)fetch('/media').then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>{p.
             if (kind == JamTrack::Kind::youtube)
             {
                 // The player wants to know which page it is on (error 153 without a Referer), and speaks by messages.
-                source = playerHost() + "/embed/" + id + "?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=" + root.trimCharactersAtEnd ("/");
+                source = playerHost() + "/embed/" + id + "?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=" + address().trimCharactersAtEnd ("/");
                 script = R"(
 function send(m){p.contentWindow.postMessage(JSON.stringify(m),host)}
 function command(f,a){send({event:'command',func:f,args:a||[]})}
@@ -196,7 +234,7 @@ function setVolume(v){volume=v;command('setVolume',[v]);if(v>0)command('unMute')
 function pausePlayer(){command('pauseVideo')}
 p.onload=()=>send({event:'listening',id:1});
 function heard(m){if(m.event==='onReady'||m.event==='initialDelivery')setVolume(volume);
- if(m.event==='onError')location.href=@ROOT+'error/'+(parseInt(m.info&&m.info.errorCode||m.info)||0)})";
+ if(m.event==='onError')location.href=@ERROR+(parseInt(m.info&&m.info.errorCode||m.info)||0)})";
             }
             else if (kind == JamTrack::Kind::vimeo)
             {
@@ -228,7 +266,7 @@ function heard(m){if(m.method==='ready')setVolume(volume)})";
             script = "const host=" + inScript (playerHost()) + ";let volume=@VOLUME;" + script + R"(
 addEventListener('message',e=>{if(e.origin!==host)return;let m=e.data;try{if(typeof m==='string')m=JSON.parse(m)}catch(x){return}if(m)heard(m)});)";
         }
-        script = script.replace ("@VOLUME", juce::String (volume)).replace ("@ROOT", inScript (root)).replace ("@FILE", kind == JamTrack::Kind::file ? "true" : "false")
+        script = script.replace ("@VOLUME", juce::String (volume)).replace ("@ERROR", inScript (errorAddress())).replace ("@FILE", kind == JamTrack::Kind::file ? "true" : "false")
                        .replace ("@LINK", inScript (kind == JamTrack::Kind::stream ? id : juce::String())).replace ("@NAME", inScript (name));
         return R"(<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe,video{border:0;width:100%;height:100%;display:block}
